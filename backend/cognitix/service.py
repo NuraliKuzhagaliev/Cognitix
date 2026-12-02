@@ -563,10 +563,16 @@ def list_frames(pid: str) -> list[dict]:
 
 
 def review_queue(pid: str) -> list[str]:
-    """Disputed unreviewed frames first, then the rest of unreviewed frames, by time."""
+    """Frames with open auditor findings first (even if already reviewed), then disputed unreviewed frames,
+    then the rest of unreviewed frames, by time."""
     frames = list_frames(pid)
-    open_frames = [f for f in frames if f["status"] == "proposed"]
-    open_frames.sort(key=lambda f: (not f["disputed"], f["t"]))
+    try:
+        flagged = {r["frame_id"] for r in db.all_rows(
+            "SELECT frame_id FROM agent_findings WHERE project_id=? AND status='open'", pid)}
+    except Exception:  # noqa: BLE001 - findings table appears with the agents module
+        flagged = set()
+    open_frames = [f for f in frames if f["status"] == "proposed" or f["id"] in flagged]
+    open_frames.sort(key=lambda f: (f["id"] not in flagged, not f["disputed"], f["t"]))
     return [f["id"] for f in open_frames]
 
 

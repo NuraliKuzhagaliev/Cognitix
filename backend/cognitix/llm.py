@@ -6,6 +6,7 @@ Keys never leave the server. Spend is computed from the token usage the API retu
 from __future__ import annotations
 
 import base64
+import time
 import hashlib
 import threading
 from dataclasses import dataclass
@@ -141,15 +142,17 @@ def check_budget(role: str, project_id: str | None, estimate_usd: float) -> None
             )
 
 
-def _record_usage(project_id: str | None, role: str, slot: int, model: str, usage: Any) -> float:
+def _record_usage(project_id: str | None, role: str, slot: int, model: str, usage: Any,
+                  latency_ms: float | None = None) -> float:
     inp = int(getattr(usage, "input_tokens", 0) or 0)
     out = int(getattr(usage, "output_tokens", 0) or 0)
     cache_read = int(getattr(usage, "cache_read_input_tokens", 0) or 0)
     cache_write = int(getattr(usage, "cache_creation_input_tokens", 0) or 0)
     cost = config.cost_usd(model, inp + cache_write, out, cache_read)
     db.execute(
-        "INSERT INTO usage(project_id, role, key_slot, model, input_tokens, output_tokens, cost_usd, at) VALUES(?,?,?,?,?,?,?,?)",
-        project_id, role, slot, model, inp + cache_write + cache_read, out, cost, db.now(),
+        "INSERT INTO usage(project_id, role, key_slot, model, input_tokens, output_tokens, cost_usd, at, latency_ms) "
+        "VALUES(?,?,?,?,?,?,?,?,?)",
+        project_id, role, slot, model, inp + cache_write + cache_read, out, cost, db.now(), latency_ms,
     )
     return cost
 
@@ -200,6 +203,7 @@ def call_structured(
             return CallResult(data=hit, cached=True, cost_usd=0.0, key_slot=slot, model=config.MODEL)
     check_budget(role, project_id, estimate_usd)
     client = _client(slot)
+    started = time.perf_counter()
     try:
         response = client.beta.messages.parse(
             model=config.MODEL,
@@ -226,7 +230,7 @@ def call_structured(
         raise LlmError(f"Ошибка Claude API ({e.status_code}).", code="api") from e
 
     model_used = getattr(response, "model", config.MODEL) or config.MODEL
-    cost = _record_usage(project_id, role, slot, model_used, response.usage)
+    cost = _record_usage(project_id, role, slot, model_used, response.usage, (time.perf_counter() - started) * 1000)
     if response.stop_reason == "refusal":
         raise LlmError("Claude отказался обрабатывать этот запрос.", code="refusal")
     if response.stop_reason == "max_tokens" or response.parsed_output is None:

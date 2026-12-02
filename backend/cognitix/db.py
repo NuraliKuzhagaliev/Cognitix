@@ -184,6 +184,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     cols = {r[1] for r in conn.execute("PRAGMA table_info(projects)")}
     if "cuts_json" not in cols:
         conn.execute("ALTER TABLE projects ADD COLUMN cuts_json TEXT")
+    ucols = {r[1] for r in conn.execute("PRAGMA table_info(usage)")}
+    if "latency_ms" not in ucols:
+        conn.execute("ALTER TABLE usage ADD COLUMN latency_ms REAL")
 
 
 @contextmanager

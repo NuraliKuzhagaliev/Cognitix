@@ -12,13 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import config, db, demo, jobs, llm, ml_service, service, video
+from . import agent_audit, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, service, video
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     db.init()
+    harness.init_schema()
+    agent_audit.init_schema()
     jobs.mark_interrupted()
+    harness.mark_interrupted()
     yield
 
 
@@ -407,6 +410,87 @@ def package(pid: str) -> dict:
 def download_package(pid: str, rid: str) -> FileResponse:
     path = ml_service.package_zip(pid, rid)
     return FileResponse(path, media_type="application/zip", filename=path.name)
+
+
+# ---------- agents ----------
+
+class DecisionIn(BaseModel):
+    approved: bool
+    note: str = Field("", max_length=1000)
+
+
+class ResolveIn(BaseModel):
+    action: str = Field(..., pattern="^(apply|dismiss)$")
+
+
+def _agent_call(fn, *args):
+    try:
+        return fn(*args)
+    except KeyError as e:
+        raise service.NotFound(str(e)) from e
+    except ValueError as e:
+        raise service.Invalid(str(e)) from e
+
+
+@app.get("/api/projects/{pid}/agents/runs")
+def agent_runs(pid: str) -> list[dict]:
+    service.get_project(pid)
+    rows = db.all_rows("SELECT * FROM agent_runs WHERE project_id=? ORDER BY created_at DESC LIMIT 30", pid)
+    return [harness.run_dict(r) for r in rows]
+
+
+@app.get("/api/agents/runs/{rid}")
+def agent_run(rid: str, after: int = 0) -> dict:
+    return _agent_call(lambda: harness.run_dict(harness._run_row(rid), with_steps_after=after))
+
+
+@app.post("/api/projects/{pid}/agents/{agent}/start")
+def agent_start(pid: str, agent: str) -> dict:
+    service.get_project(pid)
+    return _agent_call(harness.start, pid, agent, {})
+
+
+@app.post("/api/agents/runs/{rid}/cancel")
+def agent_cancel(rid: str) -> dict:
+    return _agent_call(harness.cancel, rid)
+
+
+@app.post("/api/agents/runs/{rid}/resume")
+def agent_resume(rid: str) -> dict:
+    return _agent_call(harness.resume, rid)
+
+
+@app.post("/api/agents/runs/{rid}/decision")
+def agent_decision(rid: str, body: DecisionIn) -> dict:
+    return _agent_call(harness.decide, rid, body.approved, body.note)
+
+
+@app.get("/api/agents/runs/{rid}/images/{name}")
+def agent_image(rid: str, name: str) -> FileResponse:
+    if not db.one("SELECT id FROM agent_runs WHERE id=?", rid):
+        raise service.NotFound(rid)
+    if not name.endswith(".jpg") or not name[:-4].replace("_", "").isalnum():
+        raise service.NotFound(name)
+    path = agent_audit.image_dir(rid) / name
+    if not path.is_file():
+        raise service.NotFound(name)
+    return FileResponse(path, media_type="image/jpeg")
+
+
+@app.get("/api/projects/{pid}/agents/findings")
+def findings(pid: str) -> list[dict]:
+    return agent_audit.list_findings(pid)
+
+
+@app.post("/api/agents/findings/{fid}/resolve")
+def resolve_finding(fid: str, body: ResolveIn) -> dict:
+    return agent_audit.resolve(fid, body.action)
+
+
+@app.get("/api/projects/{pid}/value")
+def value(pid: str) -> dict:
+    service.get_project(pid)
+    return metrics.value_metrics(pid)
 
 
 @app.get("/api/{rest:path}")
