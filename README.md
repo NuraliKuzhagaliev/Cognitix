@@ -29,7 +29,10 @@ final model runs offline on a CPU.
 | Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run on the project video | done (CPU only) |
 | Agents | Agents screen: live step feed (thinking summaries, tool calls, results, cost per step), human gate, cancel / resume; label auditor; ML engineer | done; agent-written full training: see Results |
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
-| Not in this version | U-Net / ResNet training, Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
+| Object classes from the request | the planner takes classes from the user's words, not from what the frame shows ("flag safe walkway" → `person`, previously `forklift`); labeler notes follow the request language. Smoke test on `0_te1` with a people request: spec `person`, 79 Claude proposals on 16 frames ($0.23), zone, export with `names: ["person"]`. In that smoke test the proposals were accepted **without human review** and **no detector was trained on `person`**; detection quality for classes other than forklift is not measured | partly verified |
+| ResNet18 frame classification | **planned, not built**: every human-reviewed frame in our projects contains a forklift (72/72 real, 16/16 demo), so there are no same-camera `no_forklift` labels; negatives from other cameras would teach "which camera", not "is there a forklift" | planned |
+| U-Net segmentation | **planned, not built**: there are no masks, and boxes must not be passed off as masks | planned |
+| Not in this version | Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
 | Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
 | Landing page | start screen with the real model output as hero video (`scripts/make_hero_video.py`), pipeline, agents, measured results, use cases, footer; EN/RU | done |
 | Cut during the build | "Run pipeline" one-click orchestration | cut |
