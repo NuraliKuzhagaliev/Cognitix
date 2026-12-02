@@ -209,7 +209,7 @@ def start(project_id: str, agent: str, params: dict | None = None) -> dict:
     db.execute(
         "INSERT INTO agent_runs(id, project_id, agent, status, goal, model, effort, budget_usd, max_steps, key_slot, "
         "messages_json, state_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-        rid, project_id, agent, "queued", spec.system.split("\n")[0][:300], config.MODEL, spec.effort, spec.budget_usd,
+        rid, project_id, agent, "queued", (spec.goal or spec.system.split("\n")[0])[:300], config.MODEL, spec.effort, spec.budget_usd,
         spec.max_steps, slot, db.dumps(messages), db.dumps(params or {}), db.now(), db.now(),
     )
     _log(rid, "system", f"Run started: {agent}, model {config.MODEL}, effort {spec.effort}, "
