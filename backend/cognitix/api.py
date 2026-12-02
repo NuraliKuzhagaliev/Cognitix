@@ -488,6 +488,20 @@ def resolve_finding(fid: str, body: ResolveIn) -> dict:
     return agent_audit.resolve(fid, body.action)
 
 
+class TrialIn(BaseModel):
+    frames: int = Field(..., ge=1, le=100)
+    seconds_per_frame: float = Field(..., ge=0, le=3600)
+    mean_iou: Optional[float] = Field(None, ge=0, le=1)
+    missed: int = Field(0, ge=0, le=10000)
+    extra: int = Field(0, ge=0, le=10000)
+
+
+@app.post("/api/projects/{pid}/manual-trial")
+def manual_trial(pid: str, body: TrialIn) -> dict:
+    service.get_project(pid)
+    return metrics.save_manual_trial(pid, body.frames, body.seconds_per_frame, body.mean_iou, body.missed, body.extra)
+
+
 @app.get("/api/projects/{pid}/value")
 def value(pid: str) -> dict:
     service.get_project(pid)

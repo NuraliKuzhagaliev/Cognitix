@@ -29,7 +29,7 @@ def value_metrics(pid: str) -> dict:
         "local_model_ms_per_frame": bench["mean_ms"] if bench else None,
         "local_fps": bench["fps"] if bench else None,
         "local_cpu": bench["cpu_name"] if bench else None,
-        "manual_trial": None,
+        "manual_trial": db.get_setting(f"manual_trial:{pid}", None),
         "review_seconds_per_frame": _review_seconds_per_frame(pid),
     }
 
@@ -43,3 +43,11 @@ def _review_seconds_per_frame(pid: str) -> float | None:
         return None
     active = sum(b - a for a, b in zip(times, times[1:]) if b - a < 60)
     return round(active / reviewed, 1)
+
+
+def save_manual_trial(pid: str, frames: int, seconds_per_frame: float, mean_iou: float | None, missed: int,
+                      extra: int) -> dict:
+    db.set_setting(f"manual_trial:{pid}", {"frames": frames, "seconds_per_frame": round(seconds_per_frame, 1),
+                                            "mean_iou": None if mean_iou is None else round(mean_iou, 3),
+                                            "missed": missed, "extra": extra, "at": db.now()})
+    return value_metrics(pid)
