@@ -9,6 +9,77 @@ code, and investigate wrong events, with a human approving every risky step.
 
 Demo video (1:14): [video/cognitix-launch.mp4](video/cognitix-launch.mp4)
 
+## Quick start for absolute beginners (Windows, ~15 minutes)
+You do not need to know programming. Copy each grey command, paste it, press **Enter**, wait until it finishes.
+
+**Step 0. Install four programs (once).**
+1. **Git**: https://git-scm.com/download/win → install with all default options.
+2. **Python 3.13**: https://www.python.org/downloads/ → in the first installer window **tick "Add python.exe to PATH"**.
+3. **Node.js 22 LTS**: https://nodejs.org → install with default options.
+4. **ffmpeg**: open PowerShell (next step) and run `winget install Gyan.FFmpeg`.
+
+Then **close and reopen PowerShell** and check that all four answer with a version number:
+```powershell
+git --version; python --version; node --version; ffmpeg -version
+```
+
+**Step 1. Open PowerShell.** Press the **Windows key**, type `PowerShell`, press **Enter**. A blue/black window opens.
+
+**Step 2. Download Cognitix and go into its folder.**
+```powershell
+git clone https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix cognitix
+cd cognitix
+```
+
+**Step 3. Install everything (takes 3–10 minutes, lots of text scrolls by — that is normal).**
+```powershell
+python -m venv .venv
+.\.venv\Scripts\pip install -r backend/requirements.txt -r backend/requirements-ml.txt
+npm --prefix web ci
+```
+
+**Step 4. Put your Claude key in.** You need an Anthropic API key (https://console.anthropic.com → *API Keys* →
+*Create key*, it starts with `sk-ant-`).
+```powershell
+Copy-Item .env.example .env
+notepad .env
+```
+Notepad opens. In the line `ANTHROPIC_API_KEY=` paste your key right after `=` (no spaces, no quotes), press
+**Ctrl+S**, close Notepad. Never share or upload this file.
+
+**Step 5. Start the server (window 1).** Run this and **leave the window open**:
+```powershell
+.\.venv\Scripts\python -m uvicorn cognitix.api:app --app-dir backend --host 127.0.0.1 --port 8000
+```
+Wait for the line `Application startup complete.`
+
+**Step 6. Start the website (window 2).** Open a **second** PowerShell (Step 1 again), then:
+```powershell
+cd cognitix
+npm --prefix web run dev
+```
+Wait for the line `Local:   http://localhost:5173/`. Leave this window open too.
+
+**Step 7. Open the app.** In Chrome/Edge go to **http://localhost:5173**. You see the Cognitix start page.
+
+**Step 8. First try (no video needed).** Click **Example: forklift and pedestrian zone** → **No video at hand? Use the
+demo** → **Start**. Claude writes the task spec in ~10 s; then follow the stages at the top
+(Describe → Discover → Validate → Train → Deploy → Improve) or the "3-minute check" below.
+
+**Stop:** press **Ctrl+C** in both windows. **Next time:** open two PowerShell windows, `cd cognitix` in each, and
+repeat only Steps 5–7.
+
+**If something goes wrong**
+| You see | Do this |
+|---|---|
+| `'python' is not recognized` | Reinstall Python and tick "Add python.exe to PATH", then reopen PowerShell |
+| `'git' / 'node' / 'npm' is not recognized` | Install that program (Step 0), then **close and reopen** PowerShell |
+| `No API key in slot 1` in the app | The key is missing in `.env` (Step 4). Fix it, then stop window 1 (Ctrl+C) and run Step 5 again |
+| `address already in use` / port 8000 or 5173 busy | An old window is still running: close all PowerShell windows and start again from Step 5 |
+| Page `localhost:5173` does not open | Window 2 is not running or still starting: check it shows `Local: http://localhost:5173/` |
+| `Cannot reach the Cognitix server` in the app | Window 1 is not running: do Step 5 again |
+| `[WinError 5] Access is denied` during Step 3 | A server is still running: close it (Ctrl+C) and repeat the install command |
+
 ## User and problem
 **User:** a warehouse or site manager who knows the operation but not ML. They type: *«Отмечай моменты, когда
 погрузчик въезжает в пешеходную зону. Стоящий рядом погрузчик событием не считай»*.

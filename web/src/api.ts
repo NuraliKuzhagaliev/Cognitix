@@ -39,7 +39,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   try {
     res = await fetch(url, init);
   } catch {
-    throw new ApiError("Сервер Cognitix недоступен. Проверьте, что backend запущен.", "network", 0);
+    throw new ApiError("Cannot reach the Cognitix server. Make sure the backend (window 1) is running.", "network", 0);
   }
   if (!res.ok) {
     let message = `Ошибка ${res.status}`;
