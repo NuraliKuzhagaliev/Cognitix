@@ -2,11 +2,13 @@
 
 No-code platform for video analytics. A person who knows their object, but not ML, describes the task in plain words,
 checks the labels Claude proposes on real video frames, fixes mistakes where they see them, and gets a versioned
-dataset, a locally trained detector and a CPU runtime package that runs without Claude.
+dataset, a locally trained detector and a CPU runtime package that runs without Claude. Two Claude agents work
+alongside: a **label auditor** that hunts annotation mistakes before training, and an **ML engineer** that writes and
+smoke-tests its own training script and asks a human to approve it.
 
-Demo video: <!-- TODO: paste link to the demo video -->
+Demo video: <!-- TODO: paste link -->
 
-## Who it is for and what problem it solves
+## User and problem
 **User:** a warehouse or site manager who knows the operation but not ML. They type: *«Отмечай моменты, когда
 погрузчик въезжает в пешеходную зону. Стоящий рядом погрузчик событием не считай»*.
 
@@ -19,24 +21,77 @@ final model runs offline on a CPU.
 | Stage | What the user can do in the UI | Status |
 |---|---|---|
 | Describe | Type the task; Claude (planner) returns an editable spec: objects, event interpretation, exclusions; asks one question that is answered by **drawing the zone on a frame** | done |
-| Discover | See diverse keyframes, **frame count and cost estimate before labeling**, set a project spend limit, run Claude VLM labeling (cached per frame + spec version + model + prompt version) | done |
-| Validate | Big frame, timeline with disputed marks, thumbnail strip; accept / fix (drag box or handles) / reject / add missed box; disputed frames first; keyboard (A, R, B, N, ←/→, Tab, Enter, Ctrl+Z); original Claude box and user edit shown side by side; per-frame history | done |
-| Dataset | Versioned export: YOLO layout + COCO JSON + `manifest.json` with source, frame, timecode, original and corrected box; train/val split by contiguous time blocks | done |
-| Improve | Zone + rule editors; tracks from verified boxes (OpenCV MIL); events with thumbnail and timecode; clip −3 s…+3 s; "false positive" (detection error → frame queued for next dataset; rule error → rule editor); "missed event" on the timeline. Changing zone/rule re-checks events on cached tracks **without retraining** | done |
-| Train | Real local YOLO11n fine-tune on CPU (ultralytics), real validation metrics, Claude ML-engineer plan | done (detection only) |
-| Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run of the package on the project video | done (CPU only) |
-| Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset (`scripts/fetch_demo_data.ps1`); the 4 test clips are downloaded separately and are not part of the training video | results below, filled in after the real run |
-| Not in this version | U-Net / ResNet training, Jetson / Raspberry Pi targets, several videos per project, auth, multiple users | not done |
+| Discover | Diverse keyframes, **frame count and cost estimate before labeling**, project spend limit, Claude VLM labeling (cached per frame + spec version + model + prompt version) | done |
+| Validate | Accept / fix (drag box or handles) / reject / add; disputed frames first; keyboard (A, R, B, N, ←/→, Tab, Enter, Ctrl+Z); Claude's original box and the user edit side by side; per-frame history; **auditor findings** with apply / dismiss | done |
+| Dataset | Versioned export: YOLO + COCO JSON + `manifest.json` (source, frame, timecode, original and corrected box); train/val split by contiguous time blocks | done |
+| Improve | Zone + rule editors; tracks from verified boxes (OpenCV MIL); events with thumbnail and timecode; clip −3 s…+3 s; "false positive" (detection vs rule error); "missed event". Changing zone/rule re-checks events on cached tracks **without retraining** | done |
+| Train | Local YOLO11n fine-tune on CPU (ultralytics), real validation metrics | done (detection only) |
+| Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run on the project video | done (CPU only) |
+| Agents | Agents screen: live step feed (thinking summaries, tool calls, results, cost per step), human gate, cancel / resume; label auditor; ML engineer | done; agent-written full training: see Results |
+| Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
+| Not in this version | U-Net / ResNet training, Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
+| Cut during the build | "Run pipeline" one-click orchestration; event investigator agent | cut |
+<!-- lead: backend/cognitix/agent_events.py (event investigator) exists uncommitted at the time of writing; move it out of "cut" if it ships. -->
 
 The synthetic demo video is a **rendered scene**; every project using it is marked «ДЕМО-ДАННЫЕ» in the UI.
 
-### Results on real clips
-<!-- RESULTS: filled in by lead after the real run -->
-| clip | events found | expected (visual) | false positives | misses |
-|---|---|---|---|---|
-| | | | | |
+## Agents and harness
+Both agents run on one harness (`backend/cognitix/harness.py`, ~470 lines, no agent framework): a manual tool-use
+loop on the Messages API. Developer details: [docs/agents.md](docs/agents.md).
 
-Speed: <!-- RESULTS: ms/frame on <CPU> -->
+```
+ start / resume / human decision
+            |
+            v
+   +------------------+   stop checks before every turn:
+   |  model turn      |   cancelled? steps >= max (25/30)? run cost >= $25?
+   |  (stream, slot k)|---- rate limit / bad key / no credit / slot budget spent
+   +------------------+        -> retry on next key slot (3 slots), logged
+            |  response.content appended unchanged (thinking kept)
+            v
+   tool_use blocks? --no--> nudge "use your tools, call finish" ----+
+            | yes                                                    |
+            v                                                        |
+   run all tools in parallel (4 threads)                             |
+            |                                                        |
+            v                                                        |
+   ONE user message with every tool_result (text + images) ----------+--> next turn
+            |
+            +-- finish  -> status done, result stored
+            +-- gate    -> status waiting_human (code / plan shown in the UI)
+                           approve / reject -> becomes that tool's result -> queued again
+   stop_reason: refusal -> failed | max_tokens -> "continue" | pause_turn -> resend
+```
+- **Persistence and resume.** The full API history, tool-owned state and the pending gate live in SQLite after
+  every step. On server start, running runs become `interrupted`; *Resume* continues from the stored history (an
+  assistant turn whose tools never ran gets its tools executed first).
+- **Logging.** Every step is a row: kind (thinking / text / tool_call / tool_result / human / error / system),
+  summary, tool input and output, images, tokens, cost and key slot. The Agents screen polls this feed.
+- **Budgets.** Per run ($25 cap, step limit) plus the per-key / shared-pool limits of `llm.py`.
+
+| Agent | Tools | Human approves |
+|---|---|---|
+| **Label auditor** (effort `high`) | `view_frames` (≤6 frames, boxes drawn and numbered, zone overlaid), `flag_frame`, `propose_box_fix`, `check_events` (zone rule on cached tracks), `finish` | Every finding. The agent cannot edit labels; findings mark the frame disputed and wait in Validate for *apply* / *dismiss*. |
+| **ML engineer** (effort `xhigh`) | `inspect_dataset`, `read_interface` (script contract + reference trainer), `write_code`, `run_smoke_test` (≤4: 1 epoch, imgsz 320, 8+4 images, ONNX loaded by the Cognitix runtime), `read_log`, `request_approval`, `start_full_training`, `finish` | The code and the full-run plan (epochs, imgsz, time budget) before full training. `start_full_training` refuses without an `APPROVED` decision. |
+
+**Honest note on running agent-written code.** The ML agent's script runs in a separate process with a timeout,
+after a static check of imports and calls, with every `*KEY*` / `*TOKEN*` / `*SECRET*` / `ANTHROPIC*` variable
+removed from its environment. **This is not a real sandbox**: the process has the server user's file system and
+network access, and a static check can be bypassed. The control is the human reading and approving the code
+before the full run.
+
+## How Cognitix uses Claude's capabilities
+| Capability | Where |
+|---|---|
+| Tool use, manual loop | `harness.py`: `tool_choice: auto`, **strict** tool schemas, all tool results of a turn returned in **one** user message, tools executed in parallel |
+| Vision | Labeler gets the keyframe and answers in pixels of the image as sent; auditor's `view_frames` returns rendered frames with numbered boxes and the zone, so it judges what it sees, not only numbers |
+| Long context | The auditor receives **every frame and box of the project** (plus Claude's original box where a human changed it) in its first message, then decides where to look |
+| Adaptive thinking + explicit effort | Agents: `thinking: adaptive` with summarized display, effort `high` (auditor) / `xhigh` (ML engineer); thinking summaries appear in the step feed. Structured roles: planner `medium`, labeler / copilot / training plan `low` |
+| Structured outputs | Planner (project spec), labeler (boxes), training plan, copilot (answer + UI action) via `messages.parse` with Pydantic schemas |
+| Prompt caching | Agent turns send top-level `cache_control` so the stable prefix (tools, system, earlier history) is cached between turns |
+| Refusal handling | Structured calls use the server-side fallback beta (`fallbacks: "default"`); `refusal` / `max_tokens` / schema misses become readable errors; agents stop on `refusal` |
+| Result cache | Labeler results keyed by frame hash + spec version + model + prompt version: reopening a project costs $0, a new spec is honestly re-labeled |
+| Key slots | Roles map to up to 3 API keys with their own budgets; agents fail over between slots |
 
 ## Run from a clean clone (Windows, PowerShell)
 Requirements: **Python 3.13**, **Node 22**, **ffmpeg on PATH** (`winget install Gyan.FFmpeg`, then open a new
@@ -47,8 +102,8 @@ terminal), an Anthropic API key. All commands are run from the repository root.
    git clone https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix cognitix; cd cognitix
    python -m venv .venv
    ```
-2. Install the backend (the ML file pulls CPU torch + ultralytics for the Train stage; without it everything except
-   Train works and the UI says so):
+2. Install the backend (the ML file pulls CPU torch + ultralytics for the Train stage and the ML engineer agent;
+   without it everything except training works and the UI says so):
    ```powershell
    .\.venv\Scripts\pip install -r backend/requirements.txt -r backend/requirements-ml.txt
    ```
@@ -86,11 +141,11 @@ Type check: `npm --prefix web run typecheck`.
 4. Validate: drag an edge of a box → it turns «исправлено», the dashed Claude original stays visible, the queue counter drops.
    Press A / N to accept and move on; Ctrl+Z undoes. **Reload the page**: same frame, same correction, history shows it.
 5. «Собрать и экспортировать» → download the zip (data.yaml, labels, COCO, manifest with the original vs corrected box).
-6. Improve → «Построить треки и найти события» → 2 events (00:03.68, 00:15.84) for the moving forklift, none for the parked one.
+6. Agents → run the label auditor: watch it plan, look at frames and file findings; open Validate to apply or dismiss them.
+7. Improve → «Построить треки и найти события» → 2 events (00:03.68, 00:15.84) for the moving forklift, none for the parked one.
    Move a zone corner → events are re-checked instantly, no retraining.
-7. Train → «Обучить локально» (100 epochs ≈ 4–6 min on CPU); Deploy → «Собрать пакет и замерить» → latency measured
-   on this CPU and an offline run of the package. Measured here on the demo video (i7-13650HX): ~22–30 ms/frame; the
-   100-epoch model finds the same 2 entries (00:03.24, 00:15.48) on its own, without the annotations.
+8. Train → «Обучить локально» (100 epochs ≈ 4–6 min on CPU); Deploy → «Собрать пакет и замерить» → latency measured
+   on this CPU and an offline run of the package on the demo video.
 
 ### B. Real clips (after step 5 of the run section)
 1. Create a new project with the task: *«Отмечай моменты, когда погрузчик въезжает в зону. Стоящий в зоне погрузчик
@@ -106,25 +161,64 @@ Type check: `npm --prefix web run typecheck`.
    `.\.venv\Scripts\python scripts/eval_clips.py <project_id> data/external/safety-clips/3_te1.mp4 data/external/safety-clips/7_te1.mp4 data/external/safety-clips/0_te1.mp4 data/external/safety-clips/4_te1.mp4`
    (event frames and a contact sheet go to `data/eval/<project_id>/<clip>/`).
 
+To measure the auditor yourself: `.\.venv\Scripts\python scripts/eval_auditor.py <validated_project_id> 5 7` copies
+the project, silently corrupts 5 boxes, runs the auditor and counts hits and false alarms.
+
+## Results and measurements
+**Label auditor** (`scripts/eval_auditor.py prj_a2124ce99293 5 7`; copy of the 16-frame synthetic demo project with
+5 boxes silently corrupted: shift, shrink, grow, cut bottom, shift; run `run_b8c07eacfcb1`):
+- found **5/5** corrupted boxes, each with a proposed fix close to the original box;
+- **1 extra** finding, and it was a real error: a box whose top edge had been dragged down during an earlier UI test;
+- 4 model turns, **$0.155**;
+- the run was interrupted by a server restart after 2 turns and **resumed from its stored history** — this is how
+  resume was verified.
+
+**ML engineer** (run `run_c17303ae5931`, demo project): the first `write_code` was **rejected by the static check**;
+the agent rewrote the script (213 lines); smoke test 1/4 **passed** (1 epoch, imgsz 320, 8+4 images, ONNX loaded by
+the Cognitix runtime); it read the log, estimated epoch time and asked for approval: *"150 epochs max, imgsz 640,
+14 min budget"*. 6 model turns, $0.319 up to the gate. Full training with the agent-written code: **pending**.
+<!-- lead: replace "pending" with the full-run metrics if it finishes. -->
+
+**Claude VLM labeling.** Synthetic demo: boxes within ~1% of ground truth after switching to pixel coordinates;
+~$0.0095 per 1024-px frame. Real clip project (72 keyframes from `forklift_train.mp4`): $0.61 for 72 frames
+(≈$0.0085/frame), 67 boxes proposed, 11 frames disputed. Latency per frame: not verified for this README.
+
+**Built-in training and edge package (synthetic demo).** YOLO11n, 100 epochs on 16 frames, CPU: 346 s. Edge package:
+**22 ms/frame (45 FPS)** on a 13th Gen Intel Core i7-13650HX in an offline run; it finds the same 2 zone entries as
+the annotation-based tracks.
+
+### Results on real clips
+<!-- RESULTS: filled in by lead after the real run -->
+| clip | events found | expected (visual) | false positives | misses |
+|---|---|---|---|---|
+| | | | | |
+
+Speed: <!-- RESULTS: ms/frame on <CPU> -->
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
-  service.py   pipeline stages; every edit stored as a revision (before/after) -> undo, history, provenance
-  agents.py    Claude roles with structured outputs: planner, labeler (VLM), engineer, copilot
-  llm.py       role -> key slot (1..3, editable), spend from API usage, per-key / shared-pool / per-project limits, cache
-  jobs.py      background jobs with progress in SQLite; "interrupted" after a crash, resumable
-  video.py     probe, H.264 preview, diverse keyframe selection
-  tracking.py  tracks from verified boxes (OpenCV MIL), cached per run
-  events.py    zone-entry rule, pure Python, shipped inside the edge package too
-  export.py    YOLO / COCO / manifest
-  ml/          YOLO training, ONNX runtime (numpy + cv2 + onnxruntime only), package builder
-data/ (git-ignored): SQLite, frames, datasets, runs, packages, downloaded clips
+  service.py      pipeline stages; every edit stored as a revision (before/after) -> undo, history, provenance
+  agents.py       Claude structured-output roles: planner, labeler (VLM), training plan, copilot
+  harness.py      agent loop: tools, human gate, budgets, key failover, persisted steps, resume
+  agent_audit.py  label auditor agent + findings
+  agent_ml.py     ML engineer agent: write / static check / smoke test / approval / full training job
+  llm.py          role -> key slot (1..3), spend from API usage, per-key / shared-pool / per-project limits, cache
+  jobs.py         background jobs with progress in SQLite; "interrupted" after a crash, resumable
+  video.py        probe, H.264 preview, diverse keyframe selection
+  tracking.py     tracks from verified boxes (OpenCV MIL), cached per run
+  events.py       zone-entry rule, pure Python, shipped inside the edge package too
+  export.py       YOLO / COCO / manifest
+  ml/             YOLO training, ONNX runtime (numpy + cv2 + onnxruntime only), package builder
+data/ (git-ignored): SQLite, frames, datasets, runs, agent runs, packages, downloaded clips
 ```
 Environment variables: see `.env.example`. Keys stay on the server; the UI only sees slot numbers and spend.
 
 ## Limitations
 - **Single-user local app, no auth.** The server binds to 127.0.0.1; it rejects foreign `Host` headers (DNS
   rebinding) and cross-origin writes, but there are no accounts or roles.
+- **Agent-written code is not sandboxed.** Separate process, timeout, static check and a key-free environment reduce
+  risk; they do not isolate it. Human approval before full training is the real control.
 - **Detection only, CPU only.** Training is YOLO11n detection; the edge package runs on a CPU via ONNX Runtime.
   No segmentation/classification models, no Jetson / Raspberry Pi builds.
 - **Test clips come from the same cameras as the training clips.** The real-clip results therefore overestimate how
@@ -133,7 +227,8 @@ Environment variables: see `.env.example`. Keys stay on the server; the UI only 
 - **Tiny datasets give inflated metrics.** mAP on a handful of validation frames says little; the UI warns about it,
   and event counts from the edge run are the more honest check.
 - **Claude labels must be reviewed by a human.** The VLM proposals are a starting point; the Validate stage exists
-  because they contain wrong and missed boxes.
+  because they contain wrong and missed boxes. The auditor reduces, not removes, that work.
+- **The agent harness has no automated tests yet;** it was verified by the measured runs above.
 
 ## Data source
 Safe and Unsafe Behaviours dataset, O. Önal and E. Dandıl, CC BY 4.0, https://doi.org/10.17632/xjmtb22pff.1
@@ -142,23 +237,20 @@ Clips are downloaded from the Voxel51 mirror on Hugging Face by `scripts/fetch_d
 
 ## How Claude Code was used (real cases from this build)
 1. **VLM boxes had the wrong Y axis.** The labeler first returned boxes in 0..1000 normalised coordinates. Comparing
-   the first real response with the demo's ground-truth boxes showed X matched within 1%, but every Y was scaled by
-   ~0.57 (the model normalised both axes by width). Fix: ask for pixels of the image as sent, state its size in the
-   prompt, normalise on the server, bump the prompt version so stale cache entries are not reused. After the fix,
-   boxes match ground truth within ~1%.
-2. **Independent review of the train/deploy module.** A sub-agent built `ml/` in parallel against a written contract;
-   its report flagged that ultralytics fires the epoch callback one extra time from final validation ("epoch 4 of 3")
-   and that the base weights download into the process cwd. Both were handled (filtered callback, weights cached in
-   `data/weights`).
-3. **Exported dataset was not portable.** The downloaded zip's `data.yaml` carried an absolute path of the build
-   machine; the archive now gets `path: .` while the local copy used for training keeps the absolute path.
-4. **Under-training caught by measuring, not by metrics.** The first 30-epoch model reported mAP50 = 1.0 on 3 val
-   frames, but the packaged runtime produced 38 events instead of 2. Checking the ONNX decoder against ultralytics'
-   own prediction proved the decoder right and the model wrong (it boxed the wall racks): 30 epochs on 13 images is
-   only 30 optimiser steps. At 100 epochs the edge run finds exactly the 2 real entries. The UI now defaults to 100
-   epochs and warns that tiny datasets give inflated metrics.
-5. **Independent security review found a code-execution path.** A reviewer agent showed that a class name with a
+   the first real response with the demo's ground-truth boxes showed X within 1% but every Y scaled by ~0.57.
+   Fix: ask for pixels of the image as sent, state its size in the prompt, normalise on the server, bump the prompt
+   version so stale cache entries are not reused. Boxes now match ground truth within ~1%.
+   Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
+2. **Under-training caught by measuring, not by metrics.** A 30-epoch model reported mAP50 = 1.0 on 3 val frames, but
+   the packaged runtime produced 38 events instead of 2. Checking the ONNX decoder against ultralytics' own prediction
+   proved the decoder right and the model wrong (it boxed the wall racks): 30 epochs on 13 images is only 30 optimiser
+   steps. At 100 epochs the edge run finds exactly the 2 real entries; the UI now defaults to 100 epochs and warns
+   about tiny datasets. Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
+3. **Independent security review found a code-execution path.** A reviewer agent showed that a class name with a
    newline could add a `download:` key to `data.yaml`, which ultralytics executes. Class ids are now restricted to
-   `[a-z0-9_]{1,40}` and `names` is written as JSON; Host/Origin checks close DNS rebinding against localhost.
+   `[a-z0-9_]{1,40}`, `names` is written as JSON, and Host/Origin checks close DNS rebinding against localhost.
+   Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
 
-Commits: <!-- lead adds links -->
+Agent harness and both agents: [03cab84](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/03cab84);
+Agents screen, human gate, findings in Validate: [d6be106](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/d6be106);
+held-out clip evaluation script: [cc3c6a9](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/cc3c6a9).
