@@ -176,8 +176,16 @@ the project, silently corrupts 5 boxes, runs the auditor and counts hits and fal
 **ML engineer** (run `run_c17303ae5931`, demo project): the first `write_code` was **rejected by the static check**;
 the agent rewrote the script (213 lines); smoke test 1/4 **passed** (1 epoch, imgsz 320, 8+4 images, ONNX loaded by
 the Cognitix runtime); it read the log, estimated epoch time and asked for approval: *"150 epochs max, imgsz 640,
-14 min budget"*. 6 model turns, $0.319 up to the gate. Full training with the agent-written code: **pending**.
-<!-- lead: replace "pending" with the full-run metrics if it finishes. -->
+14 min budget"*. 6 model turns, $0.319 up to the gate. That demo run was left at the gate on purpose (CPU time went
+to the real project).
+
+**ML engineer on the real clips** (run `run_27a46a3dec97`, project on `forklift_train.mp4`): again the first
+`write_code` was rejected by the static check, the rewrite (195 lines) passed smoke test 1/4, and the agent asked for
+*"60 epochs max, imgsz 640, 14.5 min budget"*. The user read the code and approved it in the UI; the agent then
+started the full run. Ultralytics timed the first epoch and fitted 88 epochs into the budget: **880 s on CPU**,
+validation on the 17 frames of the last two clips (41.2–55.2 s): mAP50 1.000, mAP50-95 0.923, precision 0.996,
+recall 1.000. Validation frames come from the same camera as training frames, so these numbers overstate how the
+model generalises.
 
 **Claude VLM labeling.** Synthetic demo: boxes within ~1% of ground truth after switching to pixel coordinates;
 ~$0.0095 per 1024-px frame. Real clip project (72 keyframes from `forklift_train.mp4`): $0.61 for 72 frames
@@ -188,12 +196,24 @@ the Cognitix runtime); it read the log, estimated epoch time and asked for appro
 the annotation-based tracks.
 
 ### Results on real clips
-<!-- RESULTS: filled in by lead after the real run -->
-| clip | events found | expected (visual) | false positives | misses |
-|---|---|---|---|---|
-| | | | | |
+Model: YOLO11n trained by the ML engineer agent's own script on dataset v2 of the real project (72 keyframes from
+`forklift_train.mp4`: 72 Claude proposals → human review: 63 accepted unchanged, 4 corrected, 5 added by hand; the
+label auditor flagged 3 missed forklifts and proposed 3 box fixes before the review). Evaluation zone: normalised
+rectangle x 0.68–1.00, y 0.55–0.95, anchor bottom_center, rule: 2 frames outside → 2 frames inside, 5 s cooldown.
+Command: `scripts/eval_clips.py prj_<id> --zone 0.68,0.55,1.0,0.95 <clips>`; event frames and contact sheets were
+checked by eye.
 
-Speed: <!-- RESULTS: ms/frame on <CPU> -->
+| clip | role | events found | expected (visual) | false positives | misses |
+|---|---|---|---|---|---|
+| `3_te1` (10 s) | held-out, same camera | 1 (t = 2.56 s, loaded forklift drives in) | 1 | 0 | 0 |
+| `7_te1` (7 s) | held-out, same camera | 0 (forklift tracked, drives away from the zone) | 0 | 0 | 0 |
+| `0_te1` (15 s) | other camera, no forklift | 0 (no detections at all) | 0 | 0 | 0 |
+| `4_te1` (7 s) | other camera, no forklift | 0 (no detections at all) | 0 | 0 | 0 |
+
+Speed (ONNX Runtime, CPUExecutionProvider, 640 px input, 13th Gen Intel Core i7-13650HX): **20.8 ms/frame mean,
+22.4–22.8 ms p95 (~48 FPS)** on these clips; the package benchmark on 150 frames of the training video gave
+20.74 ms mean / 22.33 ms p95 / 48.2 FPS. Four short clips is a small test: this shows the pipeline works end to end,
+not a measured accuracy.
 
 ## Architecture
 ```
