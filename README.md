@@ -136,25 +136,25 @@ Type check: `npm --prefix web run typecheck`.
 
 ## 3-minute check
 ### A. Synthetic demo (no download)
-1. Start screen → «Пример: погрузчик и пешеходная зона» → «Нет видео под рукой — взять демо» → «Начать».
-2. Describe: Claude's spec appears (~10 s). Answer its question by clicking 4 corners of the hatched area → «Сохранить зону».
-3. Discover: check frame count and cost (~$0.01 per frame measured), set limit `2` → «Разметить 16 кадров».
-4. Validate: drag an edge of a box → it turns «исправлено», the dashed Claude original stays visible, the queue counter drops.
+1. Start screen → **Example: forklift and pedestrian zone** → **No video at hand? Use the demo** → **Start** (UI is English by default; RU toggle bottom-left).
+2. Describe: Claude's spec appears (~10 s). Answer its question by clicking 4 corners of the hatched area → **Save zone**.
+3. Discover: check frame count and cost (~$0.01 per frame measured), set limit `2` → **Label 16 frames**.
+4. Validate: drag an edge of a box → it turns **corrected**, the dashed Claude original stays visible, the queue counter drops.
    Press A / N to accept and move on; Ctrl+Z undoes. **Reload the page**: same frame, same correction, history shows it.
-5. «Собрать и экспортировать» → download the zip (data.yaml, labels, COCO, manifest with the original vs corrected box).
+5. **Build and export** → download the zip (data.yaml, labels, COCO, manifest with the original vs corrected box).
 6. Agents → run the label auditor: watch it plan, look at frames and file findings; open Validate to apply or dismiss them.
-7. Improve → «Построить треки и найти события» → 2 events (00:03.68, 00:15.84) for the moving forklift, none for the parked one.
+7. Improve → **Build tracks and find events** → 2 events (00:03.68, 00:15.84) for the moving forklift, none for the parked one.
    Move a zone corner → events are re-checked instantly, no retraining.
-8. Train → «Обучить локально» (100 epochs ≈ 4–6 min on CPU); Deploy → «Собрать пакет и замерить» → latency measured
+8. Train → **Train locally** (100 epochs ≈ 4–6 min on CPU); Deploy → **Build package and measure** → latency measured
    on this CPU and an offline run of the package on the demo video.
 
 ### B. Real clips (after step 5 of the run section)
 1. Create a new project with the task: *«Отмечай моменты, когда погрузчик въезжает в зону. Стоящий в зоне погрузчик
    повторным событием не считай.»* and upload `data/external/safety-clips/forklift_train.mp4`.
-2. Describe → video card: enter the clip boundaries (field «Склейки роликов») `13.0, 23.1, 34.1, 41.2, 51.2` and the
-   source line, press «Сохранить». Tracks never run across cuts; validation takes whole clips (41.2–55.2 s).
-3. Draw the zone on a frame when Claude asks for it (or in Improve → «Зона»).
-4. Discover: set «Сколько кадров выбрать» to 72 → «Выбрать заново», check the frame count and cost estimate, set a
+2. Describe → video card: enter the clip boundaries (field **Clip cuts, s**) `13.0, 23.1, 34.1, 41.2, 51.2` and the
+   source line, press **Save**. Tracks never run across cuts; validation takes whole clips (41.2–55.2 s).
+3. Draw the zone on a frame when Claude asks for it (or in Improve → **Zone**).
+4. Discover: set the frame count to 72 → **Pick again**, check the frame count and cost estimate, set a
    spend limit, run Claude labeling.
 5. Validate the proposals (accept / fix / reject / add), build the dataset, Train with a 15-minute time budget,
    Deploy → build the package.
