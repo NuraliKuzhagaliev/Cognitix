@@ -19,7 +19,7 @@ outside into the zone polygon; staying inside never re-fires), so the rule can b
 final model runs offline on a CPU.
 
 **What improves (measured in this repo, one real project, 72 keyframes):** the person reviewed instead of drawing —
-of Claude's 72 proposed boxes, 63 were accepted unchanged, 4 corrected, 0 rejected, 5 boxes added by hand; Claude
+of Claude's 67 proposed boxes, 63 were accepted unchanged, 4 corrected, 0 rejected, and the person added 5 missed boxes (72 in the dataset); Claude
 labeling cost $0.61 (~$0.0085 per frame); the label auditor found 5/5 deliberately corrupted boxes in a separate
 eval; the trained model runs at ~21 ms per frame on a laptop CPU with no cloud calls. A timed manual-vs-review trial
 is built into the UI but was not run by a person, so time savings are not claimed.
