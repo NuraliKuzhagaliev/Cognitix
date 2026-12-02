@@ -179,7 +179,7 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .frame-stage svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .frame-hud { position: absolute; left: 10px; top: 10px; display: flex; gap: 6px; pointer-events: none; }
 .hud-chip { background: rgba(12, 13, 15, 0.82); border: 1px solid rgba(255, 255, 255, 0.18); padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; }
-.box-label { font: 700 12px var(--font); paint-order: stroke; stroke: #0b0c0e; stroke-width: 3px; }
+.box-label { font-family: var(--font); font-weight: 700; paint-order: stroke; stroke: #0b0c0e; }
 .timeline { position: relative; height: 46px; margin-top: 12px; border-radius: var(--radius-s); background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
 .tl-mark { position: absolute; top: 8px; width: 10px; height: 28px; transform: translateX(-5px); border-radius: 3px; border: 1px solid var(--border-strong); background: var(--surface-3); padding: 0; cursor: pointer; }
 .tl-mark.validated { background: color-mix(in srgb, var(--ok) 45%, var(--surface-3)); border-color: var(--ok); }

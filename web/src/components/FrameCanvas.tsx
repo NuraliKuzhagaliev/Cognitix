@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Box, ObjectState } from "../types";
 
 export interface CanvasObject {
@@ -71,8 +71,21 @@ export function FrameCanvas(p: Props) {
   const mode = p.mode ?? "select";
   const W = p.width;
   const H = p.height;
-  const stroke = Math.max(2, W / 420);
-  const hs = Math.max(8, W / 110);
+  // Image pixels per screen pixel: keeps labels, strokes and handles a constant on-screen size at any width.
+  const [px, setPx] = useState(W / 900);
+  useEffect(() => {
+    const el = svg.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setPx(W / w);
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [W]);
+  const stroke = 2 * px;
+  const hs = 10 * px;
+  const font = 13 * px;
 
   function point(e: React.PointerEvent): [number, number] {
     const r = svg.current!.getBoundingClientRect();
@@ -205,7 +218,7 @@ export function FrameCanvas(p: Props) {
                     strokeWidth={stroke * 0.7}
                     strokeDasharray="4 4"
                   />
-                  <text x={sx(o.originalBox[0]) + 4} y={sy(o.originalBox[3]) - 6} className="box-label" fill="#ffffff" fontSize={Math.max(12, W / 80)}>
+                  <text x={sx(o.originalBox[0]) + 4} y={sy(o.originalBox[3]) - 6} className="box-label" fill="#ffffff" fontSize={font * 0.9} strokeWidth={3 * px}>
                     исходно: Claude
                   </text>
                 </g>
@@ -227,7 +240,7 @@ export function FrameCanvas(p: Props) {
                   else e.stopPropagation();
                 }}
               />
-              <text x={sx(x1) + 2} y={Math.max(sy(y1) - 6, 14)} className="box-label" fill={st.color} fontSize={Math.max(13, W / 70)}>
+              <text x={sx(x1) + 2} y={Math.max(sy(y1) - 6 * px, font)} className="box-label" fill={st.color} fontSize={font} strokeWidth={3 * px}>
                 {st.glyph} {o.label} · {st.word}
               </text>
               {sel &&
