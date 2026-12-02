@@ -7,7 +7,7 @@ code, and investigate wrong events, with a human approving every risky step.
 
 ![Cognitix start screen](docs/screenshot-home.jpg)
 
-Demo video (1:14): [video/cognitix-launch.mp4](video/cognitix-launch.mp4)
+Demo video (1:52): [video/cognitix-demo.mp4](video/cognitix-demo.mp4). Footage: Safe and Unsafe Behaviours dataset (O. Onal, E. Dandil, CC BY 4.0); music and swooshes: Mixkit; voice: ElevenLabs.
 
 ## Quick start for absolute beginners (Windows, ~15 minutes)
 You do not need to know programming. Copy each grey command, paste it, press **Enter**, wait until it finishes.
