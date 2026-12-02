@@ -572,7 +572,9 @@ def review_queue(pid: str) -> list[str]:
     except Exception:  # noqa: BLE001 - findings table appears with the agents module
         flagged = set()
     open_frames = [f for f in frames if f["status"] == "proposed" or f["id"] in flagged]
-    open_frames.sort(key=lambda f: (f["id"] not in flagged, not f["disputed"], f["t"]))
+    # Unreviewed frames come first (flagged ones at the very top); already reviewed frames that the auditor
+    # flagged come after them, so "next" never loops over frames that are already done.
+    open_frames.sort(key=lambda f: (f["status"] != "proposed", f["id"] not in flagged, not f["disputed"], f["t"]))
     return [f["id"] for f in open_frames]
 
 
