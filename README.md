@@ -1,12 +1,13 @@
 # Cognitix — Zero-Shot to Edge
 
-No-code platform for video analytics. A person who knows their object, but not ML, describes the task in plain words,
-checks the labels Claude proposes on real video frames, fixes mistakes where they see them, and gets a versioned
-dataset, a locally trained detector and a CPU runtime package that runs without Claude. Two Claude agents work
-alongside: a **label auditor** that hunts annotation mistakes before training, and an **ML engineer** that writes and
-smoke-tests its own training script and asks a human to approve it.
+**Track: Ambitious AI-agent solution.** No-code computer vision for fixed cameras: describe what the camera should
+notice in one sentence, review the boxes Claude proposes on real frames, and get a locally trained detector plus an
+edge package that runs on a CPU without Claude. Claude agents audit the labels, write and smoke-test the training
+code, and investigate wrong events, with a human approving every risky step.
 
-Demo video: [video/cognitix-launch.mp4](video/cognitix-launch.mp4) (1:14)
+![Cognitix start screen](docs/screenshot-home.jpg)
+
+Demo video (1:14): [video/cognitix-launch.mp4](video/cognitix-launch.mp4)
 
 ## User and problem
 **User:** a warehouse or site manager who knows the operation but not ML. They type: *«Отмечай моменты, когда
