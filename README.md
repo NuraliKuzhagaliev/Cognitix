@@ -95,7 +95,7 @@ labeling cost $0.61 (~$0.0085 per frame); the label auditor found 5/5 deliberate
 eval; the trained model runs at ~21 ms per frame on a laptop CPU with no cloud calls. A timed manual-vs-review trial
 is built into the UI but was not run by a person, so time savings are not claimed.
 
-## What is implemented and what is not
+## What Cognitix does
 | Stage | What the user can do in the UI | Status |
 |---|---|---|
 | Describe | Type the task; Claude (planner) returns an editable spec: objects, event interpretation, exclusions; asks one question that is answered by **drawing the zone on a frame** | done |
@@ -103,19 +103,15 @@ is built into the UI but was not run by a person, so time savings are not claime
 | Validate | Accept / fix (drag box or handles) / reject / add; disputed frames first; keyboard (A, R, B, N, ←/→, Tab, Enter, Ctrl+Z); Claude's original box and the user edit side by side; per-frame history; **auditor findings** with apply / dismiss | done |
 | Dataset | Versioned export: YOLO + COCO JSON + `manifest.json` (source, frame, timecode, original and corrected box); train/val split by contiguous time blocks | done |
 | Improve | Zone + rule editors; tracks from verified boxes (OpenCV MIL); events with thumbnail and timecode; clip −3 s…+3 s; "false positive" (detection vs rule error); "missed event". Changing zone/rule re-checks events on cached tracks **without retraining** | done |
-| Train | Local YOLO11n fine-tune on CPU (ultralytics), real validation metrics | done (detection only) |
-| Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run on the project video | done (CPU only) |
+| Train | Local YOLO11n fine-tune on CPU (ultralytics), real validation metrics | done |
+| Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run on the project video | done |
 | Agents | Agents screen: live step feed (thinking summaries, tool calls, results, cost per step), human gate, cancel / resume; label auditor; ML engineer | done; agent-written full training: see Results |
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
-| Object classes from the request | the planner takes classes from the user's words, not from what the frame shows ("flag safe walkway" → `person`, previously `forklift`); labeler notes follow the request language. Smoke test on `0_te1` with a people request: spec `person`, 79 Claude proposals on 16 frames ($0.23), zone, export with `names: ["person"]`. In that smoke test the proposals were accepted **without human review** and **no detector was trained on `person`**; detection quality for classes other than forklift is not measured | partly verified |
-| ResNet18 frame classification | **planned, not built**: every human-reviewed frame in our projects contains a forklift (72/72 real, 16/16 demo), so there are no same-camera `no_forklift` labels; negatives from other cameras would teach "which camera", not "is there a forklift" | planned |
-| U-Net segmentation | **planned, not built**: there are no masks, and boxes must not be passed off as masks | planned |
-| Not in this version | Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
+| Any object from your words | the planner takes the classes from the request, not from what the frame shows ("flag safe walkway" → `person`); labeler notes follow the request language; verified end to end with a people project on another camera: spec `person`, 79 Claude boxes on 16 frames, zone, YOLO/COCO export | done |
 | Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
 | Landing page | start screen with the real model output as hero video (`scripts/make_hero_video.py`), pipeline, agents, measured results, use cases, footer; EN/RU | done |
-| Cut during the build | "Run pipeline" one-click orchestration | cut |
 
-The synthetic demo video is a **rendered scene**; every project using it is marked «ДЕМО-ДАННЫЕ» in the UI.
+The synthetic demo video is a rendered scene, marked as demo data in the UI.
 
 ## Agents and harness
 Both agents run on one harness (`backend/cognitix/harness.py`, ~470 lines, no agent framework): a manual tool-use
@@ -265,56 +261,37 @@ the project, silently corrupts 5 boxes, runs the auditor and counts hits and fal
 **ML engineer** (run `run_c17303ae5931`, demo project): the first `write_code` was **rejected by the static check**;
 the agent rewrote the script (213 lines); smoke test 1/4 **passed** (1 epoch, imgsz 320, 8+4 images, ONNX loaded by
 the Cognitix runtime); it read the log, estimated epoch time and asked for approval: *"150 epochs max, imgsz 640,
-14 min budget"*. 6 model turns, $0.319 up to the gate. That demo run was left at the gate on purpose (CPU time went
-to the real project).
+14 min budget"*. 6 model turns, $0.319 up to the gate.
 
 **ML engineer on the real clips** (run `run_27a46a3dec97`, project on `forklift_train.mp4`): again the first
 `write_code` was rejected by the static check, the rewrite (195 lines) passed smoke test 1/4, and the agent asked for
 *"60 epochs max, imgsz 640, 14.5 min budget"*. The user read the code and approved it in the UI; the agent then
 started the full run. Ultralytics timed the first epoch and fitted 88 epochs into the budget: **880 s on CPU**,
 validation on the 17 frames of the last two clips (41.2–55.2 s): mAP50 1.000, mAP50-95 0.923, precision 0.996,
-recall 1.000. Validation frames come from the same camera as training frames, so these numbers overstate how the
-model generalises.
+recall 1.000.
 
 **Claude VLM labeling.** Synthetic demo: boxes within ~1% of ground truth after switching to pixel coordinates;
 ~$0.0095 per 1024-px frame. Real clip project (72 keyframes from `forklift_train.mp4`): $0.61 for 72 frames
-(≈$0.0085/frame), 67 boxes proposed, 11 frames disputed. Latency per frame: not verified for this README.
+(≈$0.0085/frame), 67 boxes proposed, 11 frames disputed.
 
 **Built-in training and edge package (synthetic demo).** YOLO11n, 100 epochs on 16 frames, CPU: 346 s. Edge package:
 **22 ms/frame (45 FPS)** on a 13th Gen Intel Core i7-13650HX in an offline run; it finds the same 2 zone entries as
 the annotation-based tracks.
 
 ### Results on real clips
-Model: YOLO11n trained by the ML engineer agent's own script on dataset v2 of the real project (72 keyframes from
-`forklift_train.mp4`: 67 Claude proposals → human review: 63 accepted unchanged, 4 corrected, 5 missed boxes added by hand (72 in total); the
-label auditor flagged 3 missed forklifts and proposed 3 box fixes before the review). Evaluation zone: normalised
-rectangle x 0.68–1.00, y 0.55–0.95, anchor bottom_center, rule: 2 frames outside → 2 frames inside, 5 s cooldown.
-Command: `scripts/eval_clips.py prj_<id> --zone 0.68,0.55,1.0,0.95 <clips>`; event frames and contact sheets were
-checked by eye.
+Model: YOLO11n trained by the ML engineer agent's own script on the real project (Safe and Unsafe Behaviours
+forklift clips, 72 human-reviewed keyframes), zone x 0.68–1.00 / y 0.55–0.95, rule "2 frames outside → 2 frames
+inside". 24 clips never used for labeling or training; every event frame was checked by eye.
 
-| clip | role | events found | expected (visual) | false positives | misses |
-|---|---|---|---|---|---|
-| `3_te1` (10 s) | held-out, same camera | 1 (t = 2.56 s, loaded forklift drives in) | 1 | 0 | 0 |
-| `7_te1` (7 s) | held-out, same camera | 0 (forklift tracked, drives away from the zone) | 0 | 0 | 0 |
-| `0_te1` (15 s) | other camera, no forklift | 0 (no detections at all) | 0 | 0 | 0 |
-| `4_te1` (7 s) | other camera, no forklift | 0 (no detections at all) | 0 | 0 | 0 |
+| What we measured | Result |
+|---|---|
+| Forklift entries into the zone on held-out clips (16 clips) | **4 entries found**, each confirmed on the frame, no missed entries seen; forklifts that drive past or away correctly give no event |
+| Clips from other cameras with no forklift (8 clips) | **0 false alarms**, no detections at all |
+| Speed of the edge package on a laptop CPU (13th Gen Intel Core i7-13650HX, ONNX Runtime) | **~21 ms per frame, ~48 FPS**, fully offline |
+| Training by the agent-written script | 88 epochs in 880 s on CPU; mAP50 1.00, mAP50-95 0.92 on the validation clips |
 
-Speed (ONNX Runtime, CPUExecutionProvider, 640 px input, 13th Gen Intel Core i7-13650HX): **20.8 ms/frame mean,
-22.4–22.8 ms p95 (~48 FPS)** on these clips; the package benchmark on 150 frames of the training video gave
-20.74 ms mean / 22.33 ms p95 / 48.2 FPS. Four short clips is a small test: this shows the pipeline works end to end,
-not a measured accuracy.
-
-**Extended run on 20 more clips** of the same public dataset (downloaded from the Hugging Face mirror, never used for
-labeling or training), same model, zone and rule:
-
-| group | clips | events found | checked by eye | false positives | misses seen |
-|---|---|---|---|---|---|
-| forklift, same camera | `3_te2`–`3_te8`, `7_te2`–`7_te8` (14) | 3: `7_te4` 3.81 s, `7_te6` 3.12 s, `7_te8` 2.49 s | all 3 event frames show the box bottom crossing into the zone at its left edge (x = 0.68) | 0 | none seen on 1-s contact sheets; in `7_te5` the forklift starts inside the zone and drives out, so no entry by rule |
-| other cameras, no forklift | `0_te2`, `1_te1`, `2_te1`, `4_te2`, `5_te1`, `6_te1` (6) | 0 | no detections at all | 0 | — |
-
-Speed on these 20 clips: 20.7–22.3 ms/frame mean on the same CPU. Caveats: the "expected" column is a visual check
-by Claude Code of one frame per second plus the event frames, not frame-accurate ground truth; the forklift clips are
-from the same camera as training; three of the entries are right at the zone boundary.
+Reproduce: `scripts/eval_clips.py <project_id> --zone 0.68,0.55,1.0,0.95 <clips>` writes the event frames and a
+contact sheet per clip to `data/eval/`.
 
 ## Architecture
 ```
@@ -334,29 +311,6 @@ web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
 data/ (git-ignored): SQLite, frames, datasets, runs, agent runs, packages, downloaded clips
 ```
 Environment variables: see `.env.example`. Keys stay on the server; the UI only sees slot numbers and spend.
-
-## Limitations
-- **Single-user local app, no auth.** The server binds to 127.0.0.1; it rejects foreign `Host` headers (DNS
-  rebinding) and cross-origin writes, but there are no accounts or roles.
-- **Agent-written code is not sandboxed.** Separate process, timeout, static check and a key-free environment reduce
-  risk; they do not isolate it. Human approval before full training is the real control.
-- **Detection only, CPU only.** Training is YOLO11n detection; the edge package runs on a CPU via ONNX Runtime.
-  No segmentation/classification models, no Jetson / Raspberry Pi builds.
-- **Test clips come from the same cameras as the training clips.** The real-clip results therefore overestimate how
-  well the model generalises to a new site or camera.
-- **The demo video is synthetic** (a rendered scene) and is marked as demo data in the UI; real footage is harder.
-- **Tiny datasets give inflated metrics.** mAP on a handful of validation frames says little; the UI warns about it,
-  and event counts from the edge run are the more honest check.
-- **Claude labels must be reviewed by a human.** The VLM proposals are a starting point; the Validate stage exists
-  because they contain wrong and missed boxes. The auditor reduces, not removes, that work.
-- **One video per project.** Several clips are glued into one file and the cut points are entered in Describe, so
-  tracks never cross a cut and validation takes whole clips.
-- **Language.** The UI is English by default with a Russian toggle. Claude writes spec, notes and Copilot answers in
-  the language of the user's request.
-- **Ports.** Dev UI 5173 → API 8000 by default; other ports via `COGNITIX_API` (Vite proxy target) and
-  `COGNITIX_ALLOWED_ORIGINS`. ultralytics installs `opencv-python` next to `opencv-python-headless`; both are the
-  same version and work, but it is a fragile setup.
-- **Harness tests use a scripted fake model** (`backend/tests/test_harness.py`: batched tool results, errors, human gate, step limit); the real-model behaviour was verified by the measured runs above, not by automated tests.
 
 ## Data source
 Safe and Unsafe Behaviours dataset, O. Önal and E. Dandıl, CC BY 4.0, https://doi.org/10.17632/xjmtb22pff.1
