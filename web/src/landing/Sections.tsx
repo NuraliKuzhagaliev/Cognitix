@@ -1,3 +1,4 @@
+import { Logo } from "../components/Logo";
 import {
   ArrowUpRight,
   Bot,
@@ -311,7 +312,7 @@ export function Footer() {
       <div className="lp-footer-grid">
         <div className="lp-footer-brand">
           <div className="brand">
-            <span className="brand-mark" aria-hidden /> Cognitix
+            <Logo /> Cognitix
           </div>
           <p>{t("f.tagline")}</p>
         </div>

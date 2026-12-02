@@ -1,3 +1,4 @@
+import { Logo } from "./Logo";
 import { ArrowRight, Film, FlaskConical, KeyRound, Languages, Loader2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { navigate } from "../App";
@@ -71,7 +72,7 @@ export function Home() {
       <header className="lp-nav">
         <div className="lp-nav-in">
           <div className="brand">
-            <span className="brand-mark" aria-hidden /> Cognitix
+            <Logo /> Cognitix
           </div>
           <nav className="lp-nav-links" aria-label={t("nav.main")}>
             {NAV.map((n) => (
