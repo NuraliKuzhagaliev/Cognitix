@@ -248,7 +248,7 @@ Environment variables: see `.env.example`. Keys stay on the server; the UI only 
   and event counts from the edge run are the more honest check.
 - **Claude labels must be reviewed by a human.** The VLM proposals are a starting point; the Validate stage exists
   because they contain wrong and missed boxes. The auditor reduces, not removes, that work.
-- **The agent harness has no automated tests yet;** it was verified by the measured runs above.
+- **Harness tests use a scripted fake model** (`backend/tests/test_harness.py`: batched tool results, errors, human gate, step limit); the real-model behaviour was verified by the measured runs above, not by automated tests.
 
 ## Data source
 Safe and Unsafe Behaviours dataset, O. Önal and E. Dandıl, CC BY 4.0, https://doi.org/10.17632/xjmtb22pff.1
