@@ -1,0 +1,218 @@
+export type Stage = "describe" | "discover" | "validate" | "train" | "deploy" | "improve";
+export type Box = [number, number, number, number];
+export type ObjectState = "proposed" | "accepted" | "corrected" | "rejected" | "added";
+
+export interface SpecObject {
+  name: string;
+  label_ru: string;
+  description: string;
+}
+
+export interface SpecEvent {
+  type: "zone_entry" | "none";
+  subject: string;
+  zone_name: string;
+  interpretation: string;
+  ignore: string[];
+  anchor: "bottom_center" | "center";
+  min_outside_frames: number;
+  min_inside_frames: number;
+  cooldown_s: number;
+}
+
+export interface Spec {
+  title: string;
+  objects: SpecObject[];
+  event: SpecEvent | null;
+  expected_output: string;
+  question: { text: string; answer_by_action: "draw_zone" | "none" } | null;
+  assumptions: string[];
+}
+
+export interface Rule {
+  object_class: string;
+  anchor: "bottom_center" | "center";
+  min_outside_frames: number;
+  min_inside_frames: number;
+  min_motion: number;
+  cooldown_s: number;
+}
+
+export interface Zone {
+  points: [number, number][];
+  name: string;
+}
+
+export interface Counts {
+  frames: number;
+  frames_validated: number;
+  frames_disputed_open: number;
+  frames_proposed: number;
+  objects_proposed: number;
+  objects_accepted: number;
+  objects_corrected: number;
+  objects_rejected: number;
+  objects_added: number;
+  events: number;
+}
+
+export interface VideoState {
+  status: "processing" | "ready" | "error";
+  filename: string;
+  size: number;
+  error?: string;
+  preview?: boolean;
+  source?: string;
+  info?: { width: number; height: number; fps: number; frame_count: number; duration_s: number };
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  prompt: string;
+  stage: Stage;
+  spec: Spec | null;
+  spec_version: number;
+  zone: Zone | null;
+  zone_version: number;
+  rule: Rule;
+  rule_version: number;
+  video: VideoState | null;
+  cuts: number[];
+  budget_limit_usd: number | null;
+  spent_usd: number;
+  is_demo: boolean;
+  counts: Counts;
+  next_action: string;
+  thumb_url: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Provenance {
+  agent: "labeler" | "user";
+  model?: string;
+  key_slot?: number;
+  prompt_version?: string;
+  spec_version?: number;
+  frame_no: number;
+  t: number;
+  cached?: boolean;
+  at: number;
+}
+
+export interface LabelObject {
+  id: string;
+  frame_id: string;
+  cls: string;
+  box: Box;
+  original_box: Box | null;
+  source: "claude" | "user";
+  state: ObjectState;
+  confidence: number | null;
+  note: string | null;
+  provenance: Provenance | null;
+  updated_at: number;
+}
+
+export interface Revision {
+  id: number;
+  action: string;
+  target: string;
+  target_id: string;
+  before: Partial<LabelObject> | null;
+  after: Partial<LabelObject> | null;
+  undone: boolean;
+  at: number;
+}
+
+export interface Frame {
+  id: string;
+  frame_no: number;
+  t: number;
+  width: number;
+  height: number;
+  status: "pending" | "proposed" | "validated";
+  disputed: boolean;
+  dispute_reason: string | null;
+  note: string | null;
+  url: string;
+  counts?: { total: number; proposed: number; rejected: number };
+  objects?: LabelObject[];
+  history?: Revision[];
+}
+
+export interface Job {
+  id: string;
+  project_id: string;
+  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes";
+  status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
+  progress: { done?: number; total?: number; step?: string; cost_usd?: number; cached?: number; map50?: number };
+  result: Record<string, unknown> | null;
+  error: string | null;
+  updated_at: number;
+}
+
+export interface Estimate {
+  frames_selected: number;
+  frames_cached: number;
+  frames_to_pay: number;
+  per_frame_usd: number;
+  estimate_usd: number;
+  model: string;
+  key_slot: number;
+  key_remaining_usd: number;
+  project_limit_usd: number | null;
+  project_spent_usd: number;
+}
+
+export interface Dataset {
+  id: string;
+  version: number;
+  stats: {
+    train: number;
+    val: number;
+    boxes: number;
+    empty_frames: number;
+    corrected: number;
+    added: number;
+    rejected: number;
+    classes: string[];
+  };
+  created_at: number;
+  download_url: string;
+}
+
+export interface CvEvent {
+  id: string;
+  track_id: string | null;
+  frame_no: number;
+  t: number;
+  origin: "rule" | "user_missed";
+  verdict: "false_positive" | "confirmed" | "missed" | null;
+  zone_version: number;
+  rule_version: number;
+  thumb_url: string;
+}
+
+export interface BudgetStatus {
+  slots: { slot: number; env_name: string; configured: boolean; declared_budget_usd: number; spent_usd: number }[];
+  roles: Record<string, number>;
+  billing: { shared_billing: boolean; shared_pool_usd: number };
+  total_spent_usd: number;
+  model: string;
+  pricing_per_mtok: { input: number; output: number; cache_read: number };
+}
+
+export interface TrainRun {
+  id: string;
+  kind: "train" | "package";
+  created_at: number;
+  meta: Record<string, unknown>;
+}
+
+export interface CopilotAction {
+  label: string;
+  action: "show_disputed" | "goto_frame" | "open_stage" | "edit_zone" | "edit_rule" | "start_labeling" | "export_dataset";
+  arg: string;
+}

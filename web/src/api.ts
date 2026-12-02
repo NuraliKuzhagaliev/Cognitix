@@ -1,0 +1,126 @@
+import type {
+  BudgetStatus,
+  CopilotAction,
+  CvEvent,
+  Dataset,
+  Estimate,
+  Frame,
+  Job,
+  LabelObject,
+  Project,
+  Rule,
+  Spec,
+  TrainRun,
+} from "./types";
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    public code: string,
+    public status: number,
+  ) {
+    super(message);
+  }
+}
+
+async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
+  const init: RequestInit = { method, headers: {} };
+  if (body instanceof FormData) init.body = body;
+  else if (body !== undefined) {
+    init.body = JSON.stringify(body);
+    (init.headers as Record<string, string>)["Content-Type"] = "application/json";
+  }
+  let res: Response;
+  try {
+    res = await fetch(url, init);
+  } catch {
+    throw new ApiError("Сервер Cognitix недоступен. Проверьте, что backend запущен.", "network", 0);
+  }
+  if (!res.ok) {
+    let message = `Ошибка ${res.status}`;
+    let code = "http";
+    try {
+      const data = await res.json();
+      if (typeof data.message === "string") message = data.message;
+      else if (Array.isArray(data.detail)) message = "Некорректные данные запроса.";
+      if (typeof data.error === "string") code = data.error;
+    } catch {
+      /* non-JSON error body */
+    }
+    throw new ApiError(message, code, res.status);
+  }
+  return (await res.json()) as T;
+}
+
+type Mutation = { frame: Frame; counts: Project["counts"]; object?: LabelObject | null };
+
+export const api = {
+  projects: () => request<Project[]>("GET", "/api/projects"),
+  createProject: (name: string, prompt: string) => request<Project>("POST", "/api/projects", { name, prompt }),
+  project: (pid: string) => request<Project>("GET", `/api/projects/${pid}`),
+  patchProject: (pid: string, body: Partial<{ name: string; prompt: string; stage: string; budget_limit_usd: number; clear_budget: boolean }>) =>
+    request<Project>("PATCH", `/api/projects/${pid}`, body),
+  deleteProject: (pid: string) => request<{ ok: boolean }>("DELETE", `/api/projects/${pid}`),
+  plan: (pid: string) => request<{ project: Project; cost_usd: number }>("POST", `/api/projects/${pid}/plan`),
+  putSpec: (pid: string, spec: Spec) => request<Project>("PUT", `/api/projects/${pid}/spec`, spec),
+  uploadVideo: (pid: string, file: File) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    return request<Job>("POST", `/api/projects/${pid}/video`, fd);
+  },
+  demoVideo: (pid: string) => request<Job>("POST", `/api/projects/${pid}/demo-video`),
+  putCuts: (pid: string, cuts: number[]) => request<Project>("PUT", `/api/projects/${pid}/cuts`, { cuts }),
+  putSource: (pid: string, source: string) => request<Project>("PUT", `/api/projects/${pid}/video/source`, { source }),
+  reselectKeyframes: (pid: string, count: number) => request<Job>("POST", `/api/projects/${pid}/keyframes`, { count }),
+  jobs: (pid: string) => request<Job[]>("GET", `/api/projects/${pid}/jobs`),
+  cancelJob: (id: string) => request<{ ok: boolean }>("POST", `/api/jobs/${id}/cancel`),
+  resumeJob: (id: string) => request<Job>("POST", `/api/jobs/${id}/resume`),
+  estimate: (pid: string) => request<Estimate>("GET", `/api/projects/${pid}/labeling/estimate`),
+  startLabeling: (pid: string) => request<Job>("POST", `/api/projects/${pid}/labeling`),
+  frames: (pid: string) => request<{ frames: Frame[]; queue: string[] }>("GET", `/api/projects/${pid}/frames`),
+  frame: (pid: string, fid: string) => request<Frame>("GET", `/api/projects/${pid}/frames/${fid}`),
+  objectAction: (pid: string, oid: string, action: "accept" | "correct" | "reject", body?: { box?: number[]; cls?: string }) =>
+    request<Mutation>("POST", `/api/projects/${pid}/objects/${oid}/${action}`, body ?? {}),
+  addObject: (pid: string, fid: string, cls: string, box: number[]) =>
+    request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/objects`, { cls, box }),
+  markReviewed: (pid: string, fid: string) => request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/reviewed`),
+  undo: (pid: string) => request<Mutation & { undone: string }>("POST", `/api/projects/${pid}/undo`),
+  datasets: (pid: string) => request<Dataset[]>("GET", `/api/projects/${pid}/datasets`),
+  createDataset: (pid: string) => request<Dataset>("POST", `/api/projects/${pid}/datasets`),
+  putZone: (pid: string, points: [number, number][], name?: string) =>
+    request<{ project: Project; recheck: Record<string, unknown> }>("PUT", `/api/projects/${pid}/zone`, { points, name }),
+  putRule: (pid: string, rule: Partial<Rule>) =>
+    request<{ project: Project; recheck: Record<string, unknown> }>("PUT", `/api/projects/${pid}/rule`, rule),
+  startTracks: (pid: string) => request<Job>("POST", `/api/projects/${pid}/tracks`),
+  events: (pid: string) => request<CvEvent[]>("GET", `/api/projects/${pid}/events`),
+  verdict: (pid: string, eid: string, verdict: string | null, reason?: string) =>
+    request<{ event: CvEvent; queued_frame: Frame | null }>("POST", `/api/projects/${pid}/events/${eid}/verdict`, { verdict, reason }),
+  missed: (pid: string, t: number) =>
+    request<{ events: CvEvent[]; queued_frame: Frame | null }>("POST", `/api/projects/${pid}/events/missed`, { t }),
+  copilot: (pid: string, question: string, frame_id?: string | null, object_id?: string | null) =>
+    request<{ answer: string; actions: CopilotAction[]; cost_usd: number }>("POST", `/api/projects/${pid}/copilot`, {
+      question,
+      frame_id,
+      object_id,
+    }),
+  trainStatus: (pid: string) =>
+    request<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] }>("GET", `/api/projects/${pid}/train`),
+  startTrain: (pid: string, epochs: number, use_engineer: boolean, time_budget_min: number | null) =>
+    request<Job>("POST", `/api/projects/${pid}/train`, { epochs, use_engineer, time_budget_min }),
+  startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
+  budget: () => request<BudgetStatus>("GET", "/api/settings/budget"),
+  putRoles: (roles: Record<string, number>) => request<BudgetStatus>("PUT", "/api/settings/roles", { roles }),
+  putBilling: (shared_billing: boolean, shared_pool_usd: number) =>
+    request<BudgetStatus>("PUT", "/api/settings/billing", { shared_billing, shared_pool_usd }),
+};
+
+export function timecode(t: number): string {
+  const m = Math.floor(t / 60);
+  const s = t - m * 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
+}
+
+export function usd(v: number | null | undefined): string {
+  if (v === null || v === undefined) return "—";
+  return v < 1 ? `$${v.toFixed(3)}` : `$${v.toFixed(2)}`;
+}

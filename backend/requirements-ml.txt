@@ -1,0 +1,12 @@
+# Train/Deploy module (backend/cognitix/ml). Versions as installed and verified on
+# Windows 11, Python 3.13, CPU-only torch from PyPI.
+#
+# Runtime (also shipped in the edge package requirements):
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
+onnxruntime==1.32.0
+# Training + ONNX export (server only):
+ultralytics==8.4.225
+torch==2.15.0
+torchvision==0.29.2
+onnx==1.23.2
