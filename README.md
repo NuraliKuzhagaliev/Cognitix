@@ -215,6 +215,18 @@ Speed (ONNX Runtime, CPUExecutionProvider, 640 px input, 13th Gen Intel Core i7-
 20.74 ms mean / 22.33 ms p95 / 48.2 FPS. Four short clips is a small test: this shows the pipeline works end to end,
 not a measured accuracy.
 
+**Extended run on 20 more clips** of the same public dataset (downloaded from the Hugging Face mirror, never used for
+labeling or training), same model, zone and rule:
+
+| group | clips | events found | checked by eye | false positives | misses seen |
+|---|---|---|---|---|---|
+| forklift, same camera | `3_te2`–`3_te8`, `7_te2`–`7_te8` (14) | 3: `7_te4` 3.81 s, `7_te6` 3.12 s, `7_te8` 2.49 s | all 3 event frames show the box bottom crossing into the zone at its left edge (x = 0.68) | 0 | none seen on 1-s contact sheets; in `7_te5` the forklift starts inside the zone and drives out, so no entry by rule |
+| other cameras, no forklift | `0_te2`, `1_te1`, `2_te1`, `4_te2`, `5_te1`, `6_te1` (6) | 0 | no detections at all | 0 | — |
+
+Speed on these 20 clips: 20.7–22.3 ms/frame mean on the same CPU. Caveats: the "expected" column is a visual check
+by Claude Code of one frame per second plus the event frames, not frame-accurate ground truth; the forklift clips are
+from the same camera as training; three of the entries are right at the zone boundary.
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
