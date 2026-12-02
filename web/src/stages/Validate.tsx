@@ -2,22 +2,24 @@ import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, Sca
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
-import { FrameCanvas, STATE_STYLE } from "../components/FrameCanvas";
-import { useT } from "../i18n";
+import { FrameCanvas, STATE_STYLE, stateWord } from "../components/FrameCanvas";
+import { useLang, useT } from "../i18n";
+import { type StageKey, type StageT, useS } from "../i18n.stages";
 import type { Box, Dataset, Finding, Frame, LabelObject, Revision } from "../types";
 
-const ACTION_TEXT: Record<string, string> = {
-  accept: "принято предложение",
-  correct: "исправлена рамка/класс",
-  reject: "отклонено",
-  add: "добавлен пропущенный объект",
-  mark_reviewed: "кадр отмечен проверенным",
+const ACTION_TEXT: Record<string, StageKey> = {
+  accept: "validate.act.accept",
+  correct: "validate.act.correct",
+  reject: "validate.act.reject",
+  add: "validate.act.add",
+  mark_reviewed: "validate.act.mark_reviewed",
 };
 
-function describeRevision(r: Revision, labels: Record<string, string>): string {
+function describeRevision(r: Revision, labels: Record<string, string>, s: StageT): string {
   const obj = (r.after ?? r.before) as Partial<LabelObject> | null;
-  const who = obj?.cls ? labels[obj.cls] ?? obj.cls : "кадр";
-  return `${who}: ${ACTION_TEXT[r.action] ?? r.action}`;
+  const who = obj?.cls ? labels[obj.cls] ?? obj.cls : s("validate.frame");
+  const key = ACTION_TEXT[r.action];
+  return `${who}: ${key ? s(key) : r.action}`;
 }
 
 export function Validate() {
@@ -38,6 +40,8 @@ export function Validate() {
   const duration = p.video?.info?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
   const currentId = ws.selection.frameId ?? ws.routeFrame;
   const t = useT();
+  const s = useS();
+  const lang = useLang();
   const [findings, setFindings] = useState<Finding[]>([]);
   const [auditorOnly, setAuditorOnly] = useState(false);
   const [findingBusy, setFindingBusy] = useState<string | null>(null);
@@ -221,7 +225,7 @@ export function Validate() {
     try {
       const d = await api.createDataset(p.id);
       setDatasets([d, ...datasets]);
-      ws.toast(`Датасет v${d.version} собран: ${d.stats.boxes} рамок`);
+      ws.toast(s("validate.datasetBuilt", { v: d.version, n: d.stats.boxes }));
     } catch (e) {
       setError((e as ApiError).message);
     } finally {
@@ -232,10 +236,10 @@ export function Validate() {
   if (frames.length === 0 && !error) {
     return (
       <div className="card empty">
-        <h2>Нет кадров для проверки</h2>
-        <p className="muted">Получите предложения Claude на этапе Discover.</p>
+        <h2>{s("validate.noFrames")}</h2>
+        <p className="muted">{s("validate.noFramesHint")}</p>
         <button className="btn primary" onClick={() => ws.go("discover")}>
-          К ключевым кадрам
+          {s("validate.toKeyframes")}
         </button>
       </div>
     );
@@ -247,18 +251,18 @@ export function Validate() {
     <div className="validate">
       <div style={{ minWidth: 0 }}>
         <div className="row wrap" style={{ marginBottom: 10 }}>
-          <button className="btn sm" onClick={() => step(-1)} aria-label="Предыдущий кадр" title="Предыдущий кадр (←)">
+          <button className="btn sm" onClick={() => step(-1)} aria-label={s("validate.prev")} title={s("validate.prevTitle")}>
             <ChevronLeft size={16} />
           </button>
-          <button className="btn sm" onClick={() => step(1)} aria-label="Следующий кадр" title="Следующий кадр (→)">
+          <button className="btn sm" onClick={() => step(1)} aria-label={s("validate.next")} title={s("validate.nextTitle")}>
             <ChevronRight size={16} />
           </button>
           <button className="btn sm primary" onClick={() => goFrame(nextInQueue())} disabled={!nextInQueue()}>
-            Следующий в очереди <span className="kbd">N</span>
+            {s("validate.nextQueue")} <span className="kbd">N</span>
           </button>
           <label className="row" style={{ gap: 6, fontSize: 14 }}>
             <input type="checkbox" checked={ws.disputedOnly} onChange={(e) => ws.setDisputedOnly(e.target.checked)} />
-            Только спорные
+            {s("validate.disputedOnly")}
           </label>
           {openFindings.length > 0 && (
             <label className="row" style={{ gap: 6, fontSize: 14 }} title={`${openFindings.length} ${t("findings.open")}`}>
@@ -276,10 +280,10 @@ export function Validate() {
           )}
           <div className="spacer" />
           <button className={`btn sm ${mode === "draw" ? "primary" : ""}`} onClick={() => setMode(mode === "draw" ? "select" : "draw")} aria-pressed={mode === "draw"}>
-            <SquareDashedMousePointer size={15} aria-hidden /> Добавить пропущенный <span className="kbd">B</span>
+            <SquareDashedMousePointer size={15} aria-hidden /> {s("validate.addMissed")} <span className="kbd">B</span>
           </button>
           {mode === "draw" && classes.length > 1 && (
-            <select className="select" style={{ width: "auto" }} value={drawCls} onChange={(e) => setDrawCls(e.target.value)} aria-label="Класс нового объекта">
+            <select className="select" style={{ width: "auto" }} value={drawCls} onChange={(e) => setDrawCls(e.target.value)} aria-label={s("validate.newCls")}>
               {classes.map((c) => (
                 <option key={c.name} value={c.name}>
                   {c.label_ru}
@@ -287,8 +291,8 @@ export function Validate() {
               ))}
             </select>
           )}
-          <button className="btn sm" onClick={undo} title="Отменить последнее действие (Ctrl+Z)">
-            <Undo2 size={15} aria-hidden /> Отменить <span className="kbd">Ctrl+Z</span>
+          <button className="btn sm" onClick={undo} title={s("validate.undoTitle")}>
+            <Undo2 size={15} aria-hidden /> {s("validate.undo")} <span className="kbd">Ctrl+Z</span>
           </button>
         </div>
         {frame && (frame.dispute_reason || frame.note) && (
@@ -297,7 +301,7 @@ export function Validate() {
               {frame.disputed ? "⚠" : "ℹ"}
             </span>
             <span>
-              {frame.disputed && <b>Спорный кадр: </b>}
+              {frame.disputed && <b>{s("validate.disputedFrame")}</b>}
               {frame.dispute_reason ?? ""} {frame.note ? `· ${frame.note}` : ""}
             </span>
           </div>
@@ -307,7 +311,7 @@ export function Validate() {
             src={frame.url}
             width={frame.width}
             height={frame.height}
-            alt={`Кадр ${frame.frame_no}, ${timecode(frame.t)}`}
+            alt={s("validate.frameAlt", { n: frame.frame_no, t: timecode(frame.t) })}
             mode={mode}
             objects={(frame.objects ?? []).map((o) => ({
               id: o.id,
@@ -327,22 +331,22 @@ export function Validate() {
             hud={
               <>
                 <span className="hud-chip mono">{timecode(frame.t)}</span>
-                <span className="hud-chip mono">кадр {frame.frame_no}</span>
-                <span className="hud-chip">{frame.status === "validated" ? "✓ проверен" : `${openCount} ждут решения`}</span>
-                {mode === "draw" && <span className="hud-chip">Протяните рамку вокруг пропущенного объекта · Esc — отмена</span>}
+                <span className="hud-chip mono">{s("validate.hudFrame", { n: frame.frame_no })}</span>
+                <span className="hud-chip">{frame.status === "validated" ? s("validate.hudReviewed") : s("validate.hudOpen", { n: openCount })}</span>
+                {mode === "draw" && <span className="hud-chip">{s("validate.hudDraw")}</span>}
               </>
             }
           />
         )}
-        <div className="timeline" role="group" aria-label="Таймлайн ключевых кадров">
+        <div className="timeline" role="group" aria-label={s("validate.timeline")}>
           {frames.map((f) => (
             <button
               key={f.id}
               className={`tl-mark ${f.status === "validated" ? "validated" : f.disputed ? "disputed" : ""} ${f.id === currentId ? "current" : ""}`}
               style={{ left: `calc(8px + (100% - 16px) * ${f.t / duration})` }}
               onClick={() => goFrame(f.id)}
-              title={`${timecode(f.t)} · ${f.status === "validated" ? "проверен" : f.disputed ? "спорный" : "ждёт проверки"}`}
-              aria-label={`Кадр ${timecode(f.t)}, ${f.status === "validated" ? "проверен" : f.disputed ? "спорный" : "ждёт проверки"}`}
+              title={`${timecode(f.t)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
+              aria-label={s("validate.frameAria", { t: timecode(f.t), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
             />
           ))}
           <span className="tl-time mono" style={{ left: 0 }}>
@@ -352,9 +356,9 @@ export function Validate() {
             {timecode(duration)}
           </span>
         </div>
-        <div className="thumbs" aria-label="Миниатюры кадров">
+        <div className="thumbs" aria-label={s("validate.thumbs")}>
           {visibleFrames.map((f) => (
-            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={`Открыть кадр ${timecode(f.t)}`}>
+            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: timecode(f.t) })}>
               <img src={f.url} alt="" loading="lazy" />
               <span className="thumb-meta">
                 <span className="mono">{timecode(f.t)}</span>
@@ -365,7 +369,7 @@ export function Validate() {
         </div>
       </div>
 
-      <aside className="side" aria-label="Панель проверки">
+      <aside className="side" aria-label={s("validate.panel")}>
         {frameFindings.length > 0 && (
           <section className="card card-pad stack" aria-label={t("findings.auditor")}>
             <div className="row" style={{ gap: 8 }}>
@@ -397,13 +401,13 @@ export function Validate() {
           </section>
         )}
         <section className="card card-pad">
-          <div className="section-title">Очередь проверки</div>
+          <div className="section-title">{s("validate.queue")}</div>
           <div className="row" style={{ alignItems: "baseline", gap: 8 }}>
             <span className="counter mono">{p.counts.objects_proposed}</span>
-            <span className="muted">объектов ждут решения</span>
+            <span className="muted">{s("validate.awaiting")}</span>
           </div>
           <div className="muted" style={{ fontSize: 13 }}>
-            Кадров в очереди: {openFrames}, из них спорных: {disputedOpen} · проверено {p.counts.frames_validated} из {p.counts.frames}
+            {s("validate.queueStats", { open: openFrames, disputed: disputedOpen, done: p.counts.frames_validated, total: p.counts.frames })}
           </div>
           <div className="row wrap" style={{ marginTop: 8, gap: 6, fontSize: 12 }}>
             <span className="pill ok">✓ {p.counts.objects_accepted}</span>
@@ -413,9 +417,9 @@ export function Validate() {
           </div>
         </section>
 
-        <section className="card card-pad stack" aria-label="Выбранный объект">
-          <div className="section-title">Объекты на кадре</div>
-          {(frame?.objects ?? []).length === 0 && <p className="muted" style={{ margin: 0 }}>Claude ничего не нашёл. Если объект есть — добавьте его рамкой (B).</p>}
+        <section className="card card-pad stack" aria-label={s("validate.selected")}>
+          <div className="section-title">{s("validate.objects")}</div>
+          {(frame?.objects ?? []).length === 0 && <p className="muted" style={{ margin: 0 }}>{s("validate.nothing")}</p>}
           <div className="stack" style={{ gap: 6 }}>
             {(frame?.objects ?? []).map((o) => {
               const st = STATE_STYLE[o.state];
@@ -425,7 +429,7 @@ export function Validate() {
                   <span>{labels[o.cls] ?? o.cls}</span>
                   <span className="spacer" />
                   <span className="faint" style={{ fontSize: 12 }}>
-                    {st.word}
+                    {stateWord(o.state, lang)}
                   </span>
                 </button>
               );
@@ -434,14 +438,14 @@ export function Validate() {
           {obj && (
             <>
               <dl className="kv">
-                <dt>Класс</dt>
+                <dt>{s("validate.cls")}</dt>
                 <dd>
                   <select
                     className="select"
                     style={{ padding: "4px 8px" }}
                     value={obj.cls}
                     onChange={(e) => void mutate(() => api.objectAction(p.id, obj.id, "correct", { cls: e.target.value }), true)}
-                    aria-label="Класс объекта"
+                    aria-label={s("validate.clsAria")}
                   >
                     {classes.map((c) => (
                       <option key={c.name} value={c.name}>
@@ -450,35 +454,35 @@ export function Validate() {
                     ))}
                   </select>
                 </dd>
-                <dt>Источник</dt>
+                <dt>{s("validate.source")}</dt>
                 <dd>
                   {obj.source === "claude"
-                    ? `Claude · ${obj.provenance?.model ?? ""} · ключ ${obj.provenance?.key_slot ?? "?"}${obj.provenance?.cached ? " · из кэша" : ""}`
-                    : "Вы (добавлено вручную)"}
+                    ? `Claude · ${obj.provenance?.model ?? ""} · ${s("validate.key")} ${obj.provenance?.key_slot ?? "?"}${obj.provenance?.cached ? s("validate.cached") : ""}`
+                    : s("validate.manual")}
                 </dd>
-                <dt>Кадр</dt>
+                <dt>{s("validate.frameLabel")}</dt>
                 <dd className="mono">
                   #{frame?.frame_no} · {timecode(frame?.t ?? 0)}
                 </dd>
                 {obj.confidence !== null && (
                   <>
-                    <dt>Уверенность</dt>
+                    <dt>{s("validate.confidence")}</dt>
                     <dd className="mono">{obj.confidence.toFixed(2)}</dd>
                   </>
                 )}
                 {obj.note && (
                   <>
-                    <dt>Заметка</dt>
+                    <dt>{s("validate.note")}</dt>
                     <dd>{obj.note}</dd>
                   </>
                 )}
                 {obj.original_box && obj.state === "corrected" && (
                   <>
-                    <dt>Было</dt>
+                    <dt>{s("validate.was")}</dt>
                     <dd className="mono" style={{ fontSize: 12 }}>
                       {obj.original_box.map((v) => v.toFixed(3)).join(", ")}
                     </dd>
-                    <dt>Стало</dt>
+                    <dt>{s("validate.now")}</dt>
                     <dd className="mono" style={{ fontSize: 12 }}>
                       {obj.box.map((v) => v.toFixed(3)).join(", ")}
                     </dd>
@@ -487,78 +491,77 @@ export function Validate() {
               </dl>
               <div className="row wrap" style={{ gap: 6 }}>
                 <button className="btn sm ok" onClick={accept} disabled={obj.state === "accepted"}>
-                  <Check size={15} aria-hidden /> Принять <span className="kbd">A</span>
+                  <Check size={15} aria-hidden /> {s("validate.accept")} <span className="kbd">A</span>
                 </button>
                 <button
                   className="btn sm"
-                  onClick={() => ws.toast("Перетащите рамку или её углы на кадре — правка сохранится сразу")}
-                  title="Перетащите рамку или её углы"
+                  onClick={() => ws.toast(s("validate.fixToast"))}
+                  title={s("validate.fixTitle")}
                 >
-                  <Pencil size={15} aria-hidden /> Исправить
+                  <Pencil size={15} aria-hidden /> {s("validate.fix")}
                 </button>
                 <button className="btn sm danger" onClick={reject} disabled={obj.state === "rejected"}>
-                  <X size={15} aria-hidden /> Отклонить <span className="kbd">R</span>
+                  <X size={15} aria-hidden /> {s("validate.reject")} <span className="kbd">R</span>
                 </button>
               </div>
             </>
           )}
           {frame && openCount === 0 && frame.status !== "validated" && (
             <button className="btn primary" onClick={markReviewed}>
-              <Check size={16} aria-hidden /> Кадр проверен <span className="kbd">Enter</span>
+              <Check size={16} aria-hidden /> {s("validate.reviewed")} <span className="kbd">Enter</span>
             </button>
           )}
           {frame?.status === "validated" && nextInQueue() && (
             <button className="btn primary" onClick={() => goFrame(nextInQueue())}>
-              Следующий спорный / непроверенный <span className="kbd">N</span>
+              {s("validate.nextOpen")} <span className="kbd">N</span>
             </button>
           )}
         </section>
 
-        <section className="card card-pad stack" aria-label="История правок кадра">
-          <div className="section-title">Что сохранено для следующей версии</div>
+        <section className="card card-pad stack" aria-label={s("validate.history")}>
+          <div className="section-title">{s("validate.saved")}</div>
           {(frame?.history ?? []).length === 0 ? (
             <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-              Правок на этом кадре пока нет.
+              {s("validate.noEdits")}
             </p>
           ) : (
             <ul className="history">
               {(frame?.history ?? []).map((r) => (
                 <li key={r.id} style={{ opacity: r.undone ? 0.5 : 1 }}>
                   <span className="mono faint" style={{ fontSize: 11 }}>
-                    {new Date(r.at * 1000).toLocaleTimeString("ru-RU")}
+                    {new Date(r.at * 1000).toLocaleTimeString(lang === "ru" ? "ru-RU" : "en-GB")}
                   </span>{" "}
-                  {describeRevision(r, labels)}
-                  {r.undone ? " (отменено)" : ""}
+                  {describeRevision(r, labels, s)}
+                  {r.undone ? s("validate.undone") : ""}
                 </li>
               ))}
             </ul>
           )}
         </section>
 
-        <section className="card card-pad stack" aria-label="Датасет">
-          <div className="section-title">Версия датасета</div>
+        <section className="card card-pad stack" aria-label={s("validate.dataset")}>
+          <div className="section-title">{s("validate.version")}</div>
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            В датасет попадают только проверенные кадры: принятые, исправленные и добавленные рамки. Отклонённые
-            предложения остаются в истории.
+            {s("validate.datasetHint")}
           </p>
           <button className="btn" onClick={() => void buildDataset()} disabled={busy || p.counts.frames_validated === 0}>
-            <Database size={16} aria-hidden /> Собрать и экспортировать
+            <Database size={16} aria-hidden /> {s("validate.build")}
           </button>
           {datasets.map((d) => (
             <div key={d.id} className="row" style={{ fontSize: 13 }}>
               <span className="pill accent mono">v{d.version}</span>
               <span className="muted">
-                {d.stats.train}+{d.stats.val} кадров · {d.stats.boxes} рамок · ✎{d.stats.corrected}
+                {s("validate.dsStats", { train: d.stats.train, val: d.stats.val, boxes: d.stats.boxes, corrected: d.stats.corrected })}
               </span>
               <div className="spacer" />
-              <a className="btn sm ghost" href={d.download_url} download aria-label={`Скачать датасет v${d.version}`}>
+              <a className="btn sm ghost" href={d.download_url} download aria-label={s("validate.download", { v: d.version })}>
                 <Download size={15} />
               </a>
             </div>
           ))}
           {datasets.length > 0 && (
             <button className="btn sm ghost" style={{ justifySelf: "start" }} onClick={() => ws.go("train")}>
-              <Plus size={14} aria-hidden /> К обучению
+              <Plus size={14} aria-hidden /> {s("validate.toTrain")}
             </button>
           )}
         </section>

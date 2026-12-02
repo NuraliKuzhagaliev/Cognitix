@@ -10,7 +10,7 @@ from . import agents, config, db, jobs, llm, service
 def _latest_dataset(pid: str) -> dict:
     ds = service.list_datasets(pid)
     if not ds:
-        raise service.Invalid("Сначала соберите версию датасета на этапе Validate.")
+        raise service.Invalid("Build a dataset version in Validate first.")
     return ds[0]
 
 
@@ -29,7 +29,7 @@ def training_status(pid: str) -> dict:
 def start_training(pid: str, epochs: int, use_engineer: bool, time_budget_min: float | None = None) -> dict:
     ds = _latest_dataset(pid)
     if ds["stats"].get("boxes", 0) < 1:
-        raise service.Invalid("В датасете нет ни одной рамки.")
+        raise service.Invalid("The dataset has no boxes.")
     return jobs.start(pid, "train", {"dataset_version": ds["version"], "epochs": max(1, min(200, int(epochs))),
                                      "use_engineer": bool(use_engineer),
                                      "time_budget_min": time_budget_min})
@@ -43,7 +43,7 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     ds_dir = service.dataset_dir(pid, version)
     epochs, imgsz, plan = int(params["epochs"]), 640, None
     if params.get("use_engineer"):
-        ctx.progress(0, epochs, "ML-инженер (Claude) выбирает архитектуру и параметры")
+        ctx.progress(0, epochs, "Claude ML engineer is choosing the architecture and settings")
         ds = _latest_dataset(pid)
         project = service.get_project(pid)
         try:
@@ -51,13 +51,13 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         except llm.LlmError as e:
             plan = {"error": str(e)}
         if plan and plan.get("architecture") not in (None, "yolo"):
-            raise service.Invalid("В MVP поддерживается только детекция (YOLO).")
+            raise service.Invalid("This version supports detection (YOLO) only.")
     run_dir = service.project_dir(pid) / "train" / f"ds{version}-{db.new_id('r')}"
-    ctx.progress(0, epochs, "Обучение YOLO на CPU (первый запуск скачивает yolo11n.pt)")
+    ctx.progress(0, epochs, "Training YOLO on CPU (the first run downloads yolo11n.pt)")
 
     def on_epoch(p: dict) -> None:
         m = p.get("metrics", {})
-        ctx.progress(int(p["epoch"]), int(p["epochs"]), f"Эпоха {p['epoch']} из {p['epochs']}",
+        ctx.progress(int(p["epoch"]), int(p["epochs"]), f"Epoch {p['epoch']} of {p['epochs']}",
                      map50=m.get("metrics/mAP50(B)"))
 
     weights_dir = config.DATA_DIR / "weights"
@@ -86,7 +86,7 @@ def _classes(pid: str) -> list[str]:
 def _latest_train(pid: str) -> tuple[str, dict]:
     row = db.one("SELECT * FROM runs WHERE project_id=? AND kind='train' ORDER BY created_at DESC LIMIT 1", pid)
     if not row:
-        raise service.Invalid("Нет обученной модели. Запустите обучение на этапе Train.")
+        raise service.Invalid("No trained model yet. Run training in Train.")
     return row["id"], db.loads(row["meta_json"])
 
 
@@ -94,7 +94,7 @@ def start_package(pid: str) -> dict:
     _latest_train(pid)
     project = service.get_project(pid)
     if not project["zone"]:
-        raise service.Invalid("Очертите зону на кадре: она входит в пакет правил.")
+        raise service.Invalid("Draw the zone on a frame first: it is part of the rules package.")
     return jobs.start(pid, "package", {})
 
 
@@ -107,16 +107,16 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     src, _info = service._video_info(pid)
     n = db.one("SELECT COUNT(*) n FROM runs WHERE project_id=? AND kind='package'", pid)["n"] + 1
     version = f"{n}.0.0"
-    ctx.progress(0, 3, "Собираем пакет: модель, предобработка, классы, правила")
+    ctx.progress(0, 3, "Building the package: model, preprocessing, classes, rules")
     out = service.project_dir(pid) / "packages" / f"cognitix-{pid}-{version}.zip"
     train_meta = {k: meta.get(k) for k in ("metrics", "epochs", "imgsz", "ultralytics_version", "duration_s")}
     train_meta["base_weights"] = Path(str(meta.get("base_weights", ""))).name  # no local paths in the package
     pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
                                 imgsz=int(meta["imgsz"]), zone=project["zone"], rule=project["rule"],
                                 dataset_version=str(meta["dataset_version"]), train_meta=train_meta)
-    ctx.progress(1, 3, "Замер задержки на этом CPU (150 кадров видео проекта)")
+    ctx.progress(1, 3, "Measuring latency on this CPU (150 frames of the project video)")
     bench = runtime.benchmark(Path(meta["onnx"]), meta["classes"], src, imgsz=int(meta["imgsz"]), max_frames=150)
-    ctx.progress(2, 3, "Прогон пакета: детектор → трекер → правило зоны")
+    ctx.progress(2, 3, "Running the package: detector → tracker → zone rule")
     run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rule=project["rule"],
                             imgsz=int(meta["imgsz"]), max_frames=None)
     rid = db.new_id("run")
@@ -126,7 +126,7 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
               "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
-    ctx.progress(3, 3, "Готово")
+    ctx.progress(3, 3, "Done")
     return result
 
 

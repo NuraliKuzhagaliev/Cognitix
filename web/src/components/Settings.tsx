@@ -2,12 +2,16 @@ import { KeyRound, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api, usd } from "../api";
 import type { BudgetStatus } from "../types";
-import { ROLE_LABEL } from "./stagesMeta";
+import { useLang } from "../i18n";
+import { useP } from "../i18n.parts";
+import { roleLabel } from "./stagesMeta";
 
 export function Settings({ onClose }: { onClose: () => void }) {
   const [b, setB] = useState<BudgetStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pool, setPool] = useState("100");
+  const t = useP();
+  const lang = useLang();
 
   useEffect(() => {
     api
@@ -37,17 +41,19 @@ export function Settings({ onClose }: { onClose: () => void }) {
         <div className="row">
           <KeyRound size={18} aria-hidden className="muted" />
           <h2 id="settings-h" style={{ fontSize: 20 }}>
-            Ключи Claude и бюджет
+            {t("set.title")}
           </h2>
           <div className="spacer" />
-          <button className="btn ghost sm" onClick={onClose} aria-label="Закрыть">
+          <button className="btn ghost sm" onClick={onClose} aria-label={t("set.close")}>
             <X size={16} />
           </button>
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-          Ключи хранятся только на сервере (.env) и в браузер не передаются. Расход считается по токенам из ответов API
-          по прайсу {b?.model ?? "модели"}: ${b?.pricing_per_mtok.input}/${b?.pricing_per_mtok.output} за 1M токенов
-          (вход/выход).
+          {t("set.about", {
+            model: b?.model ?? t("set.modelFallback"),
+            in: b?.pricing_per_mtok.input ?? "?",
+            out: b?.pricing_per_mtok.output ?? "?",
+          })}
         </p>
         {error && <div className="notice error">{error}</div>}
         {b && (
@@ -55,10 +61,10 @@ export function Settings({ onClose }: { onClose: () => void }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Слот</th>
-                  <th>Ключ</th>
-                  <th>Потрачено</th>
-                  <th>Заявлено</th>
+                  <th>{t("set.slot")}</th>
+                  <th>{t("set.key")}</th>
+                  <th>{t("set.spent")}</th>
+                  <th>{t("set.declared")}</th>
                 </tr>
               </thead>
               <tbody>
@@ -69,7 +75,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
                       <span className="mono" style={{ fontSize: 13 }}>
                         {s.env_name}
                       </span>{" "}
-                      {s.configured ? <span className="pill ok">задан</span> : <span className="pill danger">нет</span>}
+                      {s.configured ? <span className="pill ok">{t("set.configured")}</span> : <span className="pill danger">{t("set.missing")}</span>}
                     </td>
                     <td className="mono">{usd(s.spent_usd)}</td>
                     <td className="mono">{usd(s.declared_budget_usd)}</td>
@@ -77,23 +83,23 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 ))}
               </tbody>
             </table>
-            <div className="section-title">Какой ключ использует каждая роль</div>
+            <div className="section-title">{t("set.roles")}</div>
             <div className="grid-2">
               {Object.entries(b.roles).map(([role, slot]) => (
                 <label key={role} className="field">
-                  <span>{ROLE_LABEL[role] ?? role}</span>
+                  <span>{roleLabel(role, lang)}</span>
                   <select className="select" value={slot} onChange={(e) => void save(() => api.putRoles({ [role]: Number(e.target.value) }))}>
                     {b.slots.map((s) => (
                       <option key={s.slot} value={s.slot} disabled={!s.configured}>
-                        Слот {s.slot}
-                        {s.configured ? "" : " (не задан)"}
+                        {t("set.slotN", { n: s.slot })}
+                        {s.configured ? "" : t("set.notSet")}
                       </option>
                     ))}
                   </select>
                 </label>
               ))}
             </div>
-            <div className="section-title">Биллинг</div>
+            <div className="section-title">{t("set.billing")}</div>
             <label className="row" style={{ alignItems: "flex-start" }}>
               <input
                 type="checkbox"
@@ -102,16 +108,15 @@ export function Settings({ onClose }: { onClose: () => void }) {
                 style={{ marginTop: 4 }}
               />
               <span>
-                <b>Общий биллинг</b>
+                <b>{t("set.shared")}</b>
                 <span className="muted" style={{ display: "block", fontSize: 13 }}>
-                  Если ключи из одной организации Anthropic, у них один баланс: лимит считается по общему пулу, а не по
-                  ключам по отдельности.
+                  {t("set.sharedNote")}
                 </span>
               </span>
             </label>
             {b.billing.shared_billing && (
               <label className="field" style={{ maxWidth: 220 }}>
-                <span>Общий пул, $</span>
+                <span>{t("set.pool")}</span>
                 <input
                   className="input mono"
                   inputMode="decimal"
@@ -122,7 +127,7 @@ export function Settings({ onClose }: { onClose: () => void }) {
               </label>
             )}
             <div className="muted" style={{ fontSize: 13 }}>
-              Всего потрачено: <b className="mono">{usd(b.total_spent_usd)}</b>
+              {t("set.total")} <b className="mono">{usd(b.total_spent_usd)}</b>
             </div>
           </>
         )}

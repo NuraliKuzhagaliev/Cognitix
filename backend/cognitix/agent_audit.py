@@ -114,7 +114,7 @@ def _add_finding(ctx: harness.RunContext, fid: str, oid: str | None, kind: str, 
     # Bring the frame to the top of Validate; labels themselves stay untouched until a human decides.
     prev = fr["dispute_reason"] or ""
     db.execute("UPDATE frames SET disputed=1, dispute_reason=? WHERE id=?",
-               (f"Аудитор: {reason}" + (f"; {prev}" if prev else ""))[:500], fid)
+               (f"Auditor: {reason}" + (f"; {prev}" if prev else ""))[:500], fid)
     return finding_id
 
 
@@ -210,15 +210,15 @@ def resolve(finding_id: str, action: str) -> dict:
     if not row:
         raise service.NotFound(finding_id)
     if row["status"] != "open":
-        raise service.Invalid("Находка уже обработана.")
+        raise service.Invalid("This finding is already resolved.")
     if action == "apply":
         if row["kind"] != "box_fix" or not row["object_id"]:
-            raise service.Invalid("Применить можно только предложенную рамку.")
+            raise service.Invalid("Only a proposed box fix can be applied.")
         service.object_action(row["project_id"], row["object_id"], "correct", db.loads(row["proposed_box_json"]))
         status = "applied"
     elif action == "dismiss":
         status = "dismissed"
     else:
-        raise service.Invalid("Неизвестное действие.")
+        raise service.Invalid("Unknown action.")
     db.execute("UPDATE agent_findings SET status=? WHERE id=?", status, finding_id)
     return next(f for f in list_findings(row["project_id"]) if f["id"] == finding_id)

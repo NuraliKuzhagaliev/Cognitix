@@ -1,5 +1,5 @@
 import { Bot, ChevronRight, Home as HomeIcon, KeyRound, Languages, Loader2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { navigate, navigateAgents, type Route } from "../App";
 import { ApiError, api, usd } from "../api";
 import { useJobs } from "../hooks";
@@ -15,6 +15,7 @@ import { Copilot } from "./Copilot";
 import { WsContext, type Selection, type WsApi } from "./context";
 import { Settings } from "./Settings";
 import { Agents } from "./Agents";
+import { partText } from "../i18n.parts";
 import { STAGE_ORDER } from "./stagesMeta";
 
 export function Workspace({ route }: { route: Route }) {
@@ -27,6 +28,8 @@ export function Workspace({ route }: { route: Route }) {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const t = useT();
   const lang = useLang();
+  const langRef = useRef(lang);
+  langRef.current = lang;
   const isAgents = route.view === "agents";
 
   const reload = useCallback(async () => {
@@ -42,15 +45,7 @@ export function Workspace({ route }: { route: Route }) {
     (job: Job) => {
       void reload();
       if (job.status === "done") {
-        const text: Record<Job["kind"], string> = {
-          ingest: "Видео обработано, ключевые кадры выбраны",
-          label: "Claude закончил разметку кадров",
-          track: "Треки построены, события найдены",
-          train: "Обучение завершено",
-          package: "Пакет собран, задержка измерена",
-          keyframes: "Ключевые кадры выбраны",
-        };
-        setToastMsg(text[job.kind]);
+        setToastMsg(partText(langRef.current, `toast.${job.kind}` as const));
       }
     },
     [reload],

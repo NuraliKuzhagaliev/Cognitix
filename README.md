@@ -261,6 +261,13 @@ Environment variables: see `.env.example`. Keys stay on the server; the UI only 
   and event counts from the edge run are the more honest check.
 - **Claude labels must be reviewed by a human.** The VLM proposals are a starting point; the Validate stage exists
   because they contain wrong and missed boxes. The auditor reduces, not removes, that work.
+- **One video per project.** Several clips are glued into one file and the cut points are entered in Describe, so
+  tracks never cross a cut and validation takes whole clips.
+- **Language.** The UI is English by default with a Russian toggle. Claude writes spec, notes and Copilot answers in
+  the language of the user's request.
+- **Ports.** Dev UI 5173 → API 8000 by default; other ports via `COGNITIX_API` (Vite proxy target) and
+  `COGNITIX_ALLOWED_ORIGINS`. ultralytics installs `opencv-python` next to `opencv-python-headless`; both are the
+  same version and work, but it is a fragile setup.
 - **Harness tests use a scripted fake model** (`backend/tests/test_harness.py`: batched tool results, errors, human gate, step limit); the real-model behaviour was verified by the measured runs above, not by automated tests.
 
 ## Data source

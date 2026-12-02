@@ -92,7 +92,7 @@ def default_rule(spec: dict | None) -> dict:
 # ---------- projects ----------
 
 def create_project(name: str, prompt: str) -> dict:
-    name = (name or "").strip()[:120] or "Новый проект"
+    name = (name or "").strip()[:120] or "New project"
     prompt = (prompt or "").strip()[:4000]
     pid = db.new_id("prj")
     ts = db.now()
@@ -132,16 +132,16 @@ def _counts(pid: str) -> dict:
 
 def _next_action(stage: str, counts: dict, has_video: bool, has_spec: bool) -> str:
     if not has_spec:
-        return "Описать задачу"
+        return "Describe the task"
     if not has_video:
-        return "Загрузить видео"
+        return "Upload a video"
     if counts["frames_proposed"] == 0 and counts["frames_validated"] == 0:
-        return "Получить предложения Claude"
+        return "Get Claude proposals"
     if counts["objects_proposed"] > 0:
-        return f"Проверить разметку ({counts['objects_proposed']} в очереди)"
+        return f"Review labels ({counts['objects_proposed']} in queue)"
     if stage in ("describe", "discover", "validate"):
-        return "Собрать версию датасета"
-    return "Продолжить"
+        return "Build a dataset version"
+    return "Continue"
 
 
 def get_project(pid: str) -> dict:
@@ -184,16 +184,16 @@ def update_project(pid: str, *, name: str | None = None, prompt: str | None = No
     _project_row(pid)
     fields: dict[str, object] = {}
     if name is not None:
-        fields["name"] = name.strip()[:120] or "Без названия"
+        fields["name"] = name.strip()[:120] or "Untitled"
     if prompt is not None:
         fields["prompt"] = prompt.strip()[:4000]
     if stage is not None:
         if stage not in STAGES:
-            raise Invalid("Неизвестный этап.")
+            raise Invalid("Unknown stage.")
         fields["stage"] = stage
     if budget_limit_usd is not None:
         if budget_limit_usd < 0:
-            raise Invalid("Предел расходов не может быть отрицательным.")
+            raise Invalid("The spend limit cannot be negative.")
         fields["budget_limit_usd"] = float(budget_limit_usd)
     if clear_budget:
         fields["budget_limit_usd"] = None
@@ -219,28 +219,28 @@ def clean_spec(spec: dict) -> dict:
     """Class names reach data.yaml and the training toolchain: only short snake_case ids are allowed."""
     objects = spec.get("objects") or []
     if not isinstance(objects, list) or not objects or len(objects) > 20:
-        raise Invalid("Нужен от 1 до 20 объектов.")
+        raise Invalid("The spec needs 1 to 20 objects.")
     cleaned = []
     for o in objects:
         if not isinstance(o, dict):
-            raise Invalid("Некорректный объект в спецификации.")
+            raise Invalid("Invalid object in the spec.")
         name = "_".join(str(o.get("name", "")).strip().lower().split())[:40]
         if not CLASS_NAME.fullmatch(name):
-            raise Invalid(f"Идентификатор класса «{name[:40]}» должен состоять из латиницы, цифр и _.")
+            raise Invalid(f"Class id '{name[:40]}' may only contain a-z, 0-9 and _.")
         cleaned.append({"name": name, "label_ru": str(o.get("label_ru", name))[:60],
                         "description": str(o.get("description", ""))[:300]})
     if len({o["name"] for o in cleaned}) != len(cleaned):
-        raise Invalid("Идентификаторы классов должны быть уникальны.")
+        raise Invalid("Class ids must be unique.")
     spec = {**spec, "objects": cleaned}
     if len(db.dumps(spec).encode()) > MAX_SPEC_BYTES:
-        raise Invalid("Спецификация слишком большая.")
+        raise Invalid("The spec is too large.")
     return spec
 
 
 def run_planner(pid: str) -> dict:
     row = _project_row(pid)
     if not row["prompt"].strip():
-        raise Invalid("Опишите, что должна замечать камера.")
+        raise Invalid("Describe what the camera should notice.")
     first = db.one("SELECT path FROM frames WHERE project_id=? ORDER BY t LIMIT 1", pid)
     jpeg = video.jpeg_for_model(Path(first["path"]), 768) if first else None
     spec, result = agents.plan(pid, row["prompt"], jpeg)
@@ -276,7 +276,7 @@ def save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False
     _project_row(pid)
     ext = Path(filename or "").suffix.lower()
     if ext not in config.ALLOWED_VIDEO_EXT:
-        raise Invalid(f"Формат {ext or 'без расширения'} не поддерживается. Нужны: {', '.join(sorted(config.ALLOWED_VIDEO_EXT))}.")
+        raise Invalid(f"Format {ext or '(no extension)'} is not supported. Use: {', '.join(sorted(config.ALLOWED_VIDEO_EXT))}.")
     d = project_dir(pid)
     d.mkdir(parents=True, exist_ok=True)
     dst = d / f"source{ext}"
@@ -287,11 +287,11 @@ def save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False
             if size > config.MAX_UPLOAD_BYTES:
                 out.close()
                 dst.unlink(missing_ok=True)
-                raise Invalid("Файл больше 300 МБ. Для первого проекта достаточно короткого ролика (до 2 минут).")
+                raise Invalid("The file is larger than 300 MB. A short clip (up to 2 minutes) is enough for a first project.")
             out.write(chunk)
     if size == 0:
         dst.unlink(missing_ok=True)
-        raise Invalid("Файл пустой.")
+        raise Invalid("The file is empty.")
     # A new video invalidates frames, proposals and tracks of the old one.
     for table in ("objects", "frames", "runs", "events"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
@@ -307,24 +307,24 @@ def _job_ingest(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     row = _project_row(pid)
     vid = db.loads(row["video_json"]) or {}
     src = Path(vid["path"])
-    ctx.progress(0, 4, "Проверяем видео")
+    ctx.progress(0, 4, "Checking the video")
     try:
         info = video.probe(src)
     except video.VideoError as e:
         vid.update(status="error", error=str(e))
         _touch(pid, video_json=db.dumps(vid))
         raise
-    ctx.progress(1, 4, "Готовим превью для браузера")
+    ctx.progress(1, 4, "Preparing a browser preview")
     preview = project_dir(pid) / "preview.mp4"
     has_preview = video.make_preview(src, preview)
-    ctx.progress(2, 4, "Выбираем разнообразные ключевые кадры")
+    ctx.progress(2, 4, "Selecting diverse keyframes")
     nos = video.select_keyframes(src, info, int(params.get("keyframes", 16)))
-    ctx.progress(3, 4, f"Сохраняем {len(nos)} кадров")
+    ctx.progress(3, 4, f"Saving {len(nos)} frames")
     for no in nos:
         _insert_frame(pid, src, no, info.fps)
     vid.update(status="ready", info=info.to_dict(), preview=has_preview)
     _touch(pid, video_json=db.dumps(vid), stage="discover")
-    ctx.progress(4, 4, "Готово")
+    ctx.progress(4, 4, "Done")
     return {"frames": len(nos), "info": info.to_dict()}
 
 
@@ -347,7 +347,7 @@ def _insert_frame(pid: str, src: Path, frame_no: int, fps: float, note: str | No
 def _video_info(pid: str) -> tuple[Path, dict]:
     vid = db.loads(_project_row(pid)["video_json"]) or {}
     if vid.get("status") != "ready":
-        raise Invalid("Сначала загрузите видео.")
+        raise Invalid("Upload a video first.")
     return Path(vid["path"]), vid["info"]
 
 
@@ -365,7 +365,7 @@ def set_video_source(pid: str, source: str) -> dict:
     row = _project_row(pid)
     vid = db.loads(row["video_json"]) or {}
     if not vid:
-        raise Invalid("Сначала загрузите видео.")
+        raise Invalid("Upload a video first.")
     vid["source"] = source.strip()[:300]
     _touch(pid, video_json=db.dumps(vid))
     return get_project(pid)
@@ -374,23 +374,23 @@ def set_video_source(pid: str, source: str) -> dict:
 def reselect_keyframes(pid: str, count: int) -> dict:
     _video_info(pid)
     if db.one("SELECT id FROM frames WHERE project_id=? AND status!='pending' LIMIT 1", pid):
-        raise Invalid("Кадры уже размечены: пересобрать набор можно только до разметки.")
+        raise Invalid("Frames are already labeled: the keyframe set can only be rebuilt before labeling.")
     if not 4 <= count <= 120:
-        raise Invalid("Число кадров: от 4 до 120.")
+        raise Invalid("Frame count must be between 4 and 120.")
     return jobs.start(pid, "keyframes", {"keyframes": count})
 
 
 @jobs.register("keyframes")
 def _job_keyframes(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     src, info = _video_info(pid)
-    ctx.progress(0, 2, "Выбираем разнообразные ключевые кадры")
+    ctx.progress(0, 2, "Selecting diverse keyframes")
     nos = video.select_keyframes(src, video.VideoInfo(**info), int(params["keyframes"]))
     db.execute("DELETE FROM frames WHERE project_id=? AND status='pending'", pid)
     shutil.rmtree(project_dir(pid) / "frames", ignore_errors=True)
-    ctx.progress(1, 2, f"Сохраняем {len(nos)} кадров")
+    ctx.progress(1, 2, f"Saving {len(nos)} frames")
     for no in nos:
         _insert_frame(pid, src, no, info["fps"])
-    ctx.progress(2, 2, "Готово")
+    ctx.progress(2, 2, "Done")
     return {"frames": len(nos)}
 
 
@@ -399,7 +399,7 @@ def _job_keyframes(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
 def _classes(pid: str) -> list[dict]:
     spec = db.loads(_project_row(pid)["spec_json"])
     if not spec or not spec.get("objects"):
-        raise Invalid("Сначала опишите задачу: нужен список объектов.")
+        raise Invalid("Describe the task first: a list of objects is needed.")
     return spec["objects"]
 
 
@@ -448,7 +448,7 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         size = video.model_image_size(fr["width"], fr["height"])
         return agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size)
 
-    ctx.progress(0, total, f"Claude размечает кадры (параллельно по {LABEL_WORKERS})", cost_usd=0.0, cached=0)
+    ctx.progress(0, total, f"Claude is labeling frames ({LABEL_WORKERS} in parallel)", cost_usd=0.0, cached=0)
     # Each finished frame is stored at once, so a budget stop or crash keeps the work already paid for.
     with ThreadPoolExecutor(max_workers=LABEL_WORKERS) as pool:
         futures = {pool.submit(label, fr): fr for fr in frames}
@@ -459,16 +459,16 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
                 cost += result.cost_usd
                 cached += result.cached
                 done += 1
-                ctx.progress(done, total, f"Claude размечает кадры: готово {done} из {total}",
+                ctx.progress(done, total, f"Claude is labeling frames: {done} of {total} done",
                              cost_usd=round(cost, 4), cached=cached)
         except BaseException:
             for f in futures:
                 f.cancel()
             raise
-    ctx.progress(total, total, "Ищем спорные кадры", cost_usd=round(cost, 4), cached=cached)
+    ctx.progress(total, total, "Looking for disputed frames", cost_usd=round(cost, 4), cached=cached)
     flag_disputes(pid)
     _touch(pid, stage="validate")
-    ctx.progress(total, total, "Готово", cost_usd=round(cost, 4), cached=cached)
+    ctx.progress(total, total, "Done", cost_usd=round(cost, 4), cached=cached)
     return {"frames": total, "cost_usd": round(cost, 4), "cached": cached}
 
 
@@ -486,7 +486,7 @@ def _store_proposals(pid: str, fr, result: llm.CallResult, names: set[str], spec
         conf = float(min(1.0, max(0.0, p.get("confidence", 0.5))))
         if p.get("uncertain") or conf < DISPUTE_CONFIDENCE:
             disputed = True
-            reasons.append(p.get("note") or f"низкая уверенность {conf:.2f}")
+            reasons.append(p.get("note") or f"low confidence {conf:.2f}")
         db.execute(
             "INSERT INTO objects(id, project_id, frame_id, cls, box_json, original_box_json, source, state, confidence, "
             "note, provenance_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -525,17 +525,17 @@ def flag_disputes(pid: str) -> None:
         if 0 < i < len(frames) - 1:
             prev, nxt = len(objs[frames[i - 1]["id"]]), len(objs[frames[i + 1]["id"]])
             if prev == nxt and prev != mine:
-                reasons.append(f"Claude нашёл объектов: {mine}, а на соседних кадрах: {prev}")
+                reasons.append(f"Claude found {mine} object(s) here but {prev} on neighbouring frames")
         for o in objs[fr["id"]]:
             x1, y1, x2, y2 = o["box"]
             if x1 < 0.005 or x2 > 0.995 or y2 > 0.995:
-                reasons.append("объект обрезан краем кадра")
+                reasons.append("object is cut by the frame edge")
             if zone and o["cls"] == rule.get("object_class"):
                 anchor = events.anchor_point(tuple(o["box"]), rule.get("anchor", "bottom_center"))
                 pts = zone["points"]
                 d = min(_segment_distance(anchor, pts[k], pts[(k + 1) % len(pts)]) for k in range(len(pts)))
                 if d < 0.03:
-                    reasons.append("объект на границе зоны: от точности рамки зависит событие")
+                    reasons.append("object on the zone boundary: the event depends on this box")
         unique = list(dict.fromkeys(reasons))
         if unique:
             db.execute("UPDATE frames SET disputed=1, dispute_reason=? WHERE id=?", "; ".join(unique)[:500], fr["id"])
@@ -610,12 +610,12 @@ def _snapshot(obj_id: str) -> dict | None:
 
 def _validate_box(box: list) -> list[float]:
     if not isinstance(box, list) or len(box) != 4:
-        raise Invalid("Рамка должна состоять из 4 координат.")
+        raise Invalid("A box needs 4 coordinates.")
     x1, y1, x2, y2 = (min(1.0, max(0.0, float(v))) for v in box)
     x1, x2 = sorted((x1, x2))
     y1, y2 = sorted((y1, y2))
     if x2 - x1 < 0.003 or y2 - y1 < 0.003:
-        raise Invalid("Рамка слишком маленькая.")
+        raise Invalid("The box is too small.")
     return [x1, y1, x2, y2]
 
 
@@ -633,7 +633,7 @@ def object_action(pid: str, obj_id: str, action: str, box: list | None = None, c
         raise NotFound(obj_id)
     before = _snapshot(obj_id)
     if cls is not None and cls not in {c["name"] for c in _classes(pid)}:
-        raise Invalid("Класс не из спецификации проекта.")
+        raise Invalid("The class is not in the project spec.")
     ts = db.now()
     if action == "accept":
         state = "accepted" if before["source"] == "claude" and before["box"] == before["original_box"] else before["state"]
@@ -652,7 +652,7 @@ def object_action(pid: str, obj_id: str, action: str, box: list | None = None, c
         else:
             db.execute("UPDATE objects SET state='rejected', updated_at=? WHERE id=?", ts, obj_id)
     else:
-        raise Invalid("Неизвестное действие.")
+        raise Invalid("Unknown action.")
     after = _snapshot(obj_id)
     _record(pid, "object", obj_id, action, before, after)
     _refresh_frame_status(before["frame_id"])
@@ -665,7 +665,7 @@ def add_object(pid: str, fid: str, cls: str, box: list) -> dict:
         raise NotFound(fid)
     names = {c["name"] for c in _classes(pid)}
     if cls not in names:
-        raise Invalid("Класс не из спецификации проекта.")
+        raise Invalid("The class is not in the project spec.")
     box = _validate_box(box)
     oid, ts = db.new_id("obj"), db.now()
     db.execute(
@@ -688,7 +688,7 @@ def mark_frame_reviewed(pid: str, fid: str) -> dict:
         raise NotFound(fid)
     pending = db.one("SELECT COUNT(*) n FROM objects WHERE frame_id=? AND state='proposed'", fid)["n"]
     if pending:
-        raise Invalid(f"На кадре осталось {pending} непроверенных предложений.")
+        raise Invalid(f"{pending} proposal(s) on this frame still need a decision.")
     _record(pid, "frame", fid, "mark_reviewed", {"status": row["status"]}, {"status": "validated"})
     db.execute("UPDATE frames SET status='validated' WHERE id=?", fid)
     return {"frame": get_frame(pid, fid), "counts": _counts(pid)}
@@ -700,13 +700,13 @@ def undo(pid: str) -> dict:
         pid,
     )
     if not rev:
-        raise Invalid("Нечего отменять.")
+        raise Invalid("Nothing to undo.")
     before = db.loads(rev["before_json"])
     frame_id: str
     restore_status: str | None = None
     if not db.one("SELECT id FROM frames WHERE id=?", (before or db.loads(rev["after_json"]) or {}).get("frame_id", rev["target_id"])):
         db.execute("UPDATE revisions SET undone=1 WHERE id=?", rev["id"])
-        raise Invalid("Это действие относится к удалённому кадру и не может быть отменено.")
+        raise Invalid("This action belongs to a deleted frame and cannot be undone.")
     if rev["target"] == "frame":
         frame_id = rev["target_id"]
         restore_status = before["status"]
@@ -762,10 +762,10 @@ def create_dataset_version(pid: str) -> dict:
     project = get_project(pid)
     classes = [o["name"] for o in (project["spec"] or {}).get("objects", [])]
     if not classes:
-        raise Invalid("Нет классов в спецификации.")
+        raise Invalid("The spec has no classes.")
     frames = [dict(r) for r in db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='validated'", pid)]
     if not frames:
-        raise Invalid("Нет проверенных кадров. Примите, исправьте или отклоните предложения хотя бы на одном кадре.")
+        raise Invalid("No reviewed frames yet. Accept, fix or reject the proposals on at least one frame.")
     objs: dict[str, list[dict]] = {}
     for r in db.all_rows("SELECT * FROM objects WHERE project_id=?", pid):
         objs.setdefault(r["frame_id"], []).append(_object_dict(r))
@@ -804,9 +804,9 @@ def dataset_dir(pid: str, version: int) -> Path:
 def set_zone(pid: str, points: list, name: str | None = None) -> dict:
     row = _project_row(pid)
     if not isinstance(points, list) or len(points) < 3:
-        raise Invalid("Зона должна иметь минимум 3 точки.")
+        raise Invalid("A zone needs at least 3 points.")
     pts = [[min(1.0, max(0.0, float(p[0]))), min(1.0, max(0.0, float(p[1])))] for p in points][:32]
-    zone = {"points": pts, "name": (name or "Пешеходная зона")[:60]}
+    zone = {"points": pts, "name": (name or "Pedestrian zone")[:60]}
     _record(pid, "zone", pid, "edit_zone", db.loads(row["zone_json"]), zone)
     _touch(pid, zone_json=db.dumps(zone), zone_version=row["zone_version"] + 1)
     return {"project": get_project(pid), "recheck": recheck_events(pid)}
@@ -834,7 +834,7 @@ def set_rule(pid: str, rule: dict) -> dict:
 def start_tracking(pid: str) -> dict:
     _video_info(pid)
     if not db.one("SELECT id FROM frames WHERE project_id=? AND status='validated' LIMIT 1", pid):
-        raise Invalid("Нужен хотя бы один проверенный кадр с объектами.")
+        raise Invalid("At least one reviewed frame with objects is needed.")
     return jobs.start(pid, "track", {})
 
 
@@ -845,12 +845,12 @@ def _job_track(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     for fr in db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='validated'", pid):
         objs = db.all_rows("SELECT * FROM objects WHERE frame_id=? AND state IN ('accepted','corrected','added')", fr["id"])
         keyframes[fr["frame_no"]] = [{"cls": o["cls"], "box": db.loads(o["box_json"])} for o in objs]
-    ctx.progress(0, 1, "Связываем положения объектов между кадрами")
+    ctx.progress(0, 1, "Linking object positions across frames")
     cuts = db.loads(_project_row(pid)["cuts_json"]) or []
     tracks = tracking.build_tracks(
         src, info["fps"], keyframes,
         cut_frames={int(round(c * info["fps"])) for c in cuts},
-        progress=lambda done, total: ctx.progress(done, total, "Трекинг: проходим видео") if done % 30 == 0 else None,
+        progress=lambda done, total: ctx.progress(done, total, "Tracking: going through the video") if done % 30 == 0 else None,
     )
     rid = db.new_id("run")
     meta = {"source": "verified_annotations+opencv_mil", "keyframes": len(keyframes), "tracks": len(tracks)}
@@ -872,7 +872,7 @@ def recheck_events(pid: str) -> dict:
     latest = latest_tracks(pid)
     zone = db.loads(row["zone_json"])
     if not latest or not zone:
-        return {"events": 0, "skipped": "нет треков или зоны"}
+        return {"events": 0, "skipped": "no tracks or no zone"}
     run_id, tracks = latest
     rule_d = db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"]))
     rule = events.EventRule(**rule_d)
@@ -921,13 +921,13 @@ def event_verdict(pid: str, eid: str, verdict: str | None, reason: str | None) -
     if not row:
         raise NotFound(eid)
     if verdict not in (None, "false_positive", "confirmed"):
-        raise Invalid("Неизвестная оценка события.")
+        raise Invalid("Unknown event verdict.")
     db.execute("UPDATE events SET verdict=? WHERE id=?", verdict, eid)
     _record(pid, "event", eid, f"verdict:{verdict}:{reason}", {"verdict": row["verdict"]}, {"verdict": verdict, "reason": reason})
     added = None
     if verdict == "false_positive" and reason == "detection":
         src, info = _video_info(pid)
-        added = _insert_frame(pid, src, row["frame_no"], info["fps"], note="Из ложного срабатывания: проверьте рамки")
+        added = _insert_frame(pid, src, row["frame_no"], info["fps"], note="From a false positive: check the boxes")
     return {"event": next(e for e in list_events(pid) if e["id"] == eid), "queued_frame": added}
 
 
@@ -943,7 +943,7 @@ def mark_missed_event(pid: str, t: float) -> dict:
         eid, pid, run[0] if run else "", None, frame_no, frame_no / info["fps"], "user_missed", "missed",
         row["zone_version"], row["rule_version"], db.now(),
     )
-    added = _insert_frame(pid, src, frame_no, info["fps"], note="Пропущенное событие: отметьте объект")
+    added = _insert_frame(pid, src, frame_no, info["fps"], note="Missed event: mark the object")
     _record(pid, "event", eid, "mark_missed", None, {"t": t, "frame_no": frame_no})
     return {"events": list_events(pid), "queued_frame": added}
 
@@ -959,7 +959,7 @@ def video_frame_jpeg(pid: str, frame_no: int, max_side: int = 640) -> bytes:
         frame = cv2.resize(frame, (int(w * s), int(h * s)), interpolation=cv2.INTER_AREA)
     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
     if not ok:
-        raise Invalid("Кадр не читается.")
+        raise Invalid("The frame cannot be read.")
     return buf.tobytes()
 
 
@@ -1001,6 +1001,6 @@ def copilot_context(pid: str, frame_id: str | None, object_id: str | None) -> di
 def ask_copilot(pid: str, question: str, frame_id: str | None, object_id: str | None) -> dict:
     q = (question or "").strip()[:2000]
     if not q:
-        raise Invalid("Пустой вопрос.")
+        raise Invalid("Empty question.")
     result = agents.copilot(pid, q, copilot_context(pid, frame_id, object_id))
     return {**result.data, "cost_usd": result.cost_usd}

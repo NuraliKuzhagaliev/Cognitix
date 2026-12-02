@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { useLang, type Lang } from "../i18n";
+import { partText } from "../i18n.parts";
 import type { Box, ObjectState } from "../types";
 
 export interface CanvasObject {
@@ -42,6 +44,16 @@ export const STATE_STYLE: Record<ObjectState, { color: string; dash: string; gly
   rejected: { color: "#ff6b5e", dash: "2 5", glyph: "✕", word: "отклонено" },
 };
 
+/** Localized state word. STATE_STYLE.word stays the Russian label for existing callers. */
+export const STATE_WORD: Record<Lang, Record<ObjectState, string>> = {
+  en: { proposed: "proposed", accepted: "accepted", corrected: "corrected", added: "added", rejected: "rejected" },
+  ru: { proposed: "предложено", accepted: "принято", corrected: "исправлено", added: "добавлено", rejected: "отклонено" },
+};
+
+export function stateWord(state: ObjectState, lang: Lang): string {
+  return STATE_WORD[lang][state];
+}
+
 const HANDLES: Handle[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 
 function clamp(v: number): number {
@@ -67,6 +79,7 @@ type Drag =
   | { kind: "vertex"; index: number };
 
 export function FrameCanvas(p: Props) {
+  const lang = useLang();
   const svg = useRef<SVGSVGElement>(null);
   const drag = useRef<Drag | null>(null);
   const [draft, setDraft] = useState<{ id: string; box: Box } | null>(null);
@@ -223,7 +236,7 @@ export function FrameCanvas(p: Props) {
                     strokeDasharray="4 4"
                   />
                   <text x={sx(o.originalBox[0]) + 4} y={sy(o.originalBox[3]) - 6} className="box-label" fill="#ffffff" fontSize={font * 0.9} strokeWidth={3 * px}>
-                    исходно: Claude
+                    {partText(lang, "fc.original")}
                   </text>
                 </g>
               )}
@@ -245,7 +258,7 @@ export function FrameCanvas(p: Props) {
                 }}
               />
               <text x={sx(x1) + 2} y={Math.max(sy(y1) - 6 * px, font)} className="box-label" fill={st.color} fontSize={font} strokeWidth={3 * px}>
-                {st.glyph} {o.label} · {st.word}
+                {st.glyph} {o.label} · {stateWord(o.state, lang)}
               </text>
               {sel &&
                 editable &&

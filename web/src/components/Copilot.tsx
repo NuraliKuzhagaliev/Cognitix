@@ -3,6 +3,7 @@ import { useState } from "react";
 import { ApiError, api, usd } from "../api";
 import type { CopilotAction, Stage } from "../types";
 import { useWs, type WsApi } from "./context";
+import { useP } from "../i18n.parts";
 import { STAGE_LABEL } from "./stagesMeta";
 
 interface Msg {
@@ -38,19 +39,19 @@ function runAction(ws: WsApi, a: CopilotAction) {
 }
 
 /** Suggestions computed from project state, free (no Claude call). */
-function suggestions(ws: WsApi, stage: Stage): CopilotAction[] {
+function suggestions(ws: WsApi, stage: Stage, t: ReturnType<typeof useP>): CopilotAction[] {
   const c = ws.project.counts;
   const out: CopilotAction[] = [];
-  if (!ws.project.spec) out.push({ label: "Описать задачу", action: "open_stage", arg: "describe" });
+  if (!ws.project.spec) out.push({ label: t("cop.describe"), action: "open_stage", arg: "describe" });
   if (c.frames_disputed_open > 0)
-    out.push({ label: `Показать ${c.frames_disputed_open} спорных кадров`, action: "show_disputed", arg: "" });
+    out.push({ label: t("cop.showDisputed", { n: c.frames_disputed_open }), action: "show_disputed", arg: "" });
   if (ws.project.video?.status === "ready" && c.frames_proposed + c.frames_validated === 0)
-    out.push({ label: "Оценить стоимость разметки", action: "start_labeling", arg: "" });
+    out.push({ label: t("cop.estimate"), action: "start_labeling", arg: "" });
   if (!ws.project.zone && ws.project.spec?.event?.type === "zone_entry")
-    out.push({ label: "Очертить зону на кадре", action: "edit_zone", arg: "" });
+    out.push({ label: t("cop.drawZone"), action: "edit_zone", arg: "" });
   if (c.frames_validated > 0 && stage !== "validate")
-    out.push({ label: `Открыть проверку (${c.frames_validated} кадров готово)`, action: "open_stage", arg: "validate" });
-  if (c.events > 0 && stage !== "improve") out.push({ label: `Открыть ${c.events} событий`, action: "open_stage", arg: "improve" });
+    out.push({ label: t("cop.openValidate", { n: c.frames_validated }), action: "open_stage", arg: "validate" });
+  if (c.events > 0 && stage !== "improve") out.push({ label: t("cop.openEvents", { n: c.events }), action: "open_stage", arg: "improve" });
   return out.slice(0, 4);
 }
 
@@ -60,6 +61,7 @@ export function Copilot({ stage }: { stage: Stage }) {
   const [log, setLog] = useState<Msg[]>([]);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const t = useP();
 
   async function ask(e: React.FormEvent) {
     e.preventDefault();
@@ -82,33 +84,33 @@ export function Copilot({ stage }: { stage: Stage }) {
   if (!open) {
     return (
       <aside className="copilot collapsed" aria-label="Copilot">
-        <button className="nav-btn" style={{ margin: "10px auto" }} onClick={() => setOpen(true)} aria-label="Открыть Copilot" title="Copilot">
+        <button className="nav-btn" style={{ margin: "10px auto" }} onClick={() => setOpen(true)} aria-label={t("cop.open")} title="Copilot">
           <PanelRightOpen size={20} />
         </button>
       </aside>
     );
   }
 
-  const sugg = suggestions(ws, stage);
+  const sugg = suggestions(ws, stage, t);
   return (
     <aside className="copilot" aria-label="Copilot">
       <div className="copilot-head">
         <Bot size={18} color="var(--accent)" aria-hidden />
         <b>Copilot</b>
         <div className="spacer" />
-        <button className="btn ghost sm" onClick={() => setOpen(false)} aria-label="Свернуть Copilot">
+        <button className="btn ghost sm" onClick={() => setOpen(false)} aria-label={t("cop.collapse")}>
           <PanelRightClose size={16} />
         </button>
       </div>
-      <div className="copilot-ctx" aria-label="Контекст">
-        <span className="pill">Этап: {STAGE_LABEL[stage]}</span>
-        {ws.selection.frameId && <span className="pill accent">Выбран кадр</span>}
-        {ws.selection.objectId && <span className="pill accent">Выбран объект</span>}
+      <div className="copilot-ctx" aria-label={t("cop.context")}>
+        <span className="pill">{t("cop.stage")} {STAGE_LABEL[stage]}</span>
+        {ws.selection.frameId && <span className="pill accent">{t("cop.frameSel")}</span>}
+        {ws.selection.objectId && <span className="pill accent">{t("cop.objectSel")}</span>}
       </div>
       <div className="copilot-log">
         {sugg.length > 0 && (
           <div className="stack" style={{ gap: 6 }}>
-            <span className="section-title">Следующий шаг</span>
+            <span className="section-title">{t("cop.next")}</span>
             {sugg.map((a) => (
               <button key={a.label} className="btn sm" style={{ justifyContent: "flex-start" }} onClick={() => runAction(ws, a)}>
                 {a.label}
@@ -118,8 +120,7 @@ export function Copilot({ stage }: { stage: Stage }) {
         )}
         {log.length === 0 && (
           <p className="muted" style={{ fontSize: 14, margin: 0 }}>
-            Спросите про выбранный кадр, объект или этап, например: «Почему этот кадр спорный?» или «Что осталось до
-            обучения?»
+            {t("cop.empty")}
           </p>
         )}
         {log.map((m, i) => (
@@ -143,17 +144,17 @@ export function Copilot({ stage }: { stage: Stage }) {
         ))}
         {busy && (
           <div className="msg bot row">
-            <Loader2 size={15} className="spin" aria-hidden /> Думаю…
+            <Loader2 size={15} className="spin" aria-hidden /> {t("cop.thinking")}
           </div>
         )}
       </div>
       <form className="copilot-form" onSubmit={(e) => void ask(e)}>
         <label className="sr-only" htmlFor="copilot-q">
-          Вопрос Copilot
+          {t("cop.question")}
         </label>
         <div className="row">
-          <input id="copilot-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Спросить Copilot…" />
-          <button className="btn primary" disabled={busy || !q.trim()} aria-label="Отправить">
+          <input id="copilot-q" className="input" value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("cop.placeholder")} />
+          <button className="btn primary" disabled={busy || !q.trim()} aria-label={t("cop.send")}>
             <Send size={16} />
           </button>
         </div>

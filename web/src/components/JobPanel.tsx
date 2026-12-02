@@ -1,20 +1,22 @@
 import { AlertTriangle, CheckCircle2, CircleDashed, Loader2, PauseCircle, XCircle } from "lucide-react";
 import { useState } from "react";
 import { ApiError, api, usd } from "../api";
+import { useP, type PartKey } from "../i18n.parts";
 import type { Job } from "../types";
 
-const TITLE: Record<Job["kind"], string> = {
-  ingest: "Обработка видео",
-  label: "Разметка ключевых кадров Claude",
-  track: "Трекинг и поиск событий",
-  train: "Обучение модели",
-  package: "Сборка пакета и замер на устройстве",
-  keyframes: "Выбор ключевых кадров",
+const TITLE: Record<Job["kind"], PartKey> = {
+  ingest: "job.ingest",
+  label: "job.label",
+  track: "job.track",
+  train: "job.train",
+  package: "job.package",
+  keyframes: "job.keyframes",
 };
 
 /** Long-operation panel: what is done, what is happening now, and whether it is safe to leave the page. */
 export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged: () => void; onRaiseLimit?: () => void }) {
   const [error, setError] = useState<string | null>(null);
+  const t = useP();
   const p = job.progress;
   const total = p.total ?? 0;
   const done = p.done ?? 0;
@@ -31,44 +33,43 @@ export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged
   }
 
   const status = {
-    queued: { icon: <CircleDashed size={18} aria-hidden />, text: "В очереди" },
-    running: { icon: <Loader2 size={18} className="spin" aria-hidden />, text: "Выполняется" },
-    done: { icon: <CheckCircle2 size={18} color="var(--ok)" aria-hidden />, text: "Готово" },
-    failed: { icon: <XCircle size={18} color="var(--danger)" aria-hidden />, text: "Ошибка" },
-    cancelled: { icon: <PauseCircle size={18} aria-hidden />, text: "Остановлено" },
-    interrupted: { icon: <AlertTriangle size={18} color="var(--warn)" aria-hidden />, text: "Прервано" },
+    queued: { icon: <CircleDashed size={18} aria-hidden />, text: t("job.queued") },
+    running: { icon: <Loader2 size={18} className="spin" aria-hidden />, text: t("job.running") },
+    done: { icon: <CheckCircle2 size={18} color="var(--ok)" aria-hidden />, text: t("job.done") },
+    failed: { icon: <XCircle size={18} color="var(--danger)" aria-hidden />, text: t("job.failed") },
+    cancelled: { icon: <PauseCircle size={18} aria-hidden />, text: t("job.cancelled") },
+    interrupted: { icon: <AlertTriangle size={18} color="var(--warn)" aria-hidden />, text: t("job.interrupted") },
   }[job.status];
 
   return (
     <section className={`card card-pad job ${job.status === "failed" ? "notice error" : ""}`} aria-live="polite">
       <div className="row">
         {status.icon}
-        <b>{TITLE[job.kind]}</b>
+        <b>{t(TITLE[job.kind])}</b>
         <span className="pill">{status.text}</span>
         <div className="spacer" />
         {(job.status === "running" || job.status === "queued") && (
           <button className="btn sm" onClick={() => void act(() => api.cancelJob(job.id))}>
-            Остановить
+            {t("job.stop")}
           </button>
         )}
       </div>
       {(job.status === "running" || job.status === "queued") && (
         <>
-          <div className="progress" role="progressbar" aria-label={TITLE[job.kind]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <div className="progress" role="progressbar" aria-label={t(TITLE[job.kind])} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
             <div style={{ width: `${pct}%` }} />
           </div>
           <ul className="steps">
             <li>
-              <CheckCircle2 size={15} color="var(--ok)" aria-hidden /> Готово: {done} из {total || "?"}
-              {p.cached ? ` (из кэша: ${p.cached}, бесплатно)` : ""}
-              {p.cost_usd !== undefined ? ` · потрачено ${usd(p.cost_usd)}` : ""}
+              <CheckCircle2 size={15} color="var(--ok)" aria-hidden /> {t("job.doneOf", { done, total: total || "?" })}
+              {p.cached ? t("job.cached", { n: p.cached }) : ""}
+              {p.cost_usd !== undefined ? t("job.spent", { usd: usd(p.cost_usd) }) : ""}
             </li>
             <li>
-              <Loader2 size={15} className="spin" aria-hidden /> Сейчас: {p.step ?? "запуск"}
+              <Loader2 size={15} className="spin" aria-hidden /> {t("job.now")} {p.step ?? t("job.starting")}
             </li>
             <li className="muted">
-              <CircleDashed size={15} aria-hidden /> Можно уйти со страницы или закрыть вкладку: задача выполняется на
-              сервере, результат сохранится в проекте.
+              <CircleDashed size={15} aria-hidden /> {t("job.canLeave")}
             </li>
           </ul>
         </>
@@ -78,10 +79,10 @@ export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged
           <div>{job.error}</div>
           {code === "budget_exceeded" && (
             <div className="row wrap">
-              <span className="muted">Уже размеченные кадры сохранены. Повторный запуск продолжит с оставшихся.</span>
+              <span className="muted">{t("job.budgetSaved")}</span>
               {onRaiseLimit && (
                 <button className="btn sm" onClick={onRaiseLimit}>
-                  Изменить предел расходов
+                  {t("job.raiseLimit")}
                 </button>
               )}
             </div>
@@ -89,7 +90,7 @@ export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged
           {code !== "budget_exceeded" && job.kind !== "ingest" && (
             <div>
               <button className="btn sm" onClick={() => void act(() => api.resumeJob(job.id))}>
-                Повторить
+                {t("job.retry")}
               </button>
             </div>
           )}
@@ -98,11 +99,10 @@ export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged
       {job.status === "interrupted" && (
         <div className="row wrap">
           <span className="muted">
-            Сервер перезапускался во время задачи. Готовые результаты сохранены; продолжение начнётся с того, что не
-            сделано.
+            {t("job.interruptedNote")}
           </span>
           <button className="btn sm primary" onClick={() => void act(() => api.resumeJob(job.id))}>
-            Продолжить
+            {t("job.continue")}
           </button>
         </div>
       )}

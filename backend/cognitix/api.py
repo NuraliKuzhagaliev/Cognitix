@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Optional
@@ -30,7 +31,8 @@ app = FastAPI(title="Cognitix", version="0.1.0", lifespan=lifespan)
 
 # Local single-user app: refuse foreign Host headers (DNS rebinding) and cross-origin writes.
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
-ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000"}
+ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000"} | {
+    o.strip() for o in os.environ.get("COGNITIX_ALLOWED_ORIGINS", "").split(",") if o.strip()}
 MAX_REQUEST_BYTES = config.MAX_UPLOAD_BYTES + 10 * 1024 * 1024
 
 
@@ -38,16 +40,16 @@ MAX_REQUEST_BYTES = config.MAX_UPLOAD_BYTES + 10 * 1024 * 1024
 async def guard_requests(request: Request, call_next):
     origin = request.headers.get("origin")
     if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in ALLOWED_ORIGINS:
-        return JSONResponse({"error": "forbidden_origin", "message": "Запрос с чужого сайта отклонён."}, status_code=403)
+        return JSONResponse({"error": "forbidden_origin", "message": "Cross-site request rejected."}, status_code=403)
     length = request.headers.get("content-length")
     if length and length.isdigit() and int(length) > MAX_REQUEST_BYTES:
-        return JSONResponse({"error": "too_large", "message": "Файл больше 300 МБ."}, status_code=413)
+        return JSONResponse({"error": "too_large", "message": "The file is larger than 300 MB."}, status_code=413)
     return await call_next(request)
 
 
 @app.exception_handler(service.NotFound)
 async def _not_found(_: Request, exc: service.NotFound) -> JSONResponse:
-    return JSONResponse({"error": "not_found", "message": "Не найдено."}, status_code=404)
+    return JSONResponse({"error": "not_found", "message": "Not found."}, status_code=404)
 
 
 @app.exception_handler(service.Invalid)
@@ -164,7 +166,10 @@ def budget() -> dict:
 
 @app.put("/api/settings/roles")
 def put_roles(body: RolesIn) -> dict:
-    llm.set_role_slots(body.roles)
+    try:
+        llm.set_role_slots(body.roles)
+    except ValueError as e:
+        raise service.Invalid(str(e)) from e
     return llm.budget_status()
 
 

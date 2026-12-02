@@ -19,16 +19,16 @@ from . import config, llm
 
 class SpecObject(BaseModel):
     name: str = Field(description="snake_case English class id, e.g. forklift")
-    label_ru: str = Field(description="Russian display name")
-    description: str = Field(description="What counts as this object, in Russian")
+    label_ru: str = Field(description="Display name in the user's language")
+    description: str = Field(description="What counts as this object, in the user's language")
 
 
 class SpecEvent(BaseModel):
     type: Literal["zone_entry", "none"]
     subject: str = Field(description="class id that triggers the event")
-    zone_name: str = Field(description="Russian name of the zone, e.g. Пешеходная зона")
-    interpretation: str = Field(description="How the system understood the trigger verb, in Russian, one or two sentences")
-    ignore: list[str] = Field(description="Situations that must NOT create an event, in Russian")
+    zone_name: str = Field(description="Name of the zone in the user's language, e.g. Pedestrian zone")
+    interpretation: str = Field(description="How the system understood the trigger verb, in the user's language, one or two sentences")
+    ignore: list[str] = Field(description="Situations that must NOT create an event, in the user's language")
     anchor: Literal["bottom_center", "center"]
     min_outside_frames: int
     min_inside_frames: int
@@ -36,17 +36,17 @@ class SpecEvent(BaseModel):
 
 
 class SpecQuestion(BaseModel):
-    text: str = Field(description="One concrete question in Russian")
+    text: str = Field(description="One concrete question in the user's language")
     answer_by_action: Literal["draw_zone", "none"]
 
 
 class ProjectSpec(BaseModel):
-    title: str = Field(description="Short Russian project title")
+    title: str = Field(description="Short project title in the user's language")
     objects: list[SpecObject]
     event: Optional[SpecEvent]
-    expected_output: str = Field(description="What the user gets, in Russian")
+    expected_output: str = Field(description="What the user gets, in the user's language")
     question: Optional[SpecQuestion]
-    assumptions: list[str] = Field(description="Assumptions made, in Russian")
+    assumptions: list[str] = Field(description="Assumptions made, in the user's language")
 
 
 PLANNER_SYSTEM = """You are the planner of Cognitix, a no-code computer-vision platform for people without ML experience.
@@ -56,11 +56,11 @@ Rules:
 - objects: only physical things a detector must box. Use short snake_case English ids.
 - If the request implies a region (zone, area, line) that is not in the image yet, ask exactly one question and set
   answer_by_action=draw_zone so the user answers by drawing on the frame. Otherwise question=null.
-- interpretation: explain plainly how the trigger verb is understood (e.g. "въезжает" = the object's floor point moves
+- interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
   from outside to inside the zone; staying inside is not a new event).
 - Prefer anchor=bottom_center for vehicles and people (the point touching the floor).
 - Default debounce: min_outside_frames=2, min_inside_frames=2, cooldown_s=5.
-- All user-facing text in Russian. Be concise."""
+- Write all user-facing text in the same language as the user's request. Be concise."""
 
 
 def plan(project_id: str, prompt: str, first_frame_jpeg: bytes | None) -> tuple[dict, llm.CallResult]:
@@ -90,12 +90,12 @@ class BoxProposal(BaseModel):
     box: list[int] = Field(description="[x1, y1, x2, y2] in pixels of the image as given")
     confidence: float = Field(description="0..1")
     uncertain: bool = Field(description="true if occluded, truncated, blurry or the class is doubtful")
-    note: str = Field(description="Short Russian note on why, empty if obvious")
+    note: str = Field(description="Short note in the user's language on why, empty if obvious")
 
 
 class FrameLabels(BaseModel):
     objects: list[BoxProposal]
-    frame_note: str = Field(description="Short Russian note about the frame, empty if nothing notable")
+    frame_note: str = Field(description="Short note in the user's language about the frame, empty if nothing notable")
 
 
 LABELER_SYSTEM = """You are a precise visual annotator for a computer-vision dataset.
@@ -154,19 +154,19 @@ def label_frame(
 
 class TrainPlan(BaseModel):
     architecture: Literal["yolo", "unet", "resnet"]
-    reason: str = Field(description="Russian, one or two sentences")
+    reason: str = Field(description="the user's language, one or two sentences")
     model_variant: str = Field(description="e.g. yolo11n")
     epochs: int
     imgsz: int
-    split: str = Field(description="How train/val are split, Russian")
-    risks: list[str] = Field(description="Russian, data risks to watch")
+    split: str = Field(description="How train/val are split, the user's language")
+    risks: list[str] = Field(description="the user's language, data risks to watch")
 
 
 ENGINEER_SYSTEM = """You are the ML engineer of Cognitix. Choose the architecture by task type:
 YOLO for object detection, U-Net for semantic segmentation, ResNet for frame/crop classification.
 The target is a local CPU runtime, so prefer the smallest variant (yolo11n) and imgsz 640 unless the data says otherwise.
 Small datasets need more epochs (30-60) and augmentation; never split neighbouring frames of the same clip between
-train and val - split by video/session. Answer in Russian for user-facing fields."""
+train and val - split by video/session. Answer in the user's language for user-facing fields."""
 
 
 def plan_training(project_id: str, spec: dict, stats: dict) -> llm.CallResult:
@@ -187,7 +187,7 @@ def plan_training(project_id: str, spec: dict, stats: dict) -> llm.CallResult:
 
 
 class CopilotAction(BaseModel):
-    label: str = Field(description="Button text in Russian, e.g. Показать 8 спорных кадров")
+    label: str = Field(description="Button text in the user's language, e.g. Show 8 disputed frames")
     action: Literal[
         "show_disputed", "goto_frame", "open_stage", "edit_zone", "edit_rule", "start_labeling", "export_dataset"
     ]
@@ -195,12 +195,12 @@ class CopilotAction(BaseModel):
 
 
 class CopilotAnswer(BaseModel):
-    answer: str = Field(description="Russian, 1-4 sentences")
+    answer: str = Field(description="the user's language, 1-4 sentences")
     actions: list[CopilotAction]
 
 
 COPILOT_SYSTEM = """You are Copilot inside Cognitix. The user is a warehouse manager, not an ML engineer.
-Answer briefly in Russian using the project context. Every answer must end in at least one concrete action
+Answer briefly in the user's language using the project context. Every answer must end in at least one concrete action
 from the allowed list that the UI can perform (e.g. show disputed frames, open a stage, edit the zone or rule).
 Never invent numbers that are not in the context."""
 

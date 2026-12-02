@@ -4,10 +4,12 @@ import { ApiError, api, timecode, usd } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { isActive } from "../hooks";
+import { useS } from "../i18n.stages";
 import type { Estimate, Frame } from "../types";
 
 export function Discover() {
   const ws = useWs();
+  const s = useS();
   const p = ws.project;
   const [frames, setFrames] = useState<Frame[] | null>(null);
   const [est, setEst] = useState<Estimate | null>(null);
@@ -66,10 +68,10 @@ export function Discover() {
   if (p.video?.status !== "ready") {
     return (
       <div className="card empty">
-        <h2>Сначала нужно видео</h2>
-        <p className="muted">Ключевые кадры выбираются из загруженного ролика.</p>
+        <h2>{s("discover.needVideo")}</h2>
+        <p className="muted">{s("discover.needVideoHint")}</p>
         <button className="btn primary" onClick={() => ws.go("describe")}>
-          К этапу Describe
+          {s("discover.toDescribe")}
         </button>
       </div>
     );
@@ -82,35 +84,34 @@ export function Discover() {
       <div className="grid-3">
         <section className="card card-pad stack" style={{ gridColumn: "span 2" }}>
           <div className="row">
-            <h2 style={{ fontSize: 20 }}>Разнообразные ключевые кадры</h2>
+            <h2 style={{ fontSize: 20 }}>{s("discover.title")}</h2>
             <div className="spacer" />
-            <span className="pill">{frames?.length ?? 0} кадров</span>
+            <span className="pill">{s("discover.nFrames", { n: frames?.length ?? 0 })}</span>
           </div>
           <p className="muted" style={{ margin: 0 }}>
-            Cognitix выбрал кадры, которые сильнее всего отличаются друг от друга по сцене и времени, чтобы Claude увидел
-            разные ситуации, а не 16 почти одинаковых кадров.
+            {s("discover.intro")}
           </p>
           {p.counts.frames_proposed + p.counts.frames_validated === 0 && (
             <div className="row wrap">
               <label className="row" style={{ gap: 8 }}>
-                <span className="muted">Сколько кадров выбрать</span>
+                <span className="muted">{s("discover.howMany")}</span>
                 <input className="input mono" style={{ width: 90 }} type="number" min={4} max={120} value={count} onChange={(e) => setCount(Number(e.target.value))} />
               </label>
               <button className="btn sm" onClick={() => void reselect()} disabled={isActive(kf)}>
-                Выбрать заново
+                {s("discover.reselect")}
               </button>
             </div>
           )}
           {kf && kf.status !== "done" && <JobPanel job={kf} onChanged={() => void ws.refreshJobs()} />}
-          {frames && frames.length === 0 && <p className="muted">Кадры ещё не выбраны.</p>}
+          {frames && frames.length === 0 && <p className="muted">{s("discover.noFrames")}</p>}
           <div className="frames-grid">
             {frames?.map((f) => (
               <figure key={f.id}>
-                <img src={f.url} alt={`Кадр ${f.frame_no}`} loading="lazy" />
+                <img src={f.url} alt={s("discover.frameAlt", { n: f.frame_no })} loading="lazy" />
                 <figcaption>
                   <span className="mono">{timecode(f.t)}</span>
                   <span className={`pill ${f.status === "validated" ? "ok" : f.disputed ? "warn" : ""}`} style={{ fontSize: 11 }}>
-                    {f.status === "pending" ? "ждёт" : f.status === "validated" ? "✓ проверен" : f.disputed ? "⚠ спорный" : "предложено"}
+                    {f.status === "pending" ? s("discover.pending") : f.status === "validated" ? s("discover.validated") : f.disputed ? s("discover.disputed") : s("discover.proposed")}
                   </span>
                 </figcaption>
               </figure>
@@ -119,59 +120,58 @@ export function Discover() {
         </section>
         <section className="card card-pad stack" aria-labelledby="cost-h" style={{ alignContent: "start" }}>
           <h2 id="cost-h" className="section-title">
-            Перед массовой разметкой
+            {s("discover.before")}
           </h2>
-          {!p.spec && <p className="muted">Нужна спецификация с классами объектов.</p>}
+          {!p.spec && <p className="muted">{s("discover.needSpec")}</p>}
           {est && (
             <>
               <div className="grid-2" style={{ gap: 10 }}>
                 <div className="stat">
                   <b>{est.frames_to_pay}</b>
-                  <span>кадров к оплате</span>
+                  <span>{s("discover.toPay")}</span>
                 </div>
                 <div className="stat">
                   <b>{usd(est.estimate_usd)}</b>
-                  <span>оценка стоимости</span>
+                  <span>{s("discover.estimate")}</span>
                 </div>
               </div>
               <dl className="kv">
-                <dt>Выбрано кадров</dt>
+                <dt>{s("discover.selected")}</dt>
                 <dd className="mono">{est.frames_selected}</dd>
-                <dt>Уже в кэше</dt>
-                <dd className="mono">{est.frames_cached} (бесплатно)</dd>
-                <dt>Цена за кадр</dt>
+                <dt>{s("discover.cached")}</dt>
+                <dd className="mono">{s("discover.free", { n: est.frames_cached })}</dd>
+                <dt>{s("discover.perFrame")}</dt>
                 <dd className="mono">≈{usd(est.per_frame_usd)}</dd>
-                <dt>Модель</dt>
+                <dt>{s("discover.model")}</dt>
                 <dd className="mono">{est.model}</dd>
-                <dt>Ключ</dt>
+                <dt>{s("discover.key")}</dt>
                 <dd>
-                  слот {est.key_slot}, осталось <span className="mono">{usd(est.key_remaining_usd)}</span>
+                  {s("discover.keySlot", { n: est.key_slot })} <span className="mono">{usd(est.key_remaining_usd)}</span>
                 </dd>
-                <dt>Потрачено в проекте</dt>
+                <dt>{s("discover.spent")}</dt>
                 <dd className="mono">{usd(est.project_spent_usd)}</dd>
               </dl>
               <label className="field">
-                <span>Предел расходов проекта, $ (пусто — без предела)</span>
+                <span>{s("discover.limit")}</span>
                 <div className="row">
-                  <input className="input mono" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder="например 2" />
+                  <input className="input mono" inputMode="decimal" value={limit} onChange={(e) => setLimit(e.target.value)} placeholder={s("discover.limitPh")} />
                   <button className="btn sm" onClick={() => void saveLimit()}>
-                    Установить
+                    {s("discover.set")}
                   </button>
                 </div>
               </label>
-              {overLimit && <div className="notice warn">Оценка превышает предел проекта: разметка остановится, когда предел будет достигнут.</div>}
-              {overKey && <div className="notice error">На ключе слота {est.key_slot} меньше средств, чем нужно по оценке.</div>}
+              {overLimit && <div className="notice warn">{s("discover.overLimit")}</div>}
+              {overKey && <div className="notice error">{s("discover.overKey", { n: est.key_slot })}</div>}
               <button className="btn primary lg" disabled={isActive(label) || est.frames_selected === 0} onClick={() => void start()}>
                 <Sparkles size={18} aria-hidden />
                 {est.frames_selected === 0
-                  ? "Все кадры размечены"
+                  ? s("discover.allDone")
                   : est.frames_to_pay === 0
-                    ? "Взять предложения из кэша"
-                    : `Разметить ${est.frames_selected} кадров`}
+                    ? s("discover.fromCache")
+                    : s("discover.labelN", { n: est.frames_selected })}
               </button>
               <p className="faint" style={{ margin: 0, fontSize: 12 }}>
-                Результат анализа кадра кэшируется по версии задания и модели: повторное открытие проекта не запускает
-                платный анализ заново.
+                {s("discover.cacheNote")}
               </p>
             </>
           )}
@@ -188,11 +188,11 @@ export function Discover() {
       {p.counts.frames_proposed + p.counts.frames_validated > 0 && (
         <div className="row">
           <span className="muted">
-            Предложения готовы: {p.counts.objects_proposed} объектов ждут проверки, спорных кадров {p.counts.frames_disputed_open}.
+            {s("discover.ready", { objects: p.counts.objects_proposed, disputed: p.counts.frames_disputed_open })}
           </span>
           <div className="spacer" />
           <button className="btn primary lg" onClick={() => ws.go("validate")}>
-            Проверить разметку <ArrowRight size={18} aria-hidden />
+            {s("discover.toValidate")} <ArrowRight size={18} aria-hidden />
           </button>
         </div>
       )}

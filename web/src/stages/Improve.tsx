@@ -5,6 +5,7 @@ import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { RuleEditor, ZoneEditor } from "../components/ZoneRule";
 import { isActive } from "../hooks";
+import { useS } from "../i18n.stages";
 import type { CvEvent, Frame } from "../types";
 
 const CLIP_BEFORE = 3;
@@ -12,6 +13,7 @@ const CLIP_AFTER = 3;
 
 export function Improve() {
   const ws = useWs();
+  const s = useS();
   const p = ws.project;
   const [events, setEvents] = useState<CvEvent[]>([]);
   const [frame, setFrame] = useState<Frame | null>(null);
@@ -31,8 +33,8 @@ export function Improve() {
 
   function onRecheck(r: Record<string, unknown>) {
     void loadEvents();
-    if (typeof r.events === "number") setRecheck(`Повторная проверка на готовых треках: ${r.events} событий. Детектор не переобучался.`);
-    else setRecheck("Сохранено. События появятся после построения треков.");
+    if (typeof r.events === "number") setRecheck(s("improve.recheck", { n: r.events }));
+    else setRecheck(s("improve.savedLater"));
   }
 
   function openEvent(e: CvEvent) {
@@ -64,7 +66,7 @@ export function Improve() {
       const r = await api.verdict(p.id, e.id, v, reason);
       await loadEvents();
       setCurrent(r.event);
-      if (r.queued_frame) ws.toast("Кадр добавлен в очередь проверки для следующей версии датасета");
+      if (r.queued_frame) ws.toast(s("improve.queued"));
       if (reason === "rule") document.getElementById("rule-editor")?.scrollIntoView({ behavior: "smooth" });
       void ws.reload();
     } catch (err) {
@@ -77,7 +79,7 @@ export function Improve() {
     try {
       const r = await api.missed(p.id, t);
       setEvents(r.events);
-      ws.toast(`Пропущенное событие ${timecode(t)} отмечено, кадр добавлен в очередь проверки`);
+      ws.toast(s("improve.missedToast", { t: timecode(t) }));
       void ws.reload();
     } catch (err) {
       setError((err as ApiError).message);
@@ -91,18 +93,16 @@ export function Improve() {
       <div className="grid-2" style={{ alignItems: "start" }}>
         <section className="card card-pad stack">
           <div className="row">
-            <h2 style={{ fontSize: 20 }}>Прогон по видео</h2>
+            <h2 style={{ fontSize: 20 }}>{s("improve.run")}</h2>
             <div className="spacer" />
             <button className="btn primary" onClick={() => void startTracks()} disabled={isActive(track) || !p.zone}>
-              <Play size={16} aria-hidden /> {track?.status === "done" ? "Построить треки заново" : "Построить треки и найти события"}
+              <Play size={16} aria-hidden /> {track?.status === "done" ? s("improve.rebuild") : s("improve.build")}
             </button>
           </div>
           <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-            Распознавание и правило разделены. Треки строятся из ваших проверенных рамок: трекер OpenCV ведёт каждый
-            объект между ключевыми кадрами. Правило зоны проверяется на готовых треках, поэтому изменение зоны или
-            правила пересчитывает события сразу, без переобучения.
+            {s("improve.intro")}
           </p>
-          {!p.zone && <div className="notice warn">Сначала очертите зону справа.</div>}
+          {!p.zone && <div className="notice warn">{s("improve.zoneFirst")}</div>}
           {track && track.status !== "done" && <JobPanel job={track} onChanged={() => void ws.refreshJobs()} />}
           {recheck && <div className="notice ok">{recheck}</div>}
           {p.video?.status === "ready" && (
@@ -113,7 +113,7 @@ export function Improve() {
                 controls
                 preload="metadata"
                 onTimeUpdate={onTime}
-                aria-label="Видео проекта"
+                aria-label={s("improve.videoAria")}
               />
               {zone && (
                 <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden>
@@ -122,15 +122,15 @@ export function Improve() {
               )}
             </div>
           )}
-          <div className="timeline" aria-label="События на таймлайне">
+          <div className="timeline" aria-label={s("improve.timeline")}>
             {events.map((e) => (
               <button
                 key={e.id}
                 className={`tl-mark ${e.origin === "user_missed" ? "disputed" : e.verdict === "false_positive" ? "" : "validated"} ${current?.id === e.id ? "current" : ""}`}
                 style={{ left: `calc(8px + (100% - 16px) * ${e.t / duration})` }}
                 onClick={() => openEvent(e)}
-                title={`${timecode(e.t)} · ${e.origin === "user_missed" ? "пропущенное (отмечено вами)" : e.verdict === "false_positive" ? "ложное" : "событие"}`}
-                aria-label={`Событие ${timecode(e.t)}`}
+                title={`${timecode(e.t)} · ${e.origin === "user_missed" ? s("improve.missedMine") : e.verdict === "false_positive" ? s("improve.falseShort") : s("improve.event")}`}
+                aria-label={s("improve.eventAria", { t: timecode(e.t) })}
               />
             ))}
             <span className="tl-time mono" style={{ left: 0 }}>
@@ -142,65 +142,66 @@ export function Improve() {
           </div>
           <div className="row wrap" style={{ marginTop: 14 }}>
             <button className="btn sm" onClick={() => void markMissed()} disabled={p.video?.status !== "ready"}>
-              <Flag size={15} aria-hidden /> Отметить пропущенное событие здесь
+              <Flag size={15} aria-hidden /> {s("improve.markMissed")}
             </button>
             <span className="faint" style={{ fontSize: 12 }}>
-              Поставьте видео на нужный момент и нажмите.
+              {s("improve.markHint")}
             </span>
           </div>
         </section>
         <section className="card card-pad stack">
-          <h2 style={{ fontSize: 20 }}>Зона</h2>
-          {frame ? <ZoneEditor frame={frame} onSaved={onRecheck} /> : <p className="muted">Нет кадров.</p>}
+          <h2 style={{ fontSize: 20 }}>{s("improve.zone")}</h2>
+          {frame ? <ZoneEditor frame={frame} onSaved={onRecheck} /> : <p className="muted">{s("improve.noFrames")}</p>}
         </section>
       </div>
 
       <section className="card card-pad stack" aria-labelledby="ev-h">
         <div className="row">
           <h2 id="ev-h" style={{ fontSize: 20 }}>
-            События
+            {s("improve.events")}
           </h2>
           <span className="pill">{ruleEvents.length}</span>
           <div className="spacer" />
           <span className="faint mono" style={{ fontSize: 12 }}>
-            зона v{p.zone_version} · правило v{p.rule_version}
+            {s("improve.versions", { z: p.zone_version, r: p.rule_version })}
           </span>
         </div>
         {events.length === 0 && (
           <p className="muted" style={{ margin: 0 }}>
-            {track?.status === "done" ? "Событий нет: ни один объект не въехал в зону по текущему правилу." : "Постройте треки, чтобы увидеть события."}
+            {track?.status === "done" ? s("improve.noEvents") : s("improve.buildFirst")}
           </p>
         )}
         <div className="event-list">
           {events.map((e) => (
             <div key={e.id} className={`event-item ${current?.id === e.id ? "selected" : ""}`}>
-              <button className="btn ghost" style={{ padding: 0, height: "auto" }} onClick={() => openEvent(e)} aria-label={`Открыть событие ${timecode(e.t)}`}>
+              <button className="btn ghost" style={{ padding: 0, height: "auto" }} onClick={() => openEvent(e)} aria-label={s("improve.openEvent", { t: timecode(e.t) })}>
                 <img src={e.thumb_url} alt="" loading="lazy" />
               </button>
               <div className="stack" style={{ gap: 4 }}>
                 <div className="row">
                   <b className="mono">{timecode(e.t)}</b>
                   {e.origin === "user_missed" ? (
-                    <span className="pill warn">⚑ пропущено системой</span>
+                    <span className="pill warn">{s("improve.missedBySystem")}</span>
                   ) : e.verdict === "false_positive" ? (
-                    <span className="pill danger">✕ ложное срабатывание</span>
+                    <span className="pill danger">{s("improve.falsePositive")}</span>
                   ) : e.verdict === "confirmed" ? (
-                    <span className="pill ok">✓ подтверждено</span>
+                    <span className="pill ok">{s("improve.confirmed")}</span>
                   ) : (
-                    <span className="pill accent">въезд в зону</span>
+                    <span className="pill accent">{s("improve.zoneEntry")}</span>
                   )}
                 </div>
                 <span className="muted" style={{ fontSize: 13 }}>
-                  {e.track_id ? `Трек ${e.track_id} · ` : ""}кадр {e.frame_no} · клик — {CLIP_BEFORE} с до и {CLIP_AFTER} с после
+                  {e.track_id ? s("improve.track", { n: e.track_id }) : ""}
+                  {s("improve.meta", { n: e.frame_no, before: CLIP_BEFORE, after: CLIP_AFTER })}
                 </span>
                 {current?.id === e.id && e.origin === "rule" && fpReason === "ask" && (
                   <div className="row wrap" style={{ gap: 6 }}>
-                    <span style={{ fontSize: 13 }}>Где ошибка?</span>
+                    <span style={{ fontSize: 13 }}>{s("improve.where")}</span>
                     <button className="btn sm" onClick={() => void verdict(e, "false_positive", "detection")}>
-                      Не тот объект / неверная рамка
+                      {s("improve.wrongObj")}
                     </button>
                     <button className="btn sm" onClick={() => void verdict(e, "false_positive", "rule")}>
-                      Правило сработало неверно
+                      {s("improve.wrongRule")}
                     </button>
                   </div>
                 )}
@@ -209,7 +210,7 @@ export function Improve() {
                 {e.origin === "rule" && e.verdict === null && (
                   <>
                     <button className="btn sm ok" onClick={() => void verdict(e, "confirmed")}>
-                      <ThumbsUp size={14} aria-hidden /> Верно
+                      <ThumbsUp size={14} aria-hidden /> {s("improve.correct")}
                     </button>
                     <button
                       className="btn sm danger"
@@ -218,13 +219,13 @@ export function Improve() {
                         setFpReason("ask");
                       }}
                     >
-                      <ThumbsDown size={14} aria-hidden /> Ложное срабатывание
+                      <ThumbsDown size={14} aria-hidden /> {s("improve.fp")}
                     </button>
                   </>
                 )}
                 {e.verdict && e.origin === "rule" && (
                   <button className="btn sm ghost" onClick={() => void verdict(e, null)}>
-                    <RotateCcw size={14} aria-hidden /> Снять оценку
+                    <RotateCcw size={14} aria-hidden /> {s("improve.clear")}
                   </button>
                 )}
               </div>
@@ -235,7 +236,7 @@ export function Improve() {
 
       <section className="card card-pad" id="rule-editor" aria-labelledby="rule-h">
         <h2 id="rule-h" style={{ fontSize: 20, marginBottom: 12 }}>
-          Правило события
+          {s("improve.rule")}
         </h2>
         <RuleEditor onSaved={onRecheck} />
       </section>

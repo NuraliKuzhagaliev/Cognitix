@@ -19,6 +19,8 @@ TIME_WEIGHT = 2.0
 class VideoError(ValueError):
     """The file is not a readable video (corrupted, empty, unsupported codec)."""
 
+    code = "corrupt_video"
+
 
 @dataclass(frozen=True)
 class VideoInfo:
@@ -42,10 +44,10 @@ def probe(path: Path) -> VideoInfo:
     cap = cv2.VideoCapture(str(path))
     try:
         if not cap.isOpened():
-            raise VideoError("Не удалось открыть видео: файл повреждён или кодек не поддерживается.")
+            raise VideoError("Cannot open the video: the file is corrupted or the codec is not supported.")
         ok, frame = cap.read()
         if not ok or frame is None:
-            raise VideoError("В видео не найдено ни одного читаемого кадра.")
+            raise VideoError("The video has no readable frames.")
         fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
         count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
         if fps <= 0 or fps > 240:
@@ -108,7 +110,7 @@ def select_keyframes(path: Path, info: VideoInfo, count: int, sample_fps: float 
         idx += 1
     cap.release()
     if not candidates:
-        raise VideoError("Не удалось извлечь кадры из видео.")
+        raise VideoError("Could not extract frames from the video.")
     count = min(count, len(candidates))
     feats = np.stack([c[1] for c in candidates])
     times = np.array([c[0] for c in candidates], dtype=np.float32) / max(1, idx)
@@ -129,7 +131,7 @@ def read_frame(path: Path, frame_no: int) -> np.ndarray:
         cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
         ok, frame = cap.read()
         if not ok or frame is None:
-            raise VideoError(f"Кадр {frame_no} не читается.")
+            raise VideoError(f"Frame {frame_no} cannot be read.")
         return frame
     finally:
         cap.release()
@@ -139,7 +141,7 @@ def save_jpeg(frame: np.ndarray, dst: Path, quality: int = 90) -> str:
     dst.parent.mkdir(parents=True, exist_ok=True)
     ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, quality])
     if not ok:
-        raise VideoError("Не удалось сохранить кадр.")
+        raise VideoError("Could not save the frame.")
     data = buf.tobytes()
     dst.write_bytes(data)
     return hashlib.sha256(data).hexdigest()
@@ -149,7 +151,7 @@ def jpeg_for_model(path: Path, max_side: int = 1024) -> bytes:
     """Downscaled JPEG sent to Claude: keeps image tokens (and cost) predictable."""
     img = cv2.imread(str(path))
     if img is None:
-        raise VideoError(f"Кадр {path.name} не читается.")
+        raise VideoError(f"Frame {path.name} cannot be read.")
     h, w = img.shape[:2]
     scale = min(1.0, max_side / max(h, w))
     if scale < 1.0:

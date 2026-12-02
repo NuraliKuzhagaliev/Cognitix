@@ -53,8 +53,9 @@ def role_slots() -> dict[str, int]:
 def set_role_slots(mapping: dict[str, int]) -> dict[str, int]:
     current = role_slots()
     for role, slot in mapping.items():
-        if role in config.ROLES and slot in (1, 2, 3):
-            current[role] = slot
+        if role not in config.ROLES or slot not in (1, 2, 3):
+            raise ValueError(f"Unknown role {role!r} or slot {slot!r} (slots are 1-3).")
+        current[role] = slot
     db.set_setting("role_slots", current)
     return current
 
@@ -74,7 +75,7 @@ def set_billing_settings(shared_billing: bool, shared_pool_usd: float) -> dict:
 def _client(slot: int) -> anthropic.Anthropic:
     key = config.api_key_for_slot(slot)
     if not key:
-        raise LlmError(f"Ключ в слоте {slot} не задан на сервере (.env).", code="no_key")
+        raise LlmError(f"No API key in slot {slot} on the server (.env).", code="no_key")
     with _clients_lock:
         if slot not in _clients:
             _clients[slot] = anthropic.Anthropic(api_key=key, max_retries=2, timeout=180)
@@ -127,18 +128,22 @@ def remaining_for_slot(slot: int) -> float:
     return declared - spent.get(slot, 0.0)
 
 
+_reserved: dict[str, float] = {}
+_reserve_lock = threading.Lock()
+
+
 def check_budget(role: str, project_id: str | None, estimate_usd: float) -> None:
     slot = role_slots()[role]
     if remaining_for_slot(slot) < estimate_usd:
         raise BudgetExceeded(
-            f"Бюджет ключа (слот {slot}) исчерпан: осталось ${remaining_for_slot(slot):.2f}, нужно ~${estimate_usd:.2f}."
+            f"Key budget (slot {slot}) exhausted: ${remaining_for_slot(slot):.2f} left, ~${estimate_usd:.2f} needed."
         )
     if project_id:
         row = db.one("SELECT budget_limit_usd FROM projects WHERE id=?", project_id)
         limit = row["budget_limit_usd"] if row else None
-        if limit is not None and spent_by_project(project_id) + estimate_usd > float(limit):
+        if limit is not None and spent_by_project(project_id) + _reserved.get(project_id, 0.0) + estimate_usd > float(limit):
             raise BudgetExceeded(
-                f"Достигнут предел расходов проекта ${float(limit):.2f} (потрачено ${spent_by_project(project_id):.2f})."
+                f"Project spend limit ${float(limit):.2f} reached (spent ${spent_by_project(project_id):.2f})."
             )
 
 
@@ -201,7 +206,20 @@ def call_structured(
         hit = cache_get(key)
         if hit is not None:
             return CallResult(data=hit, cached=True, cost_usd=0.0, key_slot=slot, model=config.MODEL)
-    check_budget(role, project_id, estimate_usd)
+    with _reserve_lock:  # check + reserve atomically so parallel workers cannot all pass the same remaining budget
+        check_budget(role, project_id, estimate_usd)
+        if project_id:
+            _reserved[project_id] = _reserved.get(project_id, 0.0) + estimate_usd
+    try:
+        return _call(role, project_id, system, content, schema, effort, max_tokens, key, slot)
+    finally:
+        if project_id:
+            with _reserve_lock:
+                _reserved[project_id] = max(0.0, _reserved.get(project_id, 0.0) - estimate_usd)
+
+
+def _call(role: str, project_id: str | None, system: str, content: list[dict], schema: type[T], effort: str,
+          max_tokens: int, key: str | None, slot: int) -> CallResult:
     client = _client(slot)
     started = time.perf_counter()
     try:
@@ -216,25 +234,25 @@ def call_structured(
             fallbacks="default",
         )
     except anthropic.AuthenticationError as e:
-        raise LlmError(f"Ключ слота {slot} отклонён API.", code="auth") from e
+        raise LlmError(f"The API rejected the key in slot {slot}.", code="auth") from e
     except anthropic.RateLimitError as e:
-        raise LlmError("Превышен лимит запросов к Claude, повторите позже.", code="rate_limit") from e
+        raise LlmError("Claude rate limit reached, try again shortly.", code="rate_limit") from e
     except anthropic.BadRequestError as e:
         message = str(getattr(e, "message", e))
         if "credit" in message.lower() or "balance" in message.lower():
-            raise BudgetExceeded("На ключе закончились кредиты Anthropic.") from e
-        raise LlmError(f"Запрос к Claude отклонён: {message[:300]}", code="bad_request") from e
+            raise BudgetExceeded("The key has run out of Anthropic credits.") from e
+        raise LlmError(f"Claude rejected the request: {message[:300]}", code="bad_request") from e
     except anthropic.APIConnectionError as e:
-        raise LlmError("Нет соединения с Claude API.", code="network") from e
+        raise LlmError("Cannot reach the Claude API.", code="network") from e
     except anthropic.APIStatusError as e:
-        raise LlmError(f"Ошибка Claude API ({e.status_code}).", code="api") from e
+        raise LlmError(f"Claude API error ({e.status_code}).", code="api") from e
 
     model_used = getattr(response, "model", config.MODEL) or config.MODEL
     cost = _record_usage(project_id, role, slot, model_used, response.usage, (time.perf_counter() - started) * 1000)
     if response.stop_reason == "refusal":
-        raise LlmError("Claude отказался обрабатывать этот запрос.", code="refusal")
+        raise LlmError("Claude declined this request.", code="refusal")
     if response.stop_reason == "max_tokens" or response.parsed_output is None:
-        raise LlmError("Ответ Claude обрезан или не соответствует схеме.", code="bad_output")
+        raise LlmError("Claude's answer was cut off or did not match the schema.", code="bad_output")
     data = response.parsed_output.model_dump()
     if key:
         cache_put(key, data)
