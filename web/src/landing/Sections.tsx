@@ -18,7 +18,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { useT, type MsgKey } from "../i18n";
 import { jumpTo, usePrefersReducedMotion } from "./motion";
 
-const REPO = "https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix";
+const REPO = "https://github.com/NuraliKuzhagaliev/Cognitix";
 
 /* ---------- hero video: real detector output inside a viewfinder ---------- */
 

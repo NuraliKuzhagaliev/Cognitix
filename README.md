@@ -27,7 +27,7 @@ git --version; python --version; node --version; ffmpeg -version
 
 **Step 2. Download Cognitix and go into its folder.**
 ```powershell
-git clone https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix cognitix
+git clone https://github.com/NuraliKuzhagaliev/Cognitix cognitix
 cd cognitix
 ```
 
@@ -177,7 +177,7 @@ terminal), an Anthropic API key. All commands are run from the repository root.
 
 1. Get the code and create a virtual environment:
    ```powershell
-   git clone https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix cognitix; cd cognitix
+   git clone https://github.com/NuraliKuzhagaliev/Cognitix cognitix; cd cognitix
    python -m venv .venv
    ```
 2. Install the backend (the ML file pulls CPU torch + ultralytics for the Train stage and the ML engineer agent;
@@ -322,17 +322,17 @@ Clips are downloaded from the Voxel51 mirror on Hugging Face by `scripts/fetch_d
    the first real response with the demo's ground-truth boxes showed X within 1% but every Y scaled by ~0.57.
    Fix: ask for pixels of the image as sent, state its size in the prompt, normalise on the server, bump the prompt
    version so stale cache entries are not reused. Boxes now match ground truth within ~1%.
-   Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
+   Landed in [3964b35](https://github.com/NuraliKuzhagaliev/Cognitix/commit/3964b35).
 2. **Under-training caught by measuring, not by metrics.** A 30-epoch model reported mAP50 = 1.0 on 3 val frames, but
    the packaged runtime produced 38 events instead of 2. Checking the ONNX decoder against ultralytics' own prediction
    proved the decoder right and the model wrong (it boxed the wall racks): 30 epochs on 13 images is only 30 optimiser
    steps. At 100 epochs the edge run finds exactly the 2 real entries; the UI now defaults to 100 epochs and warns
-   about tiny datasets. Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
+   about tiny datasets. Landed in [3964b35](https://github.com/NuraliKuzhagaliev/Cognitix/commit/3964b35).
 3. **Independent security review found a code-execution path.** A reviewer agent showed that a class name with a
    newline could add a `download:` key to `data.yaml`, which ultralytics executes. Class ids are now restricted to
    `[a-z0-9_]{1,40}`, `names` is written as JSON, and Host/Origin checks close DNS rebinding against localhost.
-   Landed in [3964b35](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/3964b35).
+   Landed in [3964b35](https://github.com/NuraliKuzhagaliev/Cognitix/commit/3964b35).
 
-Agent harness and both agents: [03cab84](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/03cab84);
-Agents screen, human gate, findings in Validate: [d6be106](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/d6be106);
-held-out clip evaluation script: [cc3c6a9](https://github.com/Alem-AI-Hackathon/hack-f34f511c-cognitix/commit/cc3c6a9).
+Agent harness and both agents: [03cab84](https://github.com/NuraliKuzhagaliev/Cognitix/commit/03cab84);
+Agents screen, human gate, findings in Validate: [d6be106](https://github.com/NuraliKuzhagaliev/Cognitix/commit/d6be106);
+held-out clip evaluation script: [cc3c6a9](https://github.com/NuraliKuzhagaliev/Cognitix/commit/cc3c6a9).
