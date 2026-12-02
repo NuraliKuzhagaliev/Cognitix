@@ -124,10 +124,27 @@ def _write(args: dict, ctx: harness.RunContext) -> harness.ToolResult:
                                    "Static check passed.")
 
 
+def ensure_base_weights() -> Path:
+    """The agent's script runs offline, so the server fetches the official yolo11n.pt once beforehand
+    (on a clean clone it does not exist until the first built-in training)."""
+    target = service.config.DATA_DIR / "weights" / "yolo11n.pt"
+    if not target.exists():
+        from ultralytics import YOLO
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cwd = os.getcwd()
+        try:
+            os.chdir(target.parent)  # ultralytics downloads the weights into the working directory
+            YOLO("yolo11n.pt")
+        finally:
+            os.chdir(cwd)
+    return target
+
+
 def _clean_env() -> dict:
     env = {k: v for k, v in os.environ.items()
            if not any(s in k.upper() for s in ("ANTHROPIC", "KEY", "TOKEN", "SECRET", "PASSWORD"))}
-    env["COGNITIX_BASE_WEIGHTS"] = str(service.config.DATA_DIR / "weights" / "yolo11n.pt")
+    env["COGNITIX_BASE_WEIGHTS"] = str(ensure_base_weights())
     env["YOLO_OFFLINE"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     return env
