@@ -129,6 +129,8 @@ export const api = {
   resolveFinding: (fid: string, action: "apply" | "dismiss") =>
     request<Finding>("POST", `/api/agents/findings/${fid}/resolve`, { action }),
   value: (pid: string) => request<ValueMetrics>("GET", `/api/projects/${pid}/value`),
+  manualTrial: (pid: string, body: { frames: number; seconds_per_frame: number; mean_iou: number | null; missed: number; extra: number }) =>
+    request<ValueMetrics>("POST", `/api/projects/${pid}/manual-trial`, body),
 };
 
 export function timecode(t: number): string {

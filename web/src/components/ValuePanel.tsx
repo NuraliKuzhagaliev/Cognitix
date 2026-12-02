@@ -4,6 +4,7 @@ import { ApiError, api, usd } from "../api";
 import { useT } from "../i18n";
 import type { ValueMetrics } from "../types";
 import { useWs } from "./context";
+import { ManualTrial } from "./ManualTrial";
 
 function ms(v: number): string {
   return v >= 1000 ? `${(v / 1000).toFixed(2)} s` : `${v.toFixed(v < 10 ? 1 : 0)} ms`;
@@ -20,6 +21,7 @@ export function ValuePanel() {
   const [m, setM] = useState<ValueMetrics | null>(null);
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error">("loading");
   const [error, setError] = useState<string | null>(null);
+  const [trialOpen, setTrialOpen] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -73,7 +75,13 @@ export function ValuePanel() {
         <span className="faint" style={{ fontSize: 12 }}>
           {t("value.sub")}
         </span>
+        <span className="value-actions" style={{ marginLeft: "auto" }}>
+          <button className="btn sm" onClick={() => setTrialOpen(true)}>
+            <Timer size={14} aria-hidden /> {t("value.trialStart")}
+          </button>
+        </span>
       </div>
+      {trialOpen && <ManualTrial pid={pid} onClose={() => setTrialOpen(false)} onSaved={setM} />}
       <div className="value-grid">
         <div className="value-cell">
           <div className="value-label">
@@ -144,6 +152,10 @@ export function ValuePanel() {
           {m.manual_trial && (
             <div className="faint value-foot">
               {m.manual_trial.frames} {t("value.trialFrames")}
+              <br />
+              IoU <span className="mono">{m.manual_trial.mean_iou === null ? "—" : m.manual_trial.mean_iou.toFixed(2)}</span> {t("value.trialQuality")} ·{" "}
+              {t("trial.missed")} <span className="mono">{m.manual_trial.missed}</span> · {t("trial.extra")}{" "}
+              <span className="mono">{m.manual_trial.extra}</span>
             </div>
           )}
         </div>

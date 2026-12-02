@@ -295,6 +295,6 @@ export interface ValueMetrics {
   local_model_ms_per_frame: number | null;
   local_fps: number | null;
   local_cpu: string | null;
-  manual_trial: { frames: number; seconds_per_frame: number } | null;
+  manual_trial: { frames: number; seconds_per_frame: number; mean_iou: number | null; missed: number; extra: number } | null;
   review_seconds_per_frame: number | null;
 }

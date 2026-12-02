@@ -353,6 +353,21 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .cmp { display: grid; grid-template-columns: 56px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; }
 .cmp-name { color: var(--text-muted); font-weight: 700; }
 .cmp-val { font-size: 13px; text-align: right; }
+.value-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.modal.trial { width: min(1100px, 100%); max-height: 94vh; }
+.trial-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.trial-title { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.trial-sub { margin: 4px 0 0; font-size: 13px; max-width: 72ch; }
+.trial-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
+.trial-clock { font-size: 20px; font-weight: 800; min-width: 7ch; }
+.trial-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+.trial-hint { margin: 0; font-size: 12px; }
+.trial-result { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.trial-verdict { margin: 0; font-size: 16px; font-weight: 700; }
+@media (max-width: 640px) {
+  .trial-result { grid-template-columns: 1fr; }
+  .trial-actions { margin-left: 0; }
+}
 
 /* ---------- auditor findings (validate) ---------- */
 .finding { display: grid; gap: 8px; padding: 10px; border-radius: var(--radius-s); border: 1px solid color-mix(in srgb, #b48cff 55%, transparent); background: color-mix(in srgb, #b48cff 8%, var(--bg)); font-size: 13px; }
