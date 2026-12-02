@@ -80,7 +80,7 @@ def test_undo_add_on_pending_frame_restores_pending(client: TestClient) -> None:
 
 # regression: undo of 'mark reviewed' on an empty proposed frame is re-validated at once (fixed in code after 16:28)
 def test_undo_mark_reviewed_on_empty_frame(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    def empty_label(pid, jpeg, sha, classes, spec_version, size):
+    def empty_label(pid, jpeg, sha, classes, spec_version, size, request_text=""):
         return llm.CallResult(data={"objects": [], "frame_note": ""}, cached=False, cost_usd=0.0, key_slot=2,
                               model="stub")
 
