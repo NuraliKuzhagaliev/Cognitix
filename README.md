@@ -215,7 +215,7 @@ the annotation-based tracks.
 
 ### Results on real clips
 Model: YOLO11n trained by the ML engineer agent's own script on dataset v2 of the real project (72 keyframes from
-`forklift_train.mp4`: 72 Claude proposals → human review: 63 accepted unchanged, 4 corrected, 5 added by hand; the
+`forklift_train.mp4`: 67 Claude proposals → human review: 63 accepted unchanged, 4 corrected, 5 missed boxes added by hand (72 in total); the
 label auditor flagged 3 missed forklifts and proposed 3 box fixes before the review). Evaluation zone: normalised
 rectangle x 0.68–1.00, y 0.55–0.95, anchor bottom_center, rule: 2 frames outside → 2 frames inside, 5 s cooldown.
 Command: `scripts/eval_clips.py prj_<id> --zone 0.68,0.55,1.0,0.95 <clips>`; event frames and contact sheets were
