@@ -109,7 +109,7 @@ terminal), an Anthropic API key. All commands are run from the repository root.
    ```
 3. Install the frontend:
    ```powershell
-   npm --prefix web install
+   npm --prefix web ci
    ```
 4. Configure keys (put at least `ANTHROPIC_API_KEY` into `.env`; all variables are listed in `.env.example`):
    ```powershell

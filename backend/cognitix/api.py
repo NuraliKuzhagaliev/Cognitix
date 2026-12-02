@@ -271,6 +271,8 @@ def job(job_id: str) -> dict:
 
 @app.post("/api/jobs/{job_id}/cancel")
 def cancel_job(job_id: str) -> dict:
+    if not db.one("SELECT id FROM jobs WHERE id=?", job_id):
+        raise service.NotFound(job_id)
     jobs.cancel(job_id)
     return {"ok": True}
 
@@ -281,6 +283,8 @@ def resume_job(job_id: str) -> dict:
         return jobs.resume(job_id)
     except KeyError as e:
         raise service.NotFound(job_id) from e
+    except ValueError as e:
+        raise service.Invalid(str(e)) from e
 
 
 # ---------- discover / validate ----------
@@ -480,6 +484,7 @@ def agent_image(rid: str, name: str) -> FileResponse:
 
 @app.get("/api/projects/{pid}/agents/findings")
 def findings(pid: str) -> list[dict]:
+    service.get_project(pid)
     return agent_audit.list_findings(pid)
 
 

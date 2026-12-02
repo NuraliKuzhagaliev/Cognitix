@@ -187,6 +187,8 @@ def _annotation_dump(pid: str) -> str:
 
 @harness.register("label_auditor")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
+    if not db.one("SELECT id FROM objects WHERE project_id=? LIMIT 1", pid):
+        raise ValueError("Nothing to audit yet: get Claude proposals in Discover first.")
     spec = harness.AgentSpec(name="label_auditor", system=SYSTEM, tools=TOOLS, effort="high", max_steps=25,
                              budget_usd=25.0, goal="Find label mistakes before training and file them for a human")
     first = _annotation_dump(pid) + "\n\nAudit these labels. Look before you judge; re-check before you file."

@@ -364,6 +364,12 @@ def _loop(rid: str) -> None:
             _log(rid, "error", f"Stopped: run budget ${row['budget_usd']:.2f} reached", is_error=True)
             return
 
+        try:  # project spend limit and key budget, checked before every paid model turn
+            llm.check_budget("engineer" if row["agent"] == "ml_engineer" else "labeler", row["project_id"], 0.05)
+        except llm.BudgetExceeded as e:
+            _update(rid, status="failed", error=str(e))
+            _log(rid, "error", f"Stopped: {e}", is_error=True)
+            return
         started = time.perf_counter()
         response, used_slot = _call_model(spec, messages, slot)
         took = time.perf_counter() - started

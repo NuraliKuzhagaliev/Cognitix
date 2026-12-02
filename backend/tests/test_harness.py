@@ -97,3 +97,12 @@ def test_step_limit_stops_run(env) -> None:
     rid = harness.start("p3", "test_agent")["id"]
     r = wait(rid, ("failed", "done"))
     assert r["status"] == "failed" and "Step limit" in (r["error"] or "")
+
+
+def test_project_spend_limit_stops_agent_before_any_model_call(env) -> None:
+    db.execute("INSERT INTO projects(id, name, prompt, stage, budget_limit_usd, created_at, updated_at) "
+               "VALUES('p4','x','y','describe',0,0,0)")
+    env.script.append(turn(use("a", "ping")))
+    rid = harness.start("p4", "test_agent")["id"]
+    r = wait(rid, ("failed", "done"))
+    assert r["status"] == "failed" and env.calls == []

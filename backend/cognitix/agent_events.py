@@ -138,6 +138,8 @@ TOOLS = [
 
 @harness.register("event_investigator")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
+    if not service.latest_tracks(pid):
+        raise ValueError("No tracks yet: build tracks and events in Improve first.")
     spec = harness.AgentSpec(name="event_investigator", system=SYSTEM, tools=TOOLS, effort="high", max_steps=20,
                              budget_usd=25.0, goal="Explain wrong and missed events; test fixes on cached tracks")
     return spec, "Investigate this project's events and the human's verdicts. Start with list_events."

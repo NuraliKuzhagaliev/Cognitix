@@ -109,4 +109,6 @@ def resume(job_id: str) -> dict:
     row = db.one("SELECT * FROM jobs WHERE id=?", job_id)
     if not row:
         raise KeyError(job_id)
+    if row["status"] not in ("failed", "interrupted", "cancelled"):
+        raise ValueError("Only a failed, interrupted or cancelled job can be resumed.")
     return start(row["project_id"], row["kind"], db.loads(row["params_json"]) or {}, job_id=job_id)
