@@ -36,7 +36,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     def fake_plan(pid, prompt, jpeg):
         return SPEC, llm.CallResult(data=SPEC, cached=False, cost_usd=0.0, key_slot=1, model="stub")
 
-    def fake_label(pid, jpeg, sha, classes, spec_version, size):
+    def fake_label(pid, jpeg, sha, classes, spec_version, size, request_text=''):
         frame = db.one("SELECT frame_no FROM frames WHERE sha=?", sha)["frame_no"]
         objs = [{"label": "forklift", "box": [int(v * 1000) for v in b], "confidence": 0.9 if k == "A" else 0.5,
                  "uncertain": k == "B", "note": ""} for k, b in truth[frame].items()]

@@ -21,7 +21,7 @@ DEFAULT_ROLE_SLOTS = {"planner": 1, "labeler": 2, "engineer": 3, "copilot": 1}
 MODEL = os.environ.get("COGNITIX_MODEL", "claude-opus-5-5")
 # USD per 1M tokens, Claude Opus 5.5 first-party list price (input, output, cache read).
 PRICING = {"claude-opus-5-5": (4.0, 20.0, 0.20)}
-PROMPT_VERSION = "2026-12-02.2"
+PROMPT_VERSION = "2026-12-02.3"
 
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}

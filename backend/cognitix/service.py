@@ -77,7 +77,7 @@ def _frame_dict(row, counts: dict | None = None) -> dict:
 
 def default_rule(spec: dict | None) -> dict:
     ev = (spec or {}).get("event") or {}
-    objects = (spec or {}).get("objects") or [{"name": "forklift"}]
+    objects = (spec or {}).get("objects") or [{"name": "object"}]
     base = events.EventRule(object_class=ev.get("subject") or objects[0]["name"])
     return {
         "object_class": base.object_class,
@@ -446,7 +446,7 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     def label(fr) -> llm.CallResult:
         jpeg = video.jpeg_for_model(Path(fr["path"]))
         size = video.model_image_size(fr["width"], fr["height"])
-        return agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size)
+        return agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size, row["prompt"])
 
     ctx.progress(0, total, f"Claude is labeling frames ({LABEL_WORKERS} in parallel)", cost_usd=0.0, cached=0)
     # Each finished frame is stored at once, so a budget stop or crash keeps the work already paid for.

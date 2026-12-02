@@ -18,7 +18,7 @@ from . import config, llm
 
 
 class SpecObject(BaseModel):
-    name: str = Field(description="snake_case English class id, e.g. forklift")
+    name: str = Field(description="snake_case English class id taken from the request, e.g. person, helmet, pallet, forklift")
     label_ru: str = Field(description="Display name in the user's language")
     description: str = Field(description="What counts as this object, in the user's language")
 
@@ -53,7 +53,10 @@ PLANNER_SYSTEM = """You are the planner of Cognitix, a no-code computer-vision p
 Turn the user's request into a project specification. Separate object recognition (what the detector must find)
 from the event rule (what turns tracked objects into an event with a timecode).
 Rules:
-- objects: only physical things a detector must box. Use short snake_case English ids.
+- objects: only physical things a detector must box, taken from the USER'S REQUEST. Never add a class just because
+  it is visible in the frame. If the request names a region or a behaviour rather than an object (e.g. "safe
+  walkway"), choose the actor the request is about (e.g. person for walkway rules) and state that in assumptions.
+  The frame is context for the scene only. Use short snake_case English ids.
 - If the request implies a region (zone, area, line) that is not in the image yet, ask exactly one question and set
   answer_by_action=draw_zone so the user answers by drawing on the frame. Otherwise question=null.
 - interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
@@ -121,6 +124,7 @@ def label_frame(
     classes: list[dict],
     spec_version: int,
     size: tuple[int, int],
+    request_text: str = "",
 ) -> llm.CallResult:
     """Boxes come back normalised to 0..1000 of width/height (the model answers in pixels of `size`)."""
     class_lines = "\n".join(f"- {c['name']}: {c.get('description', '')}" for c in classes)
@@ -131,7 +135,9 @@ def label_frame(
         system=LABELER_SYSTEM,
         content=[
             llm.image_block(jpeg),
-            {"type": "text", "text": f"Image size: {w}x{h} pixels.\nClasses:\n{class_lines}"},
+            {"type": "text", "text": f"Image size: {w}x{h} pixels.\nClasses:\n{class_lines}\n"
+             f"Write `note` and `frame_note` in the language of this user request (not the language of any text "
+             f"visible in the image): {request_text[:300]!r}"},
         ],
         schema=FrameLabels,
         effort="low",
