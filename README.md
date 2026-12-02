@@ -134,9 +134,9 @@ terminal), an Anthropic API key. All commands are run from the repository root.
 **macOS / Linux:** same steps with `python3 -m venv .venv`, `.venv/bin/pip install ...`, `cp .env.example .env`,
 `.venv/bin/python -m uvicorn ...`; the clip script is PowerShell-only (or download the clips listed in it manually).
 
-**Without an API key** the app still opens: projects, video upload, keyframes, manual boxes in Validate, export,
-zone/rule/tracks/events, local training and the edge package work; the Claude steps (spec, proposals, Copilot,
-agents) show a clear "No API key" error instead.
+**An Anthropic API key is required for the main route.** Without it the app opens, projects can be created and
+videos uploaded (keyframes are extracted), but the spec, proposals, Copilot and agents show a clear "No API key"
+error, and the later stages need the spec's classes. The measured runs are documented below.
 
 Tests: `.\.venv\Scripts\python -m pytest backend -q` (the end-to-end training test runs with `COGNITIX_SLOW=1`).
 Type check: `npm --prefix web run typecheck`.
