@@ -188,7 +188,7 @@ def _annotation_dump(pid: str) -> str:
 @harness.register("label_auditor")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
     spec = harness.AgentSpec(name="label_auditor", system=SYSTEM, tools=TOOLS, effort="high", max_steps=25,
-                             budget_usd=25.0)
+                             budget_usd=25.0, goal="Find label mistakes before training and file them for a human")
     first = _annotation_dump(pid) + "\n\nAudit these labels. Look before you judge; re-check before you file."
     return spec, first
 

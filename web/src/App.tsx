@@ -6,6 +6,8 @@ import type { Stage } from "./types";
 export interface Route {
   pid: string | null;
   stage: Stage | null;
+  /** Non-stage workspace screens (not part of the stage pipeline). */
+  view: "agents" | null;
   frame: string | null;
 }
 
@@ -17,9 +19,10 @@ function parse(hash: string): Route {
   const params = new URLSearchParams(query);
   if (parts[0] === "p" && parts[1]) {
     const stage = STAGES.includes(parts[2] as Stage) ? (parts[2] as Stage) : null;
-    return { pid: parts[1], stage, frame: params.get("frame") };
+    const view = parts[2] === "agents" ? "agents" : null;
+    return { pid: parts[1], stage, view, frame: params.get("frame") };
   }
-  return { pid: null, stage: null, frame: null };
+  return { pid: null, stage: null, view: null, frame: null };
 }
 
 export function navigate(pid: string | null, stage?: Stage | null, frame?: string | null): void {
@@ -29,6 +32,10 @@ export function navigate(pid: string | null, stage?: Stage | null, frame?: strin
   }
   const q = frame ? `?frame=${encodeURIComponent(frame)}` : "";
   window.location.hash = `#/p/${pid}/${stage ?? ""}${q}`;
+}
+
+export function navigateAgents(pid: string): void {
+  window.location.hash = `#/p/${pid}/agents`;
 }
 
 export function App() {

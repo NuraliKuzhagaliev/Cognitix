@@ -1,9 +1,13 @@
 import type {
+  AgentKind,
+  AgentRun,
+  AgentRunDetail,
   BudgetStatus,
   CopilotAction,
   CvEvent,
   Dataset,
   Estimate,
+  Finding,
   Frame,
   Job,
   LabelObject,
@@ -11,6 +15,7 @@ import type {
   Rule,
   Spec,
   TrainRun,
+  ValueMetrics,
 } from "./types";
 
 export class ApiError extends Error {
@@ -112,6 +117,18 @@ export const api = {
   putRoles: (roles: Record<string, number>) => request<BudgetStatus>("PUT", "/api/settings/roles", { roles }),
   putBilling: (shared_billing: boolean, shared_pool_usd: number) =>
     request<BudgetStatus>("PUT", "/api/settings/billing", { shared_billing, shared_pool_usd }),
+  agentRuns: (pid: string) => request<AgentRun[]>("GET", `/api/projects/${pid}/agents/runs`),
+  agentRun: (rid: string, after?: number) =>
+    request<AgentRunDetail>("GET", `/api/agents/runs/${rid}${after === undefined ? "" : `?after=${after}`}`),
+  startAgent: (pid: string, agent: AgentKind) => request<AgentRun>("POST", `/api/projects/${pid}/agents/${agent}/start`, {}),
+  cancelAgent: (rid: string) => request<AgentRun>("POST", `/api/agents/runs/${rid}/cancel`),
+  resumeAgent: (rid: string) => request<AgentRun>("POST", `/api/agents/runs/${rid}/resume`),
+  agentDecision: (rid: string, approved: boolean, note: string) =>
+    request<AgentRun>("POST", `/api/agents/runs/${rid}/decision`, { approved, note }),
+  findings: (pid: string) => request<Finding[]>("GET", `/api/projects/${pid}/agents/findings`),
+  resolveFinding: (fid: string, action: "apply" | "dismiss") =>
+    request<Finding>("POST", `/api/agents/findings/${fid}/resolve`, { action }),
+  value: (pid: string) => request<ValueMetrics>("GET", `/api/projects/${pid}/value`),
 };
 
 export function timecode(t: number): string {

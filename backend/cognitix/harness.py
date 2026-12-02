@@ -108,6 +108,7 @@ class AgentSpec:
     max_steps: int = 30
     budget_usd: float = 25.0
     max_tokens: int = 32000
+    goal: str = ""
 
 
 @dataclass

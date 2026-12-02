@@ -13,6 +13,7 @@ from cognitix import config, db, export, service
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "t.sqlite3")
     db.init(tmp_path / "t.sqlite3")
     from cognitix.api import app
 

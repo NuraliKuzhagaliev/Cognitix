@@ -1,8 +1,9 @@
-import { ChevronRight, Home as HomeIcon, KeyRound, Loader2 } from "lucide-react";
+import { Bot, ChevronRight, Home as HomeIcon, KeyRound, Languages, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { navigate, type Route } from "../App";
+import { navigate, navigateAgents, type Route } from "../App";
 import { ApiError, api, usd } from "../api";
 import { useJobs } from "../hooks";
+import { setLang, useLang, useT, type MsgKey } from "../i18n";
 import { Deploy } from "../stages/Deploy";
 import { Describe } from "../stages/Describe";
 import { Discover } from "../stages/Discover";
@@ -13,7 +14,8 @@ import type { Job, Project, Stage } from "../types";
 import { Copilot } from "./Copilot";
 import { WsContext, type Selection, type WsApi } from "./context";
 import { Settings } from "./Settings";
-import { STAGE_HINT, STAGE_LABEL, STAGE_ORDER } from "./stagesMeta";
+import { Agents } from "./Agents";
+import { STAGE_ORDER } from "./stagesMeta";
 
 export function Workspace({ route }: { route: Route }) {
   const pid = route.pid!;
@@ -23,6 +25,9 @@ export function Workspace({ route }: { route: Route }) {
   const [settings, setSettings] = useState(false);
   const [disputedOnly, setDisputedOnly] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const t = useT();
+  const lang = useLang();
+  const isAgents = route.view === "agents";
 
   const reload = useCallback(async () => {
     try {
@@ -88,10 +93,10 @@ export function Workspace({ route }: { route: Route }) {
   if (error && !project) {
     return (
       <div className="empty" style={{ height: "100%", alignContent: "center" }}>
-        <h2>Проект не открылся</h2>
+        <h2>{t("ws.failed")}</h2>
         <p className="muted">{error}</p>
         <button className="btn" onClick={() => navigate(null)}>
-          На стартовый экран
+          {t("ws.toHome")}
         </button>
       </div>
     );
@@ -100,7 +105,7 @@ export function Workspace({ route }: { route: Route }) {
     return (
       <div className="empty" style={{ height: "100%", alignContent: "center" }}>
         <Loader2 className="spin" aria-hidden />
-        <span className="muted">Открываем проект…</span>
+        <span className="muted">{t("ws.loading")}</span>
       </div>
     );
   }
@@ -109,12 +114,31 @@ export function Workspace({ route }: { route: Route }) {
   return (
     <WsContext.Provider value={ctx}>
       <div className="ws">
-        <nav className="ws-nav" aria-label="Навигация">
-          <button className="nav-btn" onClick={() => navigate(null)} title="Все проекты" aria-label="Все проекты">
+        <nav className="ws-nav" aria-label={t("nav.main")}>
+          <button className="nav-btn" onClick={() => navigate(null)} title={t("nav.home")} aria-label={t("nav.home")}>
             <HomeIcon size={20} />
           </button>
+          <button
+            className={`nav-btn nav-labeled ${isAgents ? "active" : ""}`}
+            onClick={() => navigateAgents(pid)}
+            title={t("hint.agents")}
+            aria-label={t("nav.agents")}
+            aria-current={isAgents ? "page" : undefined}
+          >
+            <Bot size={20} aria-hidden />
+            <span className="nav-label">{t("nav.agents")}</span>
+          </button>
           <div className="spacer" />
-          <button className="nav-btn" onClick={() => setSettings(true)} title="Ключи и бюджет" aria-label="Ключи и бюджет">
+          <button
+            className="nav-btn nav-labeled"
+            onClick={() => setLang(lang === "en" ? "ru" : "en")}
+            title={t("nav.lang")}
+            aria-label={`${t("nav.lang")}: ${lang === "en" ? "RU" : "EN"}`}
+          >
+            <Languages size={18} aria-hidden />
+            <span className="nav-label mono">{lang.toUpperCase()}</span>
+          </button>
+          <button className="nav-btn" onClick={() => setSettings(true)} title={t("nav.keys")} aria-label={t("nav.keys")}>
             <KeyRound size={20} />
           </button>
         </nav>
@@ -124,30 +148,30 @@ export function Workspace({ route }: { route: Route }) {
               {project.name}
             </div>
             <div className="row wrap faint ws-meta" style={{ fontSize: 12, gap: 8 }}>
-              {project.is_demo && <span className="pill demo-badge">ДЕМО-ДАННЫЕ: синтетическое видео</span>}
+              {project.is_demo && <span className="pill demo-badge">{t("ws.demo")}</span>}
               <span>
-                Claude: <span className="mono">{usd(project.spent_usd)}</span>
+                {t("ws.claude")}: <span className="mono">{usd(project.spent_usd)}</span>
                 {project.budget_limit_usd !== null && (
                   <>
                     {" "}
-                    из <span className="mono">{usd(project.budget_limit_usd)}</span>
+                    {t("ws.of")} <span className="mono">{usd(project.budget_limit_usd)}</span>
                   </>
                 )}
               </span>
             </div>
           </div>
-          <nav className="stages" aria-label="Этапы">
+          <nav className="stages" aria-label={t("nav.stages")}>
             {STAGE_ORDER.map((s, i) => (
               <span key={s} className="row" style={{ gap: 2 }}>
                 {i > 0 && <ChevronRight size={14} className="stage-sep" aria-hidden />}
                 <button
-                  className={`stage-btn ${s === stage ? "active" : ""} ${i < currentIdx ? "done" : ""}`}
+                  className={`stage-btn ${s === stage && !isAgents ? "active" : ""} ${i < currentIdx ? "done" : ""}`}
                   onClick={() => navigate(pid, s)}
-                  title={STAGE_HINT[s]}
-                  aria-current={s === stage ? "step" : undefined}
+                  title={t(`hint.${s}` as MsgKey)}
+                  aria-current={s === stage && !isAgents ? "step" : undefined}
                 >
                   <span className="stage-num">{i + 1}</span>
-                  {STAGE_LABEL[s]}
+                  {t(`stage.${s}` as MsgKey)}
                 </button>
               </span>
             ))}
@@ -155,12 +179,13 @@ export function Workspace({ route }: { route: Route }) {
         </header>
         <main className="ws-main">
           <div className="ws-body">
-            {stage === "describe" && <Describe />}
-            {stage === "discover" && <Discover />}
-            {stage === "validate" && <Validate />}
-            {stage === "train" && <Train />}
-            {stage === "deploy" && <Deploy />}
-            {stage === "improve" && <Improve />}
+            {isAgents && <Agents />}
+            {!isAgents && stage === "describe" && <Describe />}
+            {!isAgents && stage === "discover" && <Discover />}
+            {!isAgents && stage === "validate" && <Validate />}
+            {!isAgents && stage === "train" && <Train />}
+            {!isAgents && stage === "deploy" && <Deploy />}
+            {!isAgents && stage === "improve" && <Improve />}
           </div>
         </main>
         <Copilot stage={stage} />

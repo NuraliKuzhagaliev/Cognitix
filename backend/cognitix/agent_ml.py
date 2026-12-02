@@ -268,7 +268,8 @@ TOOLS = [
 @harness.register("ml_engineer")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
     spec = harness.AgentSpec(name="ml_engineer", system=SYSTEM, tools=TOOLS, effort="xhigh", max_steps=30,
-                             budget_usd=25.0, max_tokens=64000)
+                             budget_usd=25.0, max_tokens=64000,
+                             goal="Write, smoke-test and hand over a YOLO training + ONNX export script")
     p = service.get_project(pid)
     first = (f"Project task: {p['prompt']}\nClasses: {[o['name'] for o in (p['spec'] or {}).get('objects', [])]}\n"
              "Full-run CPU budget: at most 15 minutes of training. Build, test and hand over the training script.")

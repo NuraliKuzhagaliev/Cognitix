@@ -189,6 +189,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE usage ADD COLUMN latency_ms REAL")
 
 
+def is_initialized() -> bool:
+    return _conn is not None
+
+
 @contextmanager
 def tx() -> Iterator[sqlite3.Connection]:
     if _conn is None:

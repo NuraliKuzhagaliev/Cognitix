@@ -33,7 +33,10 @@ def load_project(pid: str) -> tuple[dict, dict, dict]:
     if not row:
         raise SystemExit("no training run for this project")
     zone_json, rule_json = conn.execute("SELECT zone_json, rule_json FROM projects WHERE id=?", (pid,)).fetchone()
-    return json.loads(row[0]), json.loads(zone_json), json.loads(rule_json)
+    rule = json.loads(rule_json) if rule_json else {"object_class": "forklift", "anchor": "bottom_center",
+                                                     "min_outside_frames": 2, "min_inside_frames": 2,
+                                                     "min_motion": 0.01, "cooldown_s": 5.0}
+    return json.loads(row[0]), json.loads(zone_json) if zone_json else None, rule
 
 
 def draw(frame: np.ndarray, dets: list[dict], zone: dict) -> np.ndarray:
@@ -87,8 +90,17 @@ def evaluate(meta: dict, zone: dict, rule: dict, clip: Path, out_dir: Path) -> d
 
 
 def main() -> None:
-    pid, clips = sys.argv[1], [Path(c) for c in sys.argv[2:]]
+    args = sys.argv[1:]
+    zone_override = None
+    if "--zone" in args:  # --zone x1,y1,x2,y2 : evaluate with a rectangle instead of the project zone
+        i = args.index("--zone")
+        x1, y1, x2, y2 = (float(v) for v in args[i + 1].split(","))
+        zone_override = {"name": "eval zone", "points": [[x1, y1], [x2, y1], [x2, y2], [x1, y2]]}
+        del args[i:i + 2]
+    pid, clips = args[0], [Path(c) for c in args[1:]]
     meta, zone, rule = load_project(pid)
+    if zone_override:
+        zone = zone_override
     print(f"model: {meta['onnx']}  epochs={meta.get('epochs')}  metrics={meta.get('metrics')}")
     print(f"zone={zone['points']}  rule={rule}")
     for clip in clips:

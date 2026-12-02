@@ -17,7 +17,8 @@ from . import agent_audit, agent_ml, config, db, demo, harness, jobs, llm, metri
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    db.init()
+    if not db.is_initialized():  # tests initialise their own temporary DB first
+        db.init()
     harness.init_schema()
     agent_audit.init_schema()
     jobs.mark_interrupted()

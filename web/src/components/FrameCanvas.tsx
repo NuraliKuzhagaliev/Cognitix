@@ -28,7 +28,11 @@ interface Props {
   zoneAppend?: boolean;
   hud?: React.ReactNode;
   alt: string;
+  /** Read-only suggestion boxes (e.g. the label auditor's proposed fix), drawn dashed in violet. */
+  suggestions?: { id: string; box: Box; label: string }[];
 }
+
+const SUGGESTION_COLOR = "#b48cff";
 
 export const STATE_STYLE: Record<ObjectState, { color: string; dash: string; glyph: string; word: string }> = {
   proposed: { color: "#ff8a3d", dash: "8 5", glyph: "?", word: "предложено" },
@@ -266,6 +270,23 @@ export function FrameCanvas(p: Props) {
             </g>
           );
         })}
+        {(p.suggestions ?? []).map((g) => (
+          <g key={g.id} pointerEvents="none">
+            <rect
+              x={sx(g.box[0])}
+              y={sy(g.box[1])}
+              width={sx(g.box[2] - g.box[0])}
+              height={sy(g.box[3] - g.box[1])}
+              fill="rgba(180,140,255,0.08)"
+              stroke={SUGGESTION_COLOR}
+              strokeWidth={stroke * 1.3}
+              strokeDasharray={`${6 * px} ${4 * px}`}
+            />
+            <text x={sx(g.box[0]) + 2} y={Math.min(sy(g.box[3]) + font + 2 * px, H - 4 * px)} className="box-label" fill={SUGGESTION_COLOR} fontSize={font} strokeWidth={3 * px}>
+              {g.label}
+            </text>
+          </g>
+        ))}
         {drawBox && (
           <rect
             x={sx(Math.min(drawBox[0], drawBox[2]))}

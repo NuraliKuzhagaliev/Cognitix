@@ -1,9 +1,10 @@
-import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, SquareDashedMousePointer, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, SquareDashedMousePointer, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
 import { FrameCanvas, STATE_STYLE } from "../components/FrameCanvas";
-import type { Box, Dataset, Frame, LabelObject, Revision } from "../types";
+import { useT } from "../i18n";
+import type { Box, Dataset, Finding, Frame, LabelObject, Revision } from "../types";
 
 const ACTION_TEXT: Record<string, string> = {
   accept: "принято предложение",
@@ -36,6 +37,32 @@ export function Validate() {
   const labels = useMemo(() => Object.fromEntries(classes.map((c) => [c.name, c.label_ru])), [classes]);
   const duration = p.video?.info?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
   const currentId = ws.selection.frameId ?? ws.routeFrame;
+  const t = useT();
+  const [findings, setFindings] = useState<Finding[]>([]);
+  const [auditorOnly, setAuditorOnly] = useState(false);
+  const [findingBusy, setFindingBusy] = useState<string | null>(null);
+
+  const loadFindings = useCallback(async () => {
+    try {
+      setFindings(await api.findings(p.id));
+    } catch (e) {
+      // 404 = agents API not deployed yet: Validate works without findings.
+      if ((e as ApiError).status !== 404) setError((e as ApiError).message);
+    }
+  }, [p.id]);
+
+  useEffect(() => {
+    void loadFindings();
+    const id = window.setInterval(() => void loadFindings(), 10000);
+    return () => window.clearInterval(id);
+  }, [loadFindings]);
+
+  const openFindings = findings.filter((f) => f.status === "open");
+  const flaggedIds = new Set(openFindings.map((f) => f.frame_id));
+  const frameFindings = openFindings.filter((f) => f.frame_id === currentId);
+  useEffect(() => {
+    if (openFindings.length === 0) setAuditorOnly(false);
+  }, [openFindings.length]);
 
   const loadList = useCallback(async () => {
     const r = await api.frames(p.id);
@@ -74,7 +101,11 @@ export function Validate() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
-  const visibleFrames = ws.disputedOnly ? frames.filter((f) => f.disputed) : frames;
+  const visibleFrames = auditorOnly
+    ? frames.filter((f) => flaggedIds.has(f.id))
+    : ws.disputedOnly
+      ? frames.filter((f) => f.disputed)
+      : frames;
 
   function goFrame(fid: string | null | undefined) {
     if (!fid) return;
@@ -83,10 +114,17 @@ export function Validate() {
   }
 
   const nextInQueue = useCallback(() => {
+    if (auditorOnly) {
+      const flagged = frames.filter((f) => flaggedIds.has(f.id)).map((f) => f.id);
+      const i = flagged.indexOf(currentId ?? "");
+      const rest = [...flagged.slice(i + 1), ...flagged.slice(0, Math.max(0, i))];
+      return rest.find((id) => id !== currentId) ?? null;
+    }
     const open = queue.filter((id) => id !== currentId);
     const pool = ws.disputedOnly ? open.filter((id) => frames.find((f) => f.id === id)?.disputed) : open;
     return pool[0] ?? null;
-  }, [queue, currentId, frames, ws.disputedOnly]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queue, currentId, frames, ws.disputedOnly, auditorOnly, findings]);
 
   function step(delta: number) {
     const idx = visibleFrames.findIndex((f) => f.id === currentId);
@@ -159,6 +197,24 @@ export function Validate() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  async function resolveFinding(f: Finding, action: "apply" | "dismiss") {
+    setFindingBusy(f.id);
+    setError(null);
+    try {
+      const updated = await api.resolveFinding(f.id, action);
+      setFindings((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      if (action === "apply") {
+        const fr = await api.frame(p.id, f.frame_id);
+        if (fr.id === currentId) setFrame(fr);
+        await Promise.all([loadList(), ws.reload()]);
+      }
+    } catch (e) {
+      setError((e as ApiError).message);
+    } finally {
+      setFindingBusy(null);
+    }
+  }
+
   async function buildDataset() {
     setBusy(true);
     setError(null);
@@ -204,6 +260,20 @@ export function Validate() {
             <input type="checkbox" checked={ws.disputedOnly} onChange={(e) => ws.setDisputedOnly(e.target.checked)} />
             Только спорные
           </label>
+          {openFindings.length > 0 && (
+            <label className="row" style={{ gap: 6, fontSize: 14 }} title={`${openFindings.length} ${t("findings.open")}`}>
+              <input
+                type="checkbox"
+                checked={auditorOnly}
+                onChange={(e) => {
+                  setAuditorOnly(e.target.checked);
+                  if (e.target.checked && currentId && !flaggedIds.has(currentId)) goFrame(openFindings[0]?.frame_id);
+                }}
+              />
+              <ScanSearch size={15} aria-hidden /> {t("findings.filter")}
+              <span className="pill violet mono">{openFindings.length}</span>
+            </label>
+          )}
           <div className="spacer" />
           <button className={`btn sm ${mode === "draw" ? "primary" : ""}`} onClick={() => setMode(mode === "draw" ? "select" : "draw")} aria-pressed={mode === "draw"}>
             <SquareDashedMousePointer size={15} aria-hidden /> Добавить пропущенный <span className="kbd">B</span>
@@ -251,6 +321,9 @@ export function Validate() {
             onBoxCommit={commitBox}
             onDraw={addBox}
             zone={p.zone?.points ?? null}
+            suggestions={frameFindings
+              .filter((f) => f.kind === "box_fix" && f.proposed_box)
+              .map((f) => ({ id: f.id, box: f.proposed_box as Box, label: t("findings.boxLabel") }))}
             hud={
               <>
                 <span className="hud-chip mono">{timecode(frame.t)}</span>
@@ -281,7 +354,7 @@ export function Validate() {
         </div>
         <div className="thumbs" aria-label="Миниатюры кадров">
           {visibleFrames.map((f) => (
-            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""}`} onClick={() => goFrame(f.id)} aria-label={`Открыть кадр ${timecode(f.t)}`}>
+            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={`Открыть кадр ${timecode(f.t)}`}>
               <img src={f.url} alt="" loading="lazy" />
               <span className="thumb-meta">
                 <span className="mono">{timecode(f.t)}</span>
@@ -293,6 +366,36 @@ export function Validate() {
       </div>
 
       <aside className="side" aria-label="Панель проверки">
+        {frameFindings.length > 0 && (
+          <section className="card card-pad stack" aria-label={t("findings.auditor")}>
+            <div className="row" style={{ gap: 8 }}>
+              <ScanSearch size={15} aria-hidden style={{ color: "#c9adff" }} />
+              <span className="section-title">{t("findings.auditor")}</span>
+              <span className="spacer" />
+              <span className="pill violet mono">{frameFindings.length}</span>
+            </div>
+            {frameFindings.map((f) => (
+              <div key={f.id} className="finding">
+                <span>
+                  <b>{t("findings.auditor")}:</b> {f.reason}
+                </span>
+                <span className="faint" style={{ fontSize: 12 }}>
+                  {f.kind === "box_fix" ? t("findings.boxFix") : t("findings.flag")}
+                </span>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  {f.kind === "box_fix" && f.proposed_box && (
+                    <button className="btn sm ok" onClick={() => void resolveFinding(f, "apply")} disabled={findingBusy !== null}>
+                      <Check size={14} aria-hidden /> {t("findings.apply")}
+                    </button>
+                  )}
+                  <button className="btn sm" onClick={() => void resolveFinding(f, "dismiss")} disabled={findingBusy !== null}>
+                    <X size={14} aria-hidden /> {t("findings.dismiss")}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
         <section className="card card-pad">
           <div className="section-title">Очередь проверки</div>
           <div className="row" style={{ alignItems: "baseline", gap: 8 }}>

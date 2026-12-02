@@ -216,3 +216,85 @@ export interface CopilotAction {
   action: "show_disputed" | "goto_frame" | "open_stage" | "edit_zone" | "edit_rule" | "start_labeling" | "export_dataset";
   arg: string;
 }
+
+export type AgentKind = "label_auditor" | "ml_engineer";
+export type AgentRunStatus = "queued" | "running" | "waiting_human" | "done" | "failed" | "cancelled" | "interrupted";
+
+export interface PendingApproval {
+  title: string;
+  detail: string;
+  code?: string;
+  path?: string;
+}
+
+export interface AgentRun {
+  id: string;
+  project_id: string;
+  agent: AgentKind;
+  status: AgentRunStatus;
+  goal: string;
+  model: string;
+  effort: string;
+  steps_count: number;
+  cost_usd: number;
+  budget_usd: number;
+  max_steps: number;
+  key_slot: number;
+  result: Record<string, unknown> | null;
+  error: string | null;
+  pending_approval: PendingApproval | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export type AgentStepKind = "thinking" | "text" | "tool_call" | "tool_result" | "human" | "error" | "system";
+
+export interface AgentStep {
+  idx: number;
+  kind: AgentStepKind;
+  tool: string | null;
+  summary: string;
+  input: unknown | null;
+  output: string | null;
+  images: string[];
+  is_error: boolean;
+  cost_usd: number;
+  tokens_in: number;
+  tokens_out: number;
+  key_slot: number;
+  at: number;
+}
+
+export type AgentRunDetail = AgentRun & { steps: AgentStep[] };
+
+export interface Finding {
+  id: string;
+  run_id: string;
+  frame_id: string;
+  object_id: string | null;
+  kind: "flag" | "box_fix";
+  reason: string;
+  proposed_box: Box | null;
+  status: "open" | "applied" | "dismissed";
+  created_at: number;
+  frame_url: string;
+  t: number;
+  frame_no: number;
+}
+
+export interface ValueMetrics {
+  claude_boxes_total: number;
+  accepted_without_edit: number;
+  corrected: number;
+  rejected: number;
+  added_by_user: number;
+  acceptance_rate: number | null;
+  labeling_cost_usd: number;
+  cost_per_frame_usd: number | null;
+  claude_latency_ms_per_frame: number | null;
+  local_model_ms_per_frame: number | null;
+  local_fps: number | null;
+  local_cpu: string | null;
+  manual_trial: { frames: number; seconds_per_frame: number } | null;
+  review_seconds_per_frame: number | null;
+}
