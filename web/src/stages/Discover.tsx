@@ -134,7 +134,7 @@ export function Discover() {
                   <span>оценка стоимости</span>
                 </div>
               </div>
-              <div className="kv">
+              <dl className="kv">
                 <dt>Выбрано кадров</dt>
                 <dd className="mono">{est.frames_selected}</dd>
                 <dt>Уже в кэше</dt>
@@ -149,7 +149,7 @@ export function Discover() {
                 </dd>
                 <dt>Потрачено в проекте</dt>
                 <dd className="mono">{usd(est.project_spent_usd)}</dd>
-              </div>
+              </dl>
               <label className="field">
                 <span>Предел расходов проекта, $ (пусто — без предела)</span>
                 <div className="row">

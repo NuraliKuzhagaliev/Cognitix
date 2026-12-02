@@ -95,13 +95,16 @@ Type check: `npm --prefix web run typecheck`.
 ### B. Real clips (after step 5 of the run section)
 1. Create a new project with the task: *«Отмечай моменты, когда погрузчик въезжает в зону. Стоящий в зоне погрузчик
    повторным событием не считай.»* and upload `data/external/safety-clips/forklift_train.mp4`.
-2. In the video card, enter the clip boundaries (field «Склейки роликов») `13.0, 23.1, 34.1, 41.2, 51.2`, so tracks
-   do not run across cuts and validation takes whole clips.
-3. Draw the zone on a frame when Claude asks for it.
-4. Discover: choose 72 keyframes, check the cost estimate, run Claude labeling.
-5. Validate the proposals (accept / fix / reject / add), export the dataset, train, build the package.
-6. Run the package on the test-only clips (`3_te1`, `7_te1`, `0_te1`, `4_te1`) and compare the events with what is
-   visible in the video. These numbers go into "Results on real clips" above.
+2. Describe → video card: enter the clip boundaries (field «Склейки роликов») `13.0, 23.1, 34.1, 41.2, 51.2` and the
+   source line, press «Сохранить». Tracks never run across cuts; validation takes whole clips (41.2–55.2 s).
+3. Draw the zone on a frame when Claude asks for it (or in Improve → «Зона»).
+4. Discover: set «Сколько кадров выбрать» to 72 → «Выбрать заново», check the frame count and cost estimate, set a
+   spend limit, run Claude labeling.
+5. Validate the proposals (accept / fix / reject / add), build the dataset, Train with a 15-minute time budget,
+   Deploy → build the package.
+6. Run the model on the test-only clips and look at the saved frames:
+   `.\.venv\Scripts\python scripts/eval_clips.py <project_id> data/external/safety-clips/3_te1.mp4 data/external/safety-clips/7_te1.mp4 data/external/safety-clips/0_te1.mp4 data/external/safety-clips/4_te1.mp4`
+   (event frames and a contact sheet go to `data/eval/<project_id>/<clip>/`).
 
 ## Architecture
 ```

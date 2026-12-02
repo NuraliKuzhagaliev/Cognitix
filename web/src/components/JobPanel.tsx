@@ -54,7 +54,7 @@ export function JobPanel({ job, onChanged, onRaiseLimit }: { job: Job; onChanged
       </div>
       {(job.status === "running" || job.status === "queued") && (
         <>
-          <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+          <div className="progress" role="progressbar" aria-label={TITLE[job.kind]} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
             <div style={{ width: `${pct}%` }} />
           </div>
           <ul className="steps">

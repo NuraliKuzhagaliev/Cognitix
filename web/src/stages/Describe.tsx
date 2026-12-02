@@ -118,7 +118,7 @@ export function Describe() {
             </div>
           )}
           {p.video && p.video.status !== "error" && (
-            <div className="kv" style={{ gridTemplateColumns: "auto 1fr" }}>
+            <dl className="kv" style={{ gridTemplateColumns: "auto 1fr" }}>
               <dt>Файл</dt>
               <dd>
                 {p.video.filename} {p.is_demo && <span className="pill demo-badge">ДЕМО</span>}
@@ -135,7 +135,7 @@ export function Describe() {
                   <dd className="mono">{p.counts.frames}</dd>
                 </>
               )}
-            </div>
+            </dl>
           )}
           {videoReady && <VideoMeta />}
           {ingest && ingest.status !== "done" && <JobPanel job={ingest} onChanged={() => void ws.refreshJobs()} />}

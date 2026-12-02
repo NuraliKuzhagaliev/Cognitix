@@ -174,7 +174,7 @@ export function FrameCanvas(p: Props) {
         style={{ cursor: mode === "draw" || mode === "zone" ? "crosshair" : "default" }}
       >
         {zonePts && zonePts.length > 0 && (
-          <g aria-label="Зона">
+          <g>
             <polygon
               points={zonePts.map(([x, y]) => `${sx(x)},${sy(y)}`).join(" ")}
               fill="rgba(255,138,61,0.16)"
