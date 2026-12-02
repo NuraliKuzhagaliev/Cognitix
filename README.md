@@ -30,8 +30,8 @@ final model runs offline on a CPU.
 | Agents | Agents screen: live step feed (thinking summaries, tool calls, results, cost per step), human gate, cancel / resume; label auditor; ML engineer | done; agent-written full training: see Results |
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
 | Not in this version | U-Net / ResNet training, Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
-| Cut during the build | "Run pipeline" one-click orchestration; event investigator agent | cut |
-<!-- lead: backend/cognitix/agent_events.py (event investigator) exists uncommitted at the time of writing; move it out of "cut" if it ships. -->
+| Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
+| Cut during the build | "Run pipeline" one-click orchestration | cut |
 
 The synthetic demo video is a **rendered scene**; every project using it is marked «ДЕМО-ДАННЫЕ» in the UI.
 
