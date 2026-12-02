@@ -13,10 +13,16 @@ Demo video (1:14): [video/cognitix-launch.mp4](video/cognitix-launch.mp4)
 **User:** a warehouse or site manager who knows the operation but not ML. They type: *«Отмечай моменты, когда
 погрузчик въезжает в пешеходную зону. Стоящий рядом погрузчик событием не считай»*.
 
-**Problem:** today this needs an ML engineer, weeks of manual labeling and custom code. Cognitix separates
+**Problem:** today this needs an ML engineer, manual boxes on every training frame and custom event code. Cognitix separates
 **what to detect** (forklift → detector + tracker) from **when it is an event** (the forklift's floor point moves from
 outside into the zone polygon; staying inside never re-fires), so the rule can be changed without retraining and the
 final model runs offline on a CPU.
+
+**What improves (measured in this repo, one real project, 72 keyframes):** the person reviewed instead of drawing —
+of Claude's 72 proposed boxes, 63 were accepted unchanged, 4 corrected, 0 rejected, 5 boxes added by hand; Claude
+labeling cost $0.61 (~$0.0085 per frame); the label auditor found 5/5 deliberately corrupted boxes in a separate
+eval; the trained model runs at ~21 ms per frame on a laptop CPU with no cloud calls. A timed manual-vs-review trial
+is built into the UI but was not run by a person, so time savings are not claimed.
 
 ## What is implemented and what is not
 | Stage | What the user can do in the UI | Status |
