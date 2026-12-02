@@ -31,6 +31,7 @@ final model runs offline on a CPU.
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
 | Not in this version | U-Net / ResNet training, Jetson / Raspberry Pi targets, several videos per project, auth / multiple users | not done |
 | Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
+| Landing page | start screen with the real model output as hero video (`scripts/make_hero_video.py`), pipeline, agents, measured results, use cases, footer; EN/RU | done |
 | Cut during the build | "Run pipeline" one-click orchestration | cut |
 
 The synthetic demo video is a **rendered scene**; every project using it is marked «ДЕМО-ДАННЫЕ» in the UI.
