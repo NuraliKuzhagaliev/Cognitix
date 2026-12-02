@@ -31,7 +31,7 @@ import { useWs } from "./context";
 import { ValuePanel } from "./ValuePanel";
 
 const ACTIVE: ReadonlySet<AgentRunStatus> = new Set(["queued", "running", "waiting_human"]);
-const AGENTS: AgentKind[] = ["label_auditor", "ml_engineer"];
+const AGENTS: AgentKind[] = ["label_auditor", "ml_engineer", "event_investigator"];
 
 const STATUS_ICON: Record<AgentRunStatus, { Icon: typeof Clock; cls: string }> = {
   queued: { Icon: Clock, cls: "muted" },
@@ -147,7 +147,7 @@ export function Agents() {
               title={t(`agents.desc.${a}` as MsgKey)}
             >
               {starting === a ? <Loader2 size={16} className="spin" aria-hidden /> : a === "label_auditor" ? <ScanSearch size={16} aria-hidden /> : <Play size={16} aria-hidden />}
-              {t(a === "label_auditor" ? "agents.runAuditor" : "agents.runEngineer")}
+              {t(a === "label_auditor" ? "agents.runAuditor" : a === "ml_engineer" ? "agents.runEngineer" : "agents.runInvestigator")}
             </button>
           ))}
         </div>

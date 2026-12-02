@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import agent_audit, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, service, video
+from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, service, video
 
 
 @asynccontextmanager

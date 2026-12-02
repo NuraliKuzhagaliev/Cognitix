@@ -217,7 +217,7 @@ export interface CopilotAction {
   arg: string;
 }
 
-export type AgentKind = "label_auditor" | "ml_engineer";
+export type AgentKind = "label_auditor" | "ml_engineer" | "event_investigator";
 export type AgentRunStatus = "queued" | "running" | "waiting_human" | "done" | "failed" | "cancelled" | "interrupted";
 
 export interface PendingApproval {
