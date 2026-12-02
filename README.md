@@ -6,7 +6,7 @@ dataset, a locally trained detector and a CPU runtime package that runs without 
 alongside: a **label auditor** that hunts annotation mistakes before training, and an **ML engineer** that writes and
 smoke-tests its own training script and asks a human to approve it.
 
-Demo video: <!-- TODO: paste link -->
+Demo video: [video/cognitix-launch.mp4](video/cognitix-launch.mp4) (1:14, recorded from the running app)
 
 ## User and problem
 **User:** a warehouse or site manager who knows the operation but not ML. They type: *«Отмечай моменты, когда
