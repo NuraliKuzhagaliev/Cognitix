@@ -8,6 +8,9 @@ client, go through the "Action before sale" column.**
 |---|---|---|---|
 | `ultralytics` 8.4 (YOLO11 code) | training, ONNX export, the ML engineer's scripts | AGPL-3.0; per ultralytics.com/license it also covers models trained with it | buy Ultralytics Enterprise **or** replace with an Apache-2.0 detector (RF-DETR N–L, D-FINE, RT-DETR) |
 | YOLO11n weights (`yolo11n.pt`) | base weights for fine-tuning | AGPL-3.0 | same as above |
+| YOLOE-26L weights (`yoloe-26l-seg.pt`) | free local pre-labeling | AGPL-3.0 (Ultralytics) | same as ultralytics |
+| MobileCLIP2-B text encoder (`mobileclip2_b.ts`) | turns detector words into embeddings | Apple sample-code licence (apple/ml-mobileclip) — check terms | read the licence before sale; replaceable by a CLIP encoder |
+| `clip` (ultralytics/CLIP fork), `ftfy`, `regex` | text tokenizer for YOLOE | MIT / Apache-2.0 / Apache-2.0 | none |
 | `torch`, `torchvision` | training backend | BSD-3-Clause (code); torchvision weights may carry dataset terms | check the terms of each pretrained weight file used |
 | `onnx` | model export | Apache-2.0 | none |
 | `onnxruntime` | edge runtime (shipped in the package) | MIT | keep the notice in the package |
@@ -20,6 +23,6 @@ client, go through the "Action before sale" column.**
 | `lucide-react` | icons | ISC | none |
 | Manrope, JetBrains Mono (`@fontsource`) | fonts | SIL OFL-1.1 | none |
 
-Planned (roadmap stages 1–2), add a row when the dependency lands: YOLOE / SAM 2 / SAM 3 via `ultralytics` (AGPL;
+Planned (roadmap stages 1–2), add a row when the dependency lands: SAM 2 / SAM 3 via `ultralytics` (AGPL;
 SAM 3 weights under Meta's SAM License), Grounding DINO / OWLv2 (Apache-2.0), `segmentation_models_pytorch` (MIT),
 `timm` (Apache-2.0 code, per-model weight terms).
