@@ -9,11 +9,11 @@ appear in public demos or the README results.
 | Dataset | Licence | Where | Used for |
 |---|---|---|---|
 | Safe and Unsafe Behaviours (O. Onal, E. Dandil), 10 forklift clips | CC BY 4.0 | `scripts/fetch_demo_data.ps1` | real-clip project, results in README |
+| Ultralytics Construction-PPE (1000 images, 12 classes; part of the images are generated, per its README) | CC BY 4.0 (LICENSE.txt in the archive checked) | `data/external/construction-ppe/`, official GitHub release asset, 648 MB | evaluation of the free detector on person / helmet / vest / forklift |
 
 ## Shortlist (checked 2026-12-06, not downloaded yet)
 | Purpose (roadmap) | Dataset | Official page | Licence | Login | Notes |
 |---|---|---|---|---|---|
-| PPE, other domain (stage 1) | Ultralytics Construction-PPE | docs.ultralytics.com/datasets/detect/construction-ppe | CC BY 4.0 (re-check LICENSE in the zip) | no | 1000 images, YOLO, helmet / vest / person / forklift |
 | PPE, larger | SHEL5K | data.mendeley.com/datasets/9rcv8mm682/4 | CC BY 4.0 | no | 5000 images, annotation format to check |
 | Person on fixed cameras (stage 1) | MEVA (Kitware / IARPA) | mevadata.org, public S3 `mevadata-public-01` | CC BY 4.0 | no | take 2–3 clips only; annotation format (KPF/YAML) to check |
 | Forklift, other domain | LOCO (TUM) | github.com/tum-fml/loco | CC0-1.0 | no | 5593 warehouse images, COCO; no person class |
