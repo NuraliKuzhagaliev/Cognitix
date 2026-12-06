@@ -70,7 +70,9 @@ def steps(pid: str) -> list[Step]:
         running=_active(pid, "prelabel"), frames_todo=todo)
 
     pending = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending'", pid)["n"]
-    labeled = counts["frames"] > 0 and pending == 0
+    # Labeled = nothing pending and, if the free detector labeled frames, Claude has checked it.
+    labeled = counts["frames"] > 0 and pending == 0 and (
+        service.detector_trust(pid) is not None or not service._unchecked_detector_frames(pid))
     estimate = None
     if not labeled and counts["frames"] > 0 and project["spec"]:
         try:
@@ -79,6 +81,8 @@ def steps(pid: str) -> list[Step]:
             estimate = None
     add("label", "auto", labeled, "discover", running=_active(pid, "label"),
         estimate_usd=estimate["estimate_usd"] if estimate else 0.0,
+        max_usd=estimate["max_usd"] if estimate else 0.0,
+        frames_check=estimate["frames_check"] if estimate else 0,
         frames_to_pay=estimate["frames_to_pay"] if estimate else 0)
 
     add("review", "human", labeled and counts["objects_proposed"] == 0 and counts["frames_validated"] > 0,
@@ -192,7 +196,8 @@ def _job_pipeline(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         if step.kind == "human":
             return {"stopped_at": step.id, "ran": ran}
         if step.id == "label":
-            cost = float(step.detail.get("estimate_usd") or 0.0)
+            # Approve the worst case: if the detector check fails, Claude labels the detector frames too.
+            cost = float(step.detail.get("max_usd") or step.detail.get("estimate_usd") or 0.0)
             approved = params.get("approved_usd")
             if cost > 0 and (approved is None or cost > approved + 1e-9):
                 return {"stopped_at": "label_approval", "estimate_usd": cost, "ran": ran}

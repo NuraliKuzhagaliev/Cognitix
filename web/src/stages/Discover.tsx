@@ -149,6 +149,19 @@ export function Discover() {
                   <span>{s("discover.estimate")}</span>
                 </div>
               </div>
+              {est.frames_check > 0 && (
+                <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+                  {s("discover.check.note", { n: est.frames_check, max: usd(est.max_usd) })}
+                </p>
+              )}
+              {est.detector_check && (
+                <div className={`notice ${est.detector_check.passed ? "ok" : "warn"}`} style={{ fontSize: 13 }}>
+                  {s(est.detector_check.passed ? "discover.check.passed" : "discover.check.failed", {
+                    exact: est.detector_check.exact,
+                    n: est.detector_check.checked,
+                  })}
+                </div>
+              )}
               <dl className="kv">
                 <dt>{s("discover.selected")}</dt>
                 <dd className="mono">{est.frames_selected}</dd>
@@ -176,13 +189,19 @@ export function Discover() {
               </label>
               {overLimit && <div className="notice warn">{s("discover.overLimit")}</div>}
               {overKey && <div className="notice error">{s("discover.overKey", { n: est.key_slot })}</div>}
-              <button className="btn primary lg" disabled={isActive(label) || est.frames_selected === 0} onClick={() => void start()}>
+              <button
+                className="btn primary lg"
+                disabled={isActive(label) || (est.frames_selected === 0 && est.frames_check === 0)}
+                onClick={() => void start()}
+              >
                 <Sparkles size={18} aria-hidden />
-                {est.frames_selected === 0
+                {est.frames_selected === 0 && est.frames_check > 0
+                  ? s("discover.check.run", { n: est.frames_check })
+                  : est.frames_selected === 0
                   ? s("discover.allDone")
                   : est.frames_to_pay === 0
                     ? s("discover.fromCache")
-                    : s("discover.labelN", { n: est.frames_selected })}
+                    : s("discover.labelN", { n: est.frames_selected + est.frames_check })}
               </button>
               <p className="faint" style={{ margin: 0, fontSize: 12 }}>
                 {s("discover.cacheNote")}

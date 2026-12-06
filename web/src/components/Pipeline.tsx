@@ -105,7 +105,9 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
     if (step.id === "review")
       return step.detail.queue ? t("pl.hint.review", { n: step.detail.queue }) : t("pl.hint.reviewFirst");
     if (step.id === "label" && step.status === "todo" && (step.detail.estimate_usd ?? 0) > 0)
-      return t("pl.hint.cost", { frames: step.detail.frames_to_pay ?? 0, usd: usd(step.detail.estimate_usd) });
+      return (step.detail.max_usd ?? 0) > (step.detail.estimate_usd ?? 0)
+        ? t("pl.hint.costMax", { frames: step.detail.frames_to_pay ?? 0, usd: usd(step.detail.estimate_usd), max: usd(step.detail.max_usd) })
+        : t("pl.hint.cost", { frames: step.detail.frames_to_pay ?? 0, usd: usd(step.detail.estimate_usd) });
     return null;
   }
 
@@ -160,7 +162,8 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
         </div>
       );
     }
-    const cost = next.id === "label" ? next.detail.estimate_usd ?? 0 : 0;
+    // Approve the worst case: if Claude's check of the free detector fails, it labels those frames too.
+    const cost = next.id === "label" ? Math.max(next.detail.estimate_usd ?? 0, next.detail.max_usd ?? 0) : 0;
     const started = st.steps.some((s) => s.status === "done");
     return (
       <div className="row wrap">

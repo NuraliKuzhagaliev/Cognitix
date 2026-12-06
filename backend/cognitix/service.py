@@ -13,6 +13,14 @@ from . import agents, config, db, events, export, jobs, llm, tracking, video, ze
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
 LABEL_WORKERS = 4
+# Trust check of the free detector: Claude labels this many detector frames; the detector is trusted only if at
+# least DETECTOR_CHECK_MIN_EXACT of them match Claude exactly (same boxes per class, IoU >= 0.5). Simulated on
+# Construction-PPE with ground truth in place of Claude: a 94%-exact detector (person) passes 96% of the time, a
+# 66%-exact one (person + helmet + vest + forklift) about a third of the time.
+# Smaller projects get a smaller check (a quarter of the detector frames, at least 3) and must match on every frame.
+DETECTOR_CHECK_FRAMES = 6
+DETECTOR_CHECK_MIN_EXACT = 5
+DETECTOR_CHECK_MIN_FRAMES = 3
 
 
 class NotFound(KeyError):
@@ -418,6 +426,55 @@ def _classes(pid: str) -> list[dict]:
     return spec["objects"]
 
 
+def detector_trust(pid: str) -> dict | None:
+    """Result of the Claude check of the free detector for the current spec version, or None if not checked yet."""
+    trust = db.get_setting(f"detector_trust:{pid}", None)
+    return trust if trust and trust.get("spec_version") == _project_row(pid)["spec_version"] else None
+
+
+def _unchecked_detector_frames(pid: str) -> list:
+    """Frames whose proposals all come from the detector and nobody has touched yet."""
+    return db.all_rows(
+        "SELECT f.* FROM frames f WHERE f.project_id=? AND f.status='proposed' "
+        "AND EXISTS (SELECT 1 FROM objects o WHERE o.frame_id=f.id AND o.source='detector') "
+        "AND NOT EXISTS (SELECT 1 FROM objects o WHERE o.frame_id=f.id AND (o.source!='detector' OR o.state!='proposed')) "
+        "ORDER BY f.t", pid)
+
+
+def _check_sample(frames: list) -> list:
+    k = min(len(frames), max(DETECTOR_CHECK_MIN_FRAMES, min(DETECTOR_CHECK_FRAMES, -(-len(frames) // 4))))
+    return [frames[int(i * len(frames) / k)] for i in range(k)] if k else []
+
+
+def _claude_boxes(data: dict, names: set[str]) -> list[dict]:
+    """Claude's proposals as normalized boxes, with the same validation as when they are stored."""
+    out = []
+    for p in data.get("objects", []):
+        if p["label"] not in names or len(p["box"]) != 4:
+            continue
+        x1, y1, x2, y2 = (min(1000, max(0, int(v))) / 1000 for v in p["box"])
+        if x2 - x1 < 0.005 or y2 - y1 < 0.005:
+            continue
+        out.append({**p, "box": [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)],
+                    "confidence": float(min(1.0, max(0.0, p.get("confidence", 0.5))))})
+    return out
+
+
+def _same_boxes(a: list[tuple[str, list[float]]], b: list[tuple[str, list[float]]]) -> bool:
+    if len(a) != len(b):
+        return False
+    for cls in {c for c, _ in a} | {c for c, _ in b}:
+        xs, ys, used = [x for c, x in a if c == cls], [y for c, y in b if c == cls], set()
+        if len(xs) != len(ys):
+            return False
+        for x in xs:
+            best = max(((zeroshot._iou(x, y), i) for i, y in enumerate(ys) if i not in used), default=(0.0, -1))
+            if best[0] < 0.5:
+                return False
+            used.add(best[1])
+    return True
+
+
 def labeling_estimate(pid: str) -> dict:
     row = _project_row(pid)
     classes = _classes(pid)
@@ -429,13 +486,20 @@ def labeling_estimate(pid: str) -> dict:
                                        str(row["spec_version"]), class_lines))
     )
     to_pay = len(frames) - cached
+    unchecked = _unchecked_detector_frames(pid) if detector_trust(pid) is None else []
+    check = len(_check_sample(unchecked))
     slot = llm.role_slots()["labeler"]
+    per = agents.LABELER_ESTIMATE_USD
     return {
         "frames_selected": len(frames),
         "frames_cached": cached,
-        "frames_to_pay": to_pay,
-        "per_frame_usd": agents.LABELER_ESTIMATE_USD,
-        "estimate_usd": round(to_pay * agents.LABELER_ESTIMATE_USD, 2),
+        "frames_to_pay": to_pay + check,
+        "frames_check": check,
+        "per_frame_usd": per,
+        "estimate_usd": round((to_pay + check) * per, 2),
+        # If the check fails, Claude also labels the rest of the detector frames.
+        "max_usd": round((to_pay + len(unchecked)) * per, 2),
+        "detector_check": detector_trust(pid),
         "model": config.MODEL,
         "key_slot": slot,
         "key_remaining_usd": round(llm.remaining_for_slot(slot), 2),
@@ -513,13 +577,19 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     row = _project_row(pid)
     classes = _classes(pid)
     names = {c["name"] for c in classes}
-    frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='pending' ORDER BY t", pid)
-    total, cost, cached, done = len(frames), 0.0, 0, 0
+    cost, cached, done = 0.0, 0, 0
 
     def label(fr) -> llm.CallResult:
         jpeg = video.jpeg_for_model(Path(fr["path"]))
         size = video.model_image_size(fr["width"], fr["height"])
         return agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size, row["prompt"])
+
+    check = None
+    if detector_trust(pid) is None and (unchecked := _unchecked_detector_frames(pid)):
+        check, check_cost = _check_detector(pid, row, unchecked, names, label, ctx)
+        cost += check_cost
+    frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='pending' ORDER BY t", pid)
+    total = len(frames)
 
     ctx.progress(0, total, f"Claude is labeling frames ({LABEL_WORKERS} in parallel)", cost_usd=0.0, cached=0)
     # Each finished frame is stored at once, so a budget stop or crash keeps the work already paid for.
@@ -542,21 +612,48 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     flag_disputes(pid)
     _touch(pid, stage="validate")
     ctx.progress(total, total, "Done", cost_usd=round(cost, 4), cached=cached)
-    return {"frames": total, "cost_usd": round(cost, 4), "cached": cached}
+    return {"frames": total, "cost_usd": round(cost, 4), "cached": cached, "detector_check": check}
+
+
+def _check_detector(pid: str, row, unchecked: list, names: set[str], label, ctx: jobs.JobContext) -> tuple[dict, float]:
+    """Claude labels a spread sample of detector frames; the detector is trusted only if they match."""
+    sample = _check_sample(unchecked)
+    ctx.progress(0, len(sample), f"Claude is checking the free detector on {len(sample)} frames", cost_usd=0.0)
+    with ThreadPoolExecutor(max_workers=LABEL_WORKERS) as pool:
+        results = list(pool.map(label, sample))
+    exact, cost = 0, 0.0
+    for fr, result in zip(sample, results):
+        cost += result.cost_usd
+        det = [(o["cls"], db.loads(o["box_json"])) for o in db.all_rows(
+            "SELECT cls, box_json FROM objects WHERE frame_id=? AND source='detector'", fr["id"])]
+        if _same_boxes(det, [(p["label"], p["box"]) for p in _claude_boxes(result.data, names)]):
+            exact += 1
+            continue
+        # Paid for anyway: on a disagreement Claude's boxes replace the detector's, and the frame is disputed.
+        db.execute("DELETE FROM objects WHERE frame_id=? AND source='detector' AND state='proposed'", fr["id"])
+        _store_proposals(pid, fr, result, names, row["spec_version"])
+        db.execute("UPDATE frames SET disputed=1, dispute_reason=? WHERE id=?",
+                   "Claude and the free detector disagree on this frame", fr["id"])
+    allowed_misses = len(sample) - DETECTOR_CHECK_MIN_EXACT if len(sample) >= DETECTOR_CHECK_FRAMES else 0
+    passed = exact >= len(sample) - allowed_misses
+    trust = {"spec_version": row["spec_version"], "checked": len(sample), "exact": exact, "passed": passed,
+             "at": db.now()}
+    db.set_setting(f"detector_trust:{pid}", trust)
+    if not passed:  # not reliable on this video: the remaining detector frames go to Claude as well
+        checked = {fr["id"] for fr in sample}
+        for fr in unchecked:
+            if fr["id"] not in checked:
+                db.execute("DELETE FROM objects WHERE frame_id=? AND source='detector' AND state='proposed'", fr["id"])
+                db.execute("UPDATE frames SET status='pending', disputed=0, dispute_reason=NULL WHERE id=?", fr["id"])
+    return trust, cost
 
 
 def _store_proposals(pid: str, fr, result: llm.CallResult, names: set[str], spec_version: int) -> None:
     data = result.data
     disputed, reasons = False, []
     ts = db.now()
-    for p in data.get("objects", []):
-        if p["label"] not in names or len(p["box"]) != 4:
-            continue
-        x1, y1, x2, y2 = (min(1000, max(0, int(v))) / 1000 for v in p["box"])
-        if x2 - x1 < 0.005 or y2 - y1 < 0.005:
-            continue
-        box = [min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2)]
-        conf = float(min(1.0, max(0.0, p.get("confidence", 0.5))))
+    for p in _claude_boxes(data, names):
+        box, conf = p["box"], p["confidence"]
         if p.get("uncertain") or conf < DISPUTE_CONFIDENCE:
             disputed = True
             reasons.append(p.get("note") or f"low confidence {conf:.2f}")

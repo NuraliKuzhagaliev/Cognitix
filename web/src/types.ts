@@ -177,6 +177,9 @@ export interface Estimate {
   project_limit_usd: number | null;
   project_spent_usd: number;
   prelabel: { available: boolean; frames_todo: number; detector_boxes: number; model: string };
+  frames_check: number;
+  max_usd: number;
+  detector_check: { checked: number; exact: number; passed: boolean } | null;
 }
 
 export interface Dataset {
@@ -322,7 +325,7 @@ export interface PipelineStep {
   kind: "auto" | "human";
   status: "done" | "running" | "todo" | "waiting_human";
   stage: Stage;
-  detail: { estimate_usd?: number; frames_to_pay?: number; queue?: number; frames_validated?: number; version?: number | string | null };
+  detail: { estimate_usd?: number; max_usd?: number; frames_check?: number; frames_to_pay?: number; queue?: number; frames_validated?: number; version?: number | string | null };
 }
 
 export interface PipelineStatus {

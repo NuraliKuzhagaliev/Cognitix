@@ -5,6 +5,8 @@ ambiguous band [LOW, HIGH). Confident frames get the detector's boxes as proposa
 frame stays for Claude. Measured on the real forklift project (72 human-reviewed frames, yoloe-26l-seg, prompts
 "forklift" + "truck", LOW 0.10 / HIGH 0.25): 34 frames confident, all 34 exactly right; the other 38 go to Claude.
 On the synthetic demo the detector finds nothing, so every frame goes to Claude (the cascade degrades safely).
+Reliability depends on the class (Construction-PPE: person 95% of confident images exact, person + helmet + vest +
+forklift only 66%), so the Claude labeling job first checks a sample of detector frames (see service.detector_trust).
 """
 
 from __future__ import annotations
