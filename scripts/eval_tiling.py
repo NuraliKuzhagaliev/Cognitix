@@ -90,22 +90,43 @@ def main() -> None:
     ap.add_argument("--epochs", type=int, default=300)
     ap.add_argument("--patience", type=int, default=25)
     ap.add_argument("--weights", default="data/weights/yolo11n.pt")
+    ap.add_argument("--runs", default="frames_only,tiles", help="which models to train, comma-separated")
+    ap.add_argument("--reuse", action="store_true", help="keep the frames and tiles built by an earlier call")
     a = ap.parse_args()
-    ds = build(a.ppe, a.out / "frames", a.train, a.val)
+    ds = a.out / "frames"
+    if not (a.reuse and (ds / "data.yaml").is_file()):
+        build(a.ppe, ds, a.train, a.val)
     plan = tiling.plan(ds, 640)
     print("tiling plan:", plan, flush=True)
     assert plan, "the far-camera frames should need tiles"
     tiles = a.out / f"tiles{plan['tile']}"
-    plan["dataset"] = tiling.tile_dataset(ds, tiles, plan["tile"], plan["overlap"])
-    results = {"plan": plan}
-    for name, data in (("frames_only", ds), ("tiles", tiles)):
+    if a.reuse and (tiles / "data.yaml").is_file():
+        plan["dataset"] = {"images": len(list((tiles / "images").rglob("*.jpg")))}
+    else:
+        plan["dataset"] = tiling.tile_dataset(ds, tiles, plan["tile"], plan["overlap"])
+    res_path = a.out / "results.json"
+    results = json.loads(res_path.read_text()) if a.reuse and res_path.is_file() else {}
+    results["plan"] = plan
+    for name in a.runs.split(","):
+        data = {"frames_only": ds, "tiles": tiles}[name]
         r = train.train_yolo(data, a.out / f"run_{name}", epochs=a.epochs, patience=a.patience, base_weights=a.weights)
+        if r["epochs"] is None:  # the run had finished before (resumed only for validation): read its log
+            r.update(_epochs_from_log(a.out / f"run_{name}" / "train" / "results.csv", a.patience))
         ev = tiling.evaluate_full_frames(Path(r["onnx"]), CLASSES, ds, 640, plan if name == "tiles" else None)
         results[name] = {k: r[k] for k in ("epochs", "best_epoch", "stop_reason", "duration_s", "device", "metrics")}
         results[name]["full_frame_eval"] = ev
         print(name, json.dumps(results[name]), flush=True)
-    (a.out / "results.json").write_text(json.dumps(results, indent=1))
+        res_path.write_text(json.dumps(results, indent=1))  # after every run, so a later failure loses nothing
     print(json.dumps(results, indent=1))
+
+
+def _epochs_from_log(csv: Path, patience: int) -> dict:
+    """Epoch count, best epoch (by Ultralytics fitness 0.1*mAP50 + 0.9*mAP50-95) and duration from results.csv."""
+    rows = [line.split(",") for line in csv.read_text().splitlines()[1:] if line.strip()]
+    fit = [0.1 * float(r[7]) + 0.9 * float(r[8]) for r in rows]
+    best = max(range(len(fit)), key=fit.__getitem__) + 1
+    return {"epochs": len(rows), "best_epoch": best, "duration_s": float(rows[-1][1]),
+            "stop_reason": "converged" if len(rows) - best >= patience else "epochs"}
 
 
 if __name__ == "__main__":

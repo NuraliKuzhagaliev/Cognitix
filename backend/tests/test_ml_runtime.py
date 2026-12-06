@@ -289,6 +289,14 @@ def test_train_export_benchmark_package_end_to_end() -> None:
     assert Path(train["onnx"]).is_file() and train["epochs"] == epochs
     assert all(0.0 <= v <= 1.0 for v in train["metrics"].values())
 
+    # A job resumed after training had finished only validates and exports: no second training anywhere.
+    log = work / "runs" / "train" / "results.csv"
+    before = log.read_text()
+    again = train_yolo(dataset, work / "runs", epochs=epochs, imgsz=640, progress=progress.append)
+    assert again["resumed"] and again["epochs"] is None and len(progress) == epochs
+    assert log.read_text() == before and not (REPO / "runs").exists() and not (REPO / "backend" / "runs").exists()
+    assert again["metrics"]["map50"] == pytest.approx(train["metrics"]["map50"], abs=1e-6)
+
     video = write_video(work / "smoke.mp4", frames=60)
     bench = benchmark(train["onnx"], ["forklift"], video, imgsz=640, max_frames=60)
     pkg = build_package(
@@ -340,8 +348,16 @@ def test_training_safety_limit_stops_after_the_current_epoch() -> None:
     assert train.default_device() in ("cpu", "0")
 
 
-def test_loader_workers_only_on_gpu() -> None:
+def test_loader_workers_only_on_gpu_and_within_free_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     from cognitix.ml import train
 
     assert train.loader_workers("cpu") == 0
+    monkeypatch.setattr(train, "free_commit_gb", lambda: None)  # Linux: workers fork cheaply
+    assert 2 <= train.loader_workers("0") <= 6
+    # Windows: 3 processes per worker (train + 2x validation) must fit into the free committed memory.
+    monkeypatch.setattr(train, "free_commit_gb", lambda: 7.7)
+    assert train.loader_workers("0") == 0, "a nearly full machine trains single-process instead of hanging"
+    monkeypatch.setattr(train, "free_commit_gb", lambda: 14.0)
+    assert train.loader_workers("0") == 2
+    monkeypatch.setattr(train, "free_commit_gb", lambda: 64.0)
     assert 2 <= train.loader_workers("0") <= 6

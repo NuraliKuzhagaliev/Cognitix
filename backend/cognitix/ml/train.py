@@ -59,7 +59,40 @@ def loader_workers(device: str) -> int:
     training itself, so it stays single-process there."""
     if device == "cpu":
         return 0
-    return max(2, min(6, (os.cpu_count() or 4) // 2))
+    n = max(2, min(6, (os.cpu_count() or 4) // 2))
+    free = free_commit_gb()
+    if free is not None:
+        # Windows spawns workers: each re-imports torch with its CUDA libraries, and Ultralytics runs `workers` train
+        # processes plus twice as many for validation. When the commit limit is reached a worker dies on start and
+        # training hangs, so the count follows the memory actually free.
+        n = min(n, int((free - COMMIT_RESERVE_GB) / (TRAIN_WORKER_GB + 2 * VAL_WORKER_GB)))
+    return max(0, n)
+
+
+# Committed memory per worker process, measured with CUDA torch on Windows (train ~1.55 GB, validation ~0.94 GB).
+TRAIN_WORKER_GB = 1.6
+VAL_WORKER_GB = 1.0
+COMMIT_RESERVE_GB = 5.0  # the training process grows by ~5 GB once CUDA is up (measured 7.3 GB at peak)
+
+
+def free_commit_gb() -> float | None:
+    """Committed memory still available (RAM + page file) on Windows; None elsewhere (workers fork cheaply)."""
+    if os.name != "nt":
+        return None
+    import ctypes
+
+    class _Status(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    st = _Status()
+    st.dwLength = ctypes.sizeof(_Status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        return None
+    return st.ullAvailPageFile / 1024**3
 
 
 def _cap_callback(max_hours: float, started: float, state: dict[str, Any]) -> Callable[[Any], None]:
@@ -124,11 +157,12 @@ def train_yolo(
     trainer = None
     if state["resumed"]:
         model = build(str(last))
-        try:
+        # A finished run strips the optimizer from last.pt; only validation/export remain then. Ultralytics would
+        # otherwise silently start a fresh default-length training in ./runs instead of resuming.
+        ckpt = model.ckpt or {}
+        if ckpt.get("epoch", -1) >= 0 and ckpt.get("optimizer") is not None:
             model.train(resume=True, **common)
             trainer = model.trainer
-        except AssertionError:  # the interrupted run had already finished training; only validation/export remain
-            pass
     else:
         model = build(base_weights)
         model.train(
