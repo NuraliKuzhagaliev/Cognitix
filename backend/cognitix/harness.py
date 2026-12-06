@@ -298,8 +298,13 @@ def _content_to_params(content: list) -> list[dict]:
 
 
 def _call_model(spec: AgentSpec, messages: list[dict], slot: int) -> tuple[Any, int]:
-    """One model turn with key failover: on rate limit / auth / exhausted credits try the next configured slot."""
-    slots = [s.slot for s in config.key_slots() if s.configured]
+    """One model turn with key failover: on rate limit / auth / exhausted credits try the next slot.
+
+    Only slots that some role is assigned to take part, so a key the user has taken out of use (Keys and budget:
+    no role points at it) is never touched.
+    """
+    in_use = set(llm.role_slots().values())
+    slots = [s.slot for s in config.key_slots() if s.configured and s.slot in in_use]
     order = [slot] + [s for s in slots if s != slot]
     last_error: Exception | None = None
     for s in order:

@@ -106,3 +106,35 @@ def test_project_spend_limit_stops_agent_before_any_model_call(env) -> None:
     rid = harness.start("p4", "test_agent")["id"]
     r = wait(rid, ("failed", "done"))
     assert r["status"] == "failed" and env.calls == []
+
+
+def test_failover_skips_slots_no_role_uses(monkeypatch) -> None:
+    """A key taken out of use (no role points at it) is never tried, even when the assigned key fails."""
+    import anthropic
+    import httpx
+
+    from cognitix import config, harness, llm
+
+    monkeypatch.setattr(config, "key_slots", lambda: [config.KeySlot(i, f"K{i}", True, 100.0) for i in (1, 2, 3)])
+    monkeypatch.setattr(llm, "role_slots", lambda: {"planner": 3, "labeler": 3, "engineer": 3, "copilot": 3})
+    monkeypatch.setattr(llm, "remaining_for_slot", lambda s: 100.0)
+    tried: list[int] = []
+
+    class Refusing:
+        def __init__(self, slot: int) -> None:
+            tried.append(slot)
+            self.messages = self
+
+        def stream(self, **_: object):
+            resp = httpx.Response(401, request=httpx.Request("POST", "https://api.anthropic.com"))
+            raise anthropic.AuthenticationError("bad key", response=resp, body=None)
+
+    monkeypatch.setattr(llm, "_client", Refusing)
+    spec = harness.AgentSpec.__new__(harness.AgentSpec)
+    for k, v in {"max_tokens": 10, "system": "", "tools": [], "effort": "low"}.items():
+        object.__setattr__(spec, k, v)
+    try:
+        harness._call_model(spec, [], 3)
+    except llm.LlmError as e:
+        assert e.code == "no_key"
+    assert tried == [3]
