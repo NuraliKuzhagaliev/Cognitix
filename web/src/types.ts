@@ -6,6 +6,8 @@ export interface SpecObject {
   name: string;
   label_ru: string;
   description: string;
+  /** Words the local open-vocabulary detector searches for. */
+  prompts?: string[];
 }
 
 export interface SpecEvent {
@@ -90,7 +92,8 @@ export interface Project {
 }
 
 export interface Provenance {
-  agent: "labeler" | "user";
+  agent: "labeler" | "user" | "detector";
+  prompt?: string;
   model?: string;
   key_slot?: number;
   prompt_version?: string;
@@ -107,7 +110,7 @@ export interface LabelObject {
   cls: string;
   box: Box;
   original_box: Box | null;
-  source: "claude" | "user";
+  source: "claude" | "user" | "detector";
   state: ObjectState;
   confidence: number | null;
   note: string | null;
@@ -145,7 +148,7 @@ export interface Frame {
 export interface Job {
   id: string;
   project_id: string;
-  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline";
+  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline" | "prelabel";
   status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
   progress: {
     done?: number;
@@ -173,6 +176,7 @@ export interface Estimate {
   key_remaining_usd: number;
   project_limit_usd: number | null;
   project_spent_usd: number;
+  prelabel: { available: boolean; frames_todo: number; detector_boxes: number; model: string };
 }
 
 export interface Dataset {
@@ -297,6 +301,9 @@ export interface ValueMetrics {
   corrected: number;
   rejected: number;
   added_by_user: number;
+  detector_boxes_total: number;
+  detector_accepted: number;
+  detector_frames: number;
   acceptance_rate: number | null;
   labeling_cost_usd: number;
   cost_per_frame_usd: number | null;
@@ -308,7 +315,7 @@ export interface ValueMetrics {
   review_seconds_per_frame: number | null;
 }
 
-export type PipelineStepId = "spec" | "video" | "zone" | "label" | "review" | "dataset" | "events" | "train" | "package";
+export type PipelineStepId = "spec" | "video" | "zone" | "prelabel" | "label" | "review" | "dataset" | "events" | "train" | "package";
 
 export interface PipelineStep {
   id: PipelineStepId;

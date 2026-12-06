@@ -21,6 +21,10 @@ class SpecObject(BaseModel):
     name: str = Field(description="snake_case English class id taken from the request, e.g. person, helmet, pallet, forklift")
     label_ru: str = Field(description="Display name in the user's language")
     description: str = Field(description="What counts as this object, in the user's language")
+    detector_prompts: list[str] = Field(
+        description="2-4 short lowercase English nouns an open-vocabulary detector understands for this object: "
+                    "the class name as words plus common synonyms or a broader everyday word, e.g. forklift -> "
+                    "['forklift', 'truck', 'pallet truck']; hard hat -> ['hard hat', 'helmet']")
 
 
 class SpecEvent(BaseModel):
@@ -61,6 +65,7 @@ Rules:
   answer_by_action=draw_zone so the user answers by drawing on the frame. Otherwise question=null.
 - interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
   from outside to inside the zone; staying inside is not a new event).
+- detector_prompts: words a generic detector knows; add a broader everyday word when the class is specialised.
 - Prefer anchor=bottom_center for vehicles and people (the point touching the floor).
 - Default debounce: min_outside_frames=2, min_inside_frames=2, cooldown_s=5.
 - Write all user-facing text in the same language as the user's request. Be concise."""

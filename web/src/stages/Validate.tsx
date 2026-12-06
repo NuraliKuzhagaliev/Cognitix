@@ -319,6 +319,7 @@ export function Validate() {
               state: o.state,
               label: labels[o.cls] ?? o.cls,
               originalBox: o.original_box,
+              fromDetector: o.source === "detector",
             }))}
             selectedId={selected}
             onSelect={setSelected}
@@ -458,7 +459,9 @@ export function Validate() {
                 <dd>
                   {obj.source === "claude"
                     ? `Claude · ${obj.provenance?.model ?? ""} · ${s("validate.key")} ${obj.provenance?.key_slot ?? "?"}${obj.provenance?.cached ? s("validate.cached") : ""}`
-                    : s("validate.manual")}
+                    : obj.source === "detector"
+                      ? s("validate.detector", { model: obj.provenance?.model ?? "", word: obj.provenance?.prompt ?? "" })
+                      : s("validate.manual")}
                 </dd>
                 <dt>{s("validate.frameLabel")}</dt>
                 <dd className="mono">

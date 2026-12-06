@@ -1,4 +1,4 @@
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight, Cpu, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, timecode, usd } from "../api";
 import { useWs } from "../components/context";
@@ -18,6 +18,7 @@ export function Discover() {
   const [count, setCount] = useState(16);
   const label = ws.latestJob("label");
   const kf = ws.latestJob("keyframes");
+  const pre = ws.latestJob("prelabel");
 
   const load = useCallback(async () => {
     if (p.video?.status !== "ready") return;
@@ -32,7 +33,7 @@ export function Discover() {
 
   useEffect(() => {
     void load();
-  }, [load, p.counts.frames_proposed, label?.status, label?.progress.done, kf?.status]);
+  }, [load, p.counts.frames_proposed, label?.status, label?.progress.done, kf?.status, pre?.status]);
 
   async function reselect() {
     setError(null);
@@ -50,6 +51,16 @@ export function Discover() {
       const next = v === "" ? await api.patchProject(p.id, { clear_budget: true }) : await api.patchProject(p.id, { budget_limit_usd: Number(v) });
       ws.setProject(next);
       setEst(await api.estimate(p.id));
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  }
+
+  async function prelabel() {
+    setError(null);
+    try {
+      await api.prelabel(p.id);
+      await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
     }
@@ -77,6 +88,7 @@ export function Discover() {
     );
   }
 
+  const words = (p.spec?.objects ?? []).flatMap((o) => o.prompts ?? [o.name.replace(/_/g, " ")]);
   const overLimit = est && p.budget_limit_usd !== null && est.project_spent_usd + est.estimate_usd > p.budget_limit_usd;
   const overKey = est && est.estimate_usd > est.key_remaining_usd;
   return (
@@ -125,6 +137,8 @@ export function Discover() {
           {!p.spec && <p className="muted">{s("discover.needSpec")}</p>}
           {est && (
             <>
+              <FreeDetector est={est} running={isActive(pre)} words={words} onRun={() => void prelabel()} />
+              {pre && pre.status !== "done" && <JobPanel job={pre} onChanged={() => void ws.refreshJobs()} />}
               <div className="grid-2" style={{ gap: 10 }}>
                 <div className="stat">
                   <b>{est.frames_to_pay}</b>
@@ -195,6 +209,43 @@ export function Discover() {
             {s("discover.toValidate")} <ArrowRight size={18} aria-hidden />
           </button>
         </div>
+      )}
+    </div>
+  );
+}
+
+function FreeDetector({ est, running, words, onRun }: { est: Estimate; running: boolean; words: string[]; onRun: () => void }) {
+  const s = useS();
+  const pl = est.prelabel;
+  if (pl.frames_todo === 0 && pl.detector_boxes === 0 && est.frames_selected === 0) return null;
+  if (!pl.available) {
+    return <p className="faint" style={{ margin: 0, fontSize: 13 }}>{s("discover.free.missing")}</p>;
+  }
+  return (
+    <div className="card card-pad stack free-detector" style={{ gap: 8 }}>
+      <div className="row" style={{ gap: 8 }}>
+        <Cpu size={16} color="var(--accent)" aria-hidden />
+        <b style={{ fontSize: 14 }}>{s("discover.free.title")}</b>
+        <span className="pill mono" style={{ fontSize: 11 }}>
+          {pl.model.replace(".pt", "")}
+        </span>
+      </div>
+      {pl.frames_todo > 0 ? (
+        <>
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            {s("discover.free.intro")}
+          </p>
+          <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+            {s("discover.free.words", { words: words.join(", ") })}
+          </p>
+          <button className="btn sm" disabled={running} onClick={onRun} style={{ justifySelf: "start" }}>
+            <Cpu size={15} aria-hidden /> {s("discover.free.run", { n: pl.frames_todo })}
+          </button>
+        </>
+      ) : (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          {pl.detector_boxes > 0 ? s("discover.free.done", { boxes: pl.detector_boxes }) : s("discover.free.none")}
+        </p>
       )}
     </div>
   );

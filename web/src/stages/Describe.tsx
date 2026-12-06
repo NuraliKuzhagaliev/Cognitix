@@ -195,6 +195,23 @@ export function Describe() {
                     aria-label={s("describe.objDesc")}
                     onChange={(e) => setSpec({ ...spec, objects: spec.objects.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })}
                   />
+                  <label className="field" style={{ gap: 4 }}>
+                    <span className="faint" style={{ fontSize: 12 }}>{s("describe.words")}</span>
+                    <input
+                      className="input mono"
+                      style={{ fontSize: 13 }}
+                      value={(o.prompts ?? [o.name.replace(/_/g, " ")]).join(", ")}
+                      aria-label={s("describe.words")}
+                      onChange={(e) =>
+                        setSpec({
+                          ...spec,
+                          objects: spec.objects.map((x, j) =>
+                            j === i ? { ...x, prompts: e.target.value.split(",").map((w) => w.trimStart()) } : x,
+                          ),
+                        })
+                      }
+                    />
+                  </label>
                 </div>
               ))}
               <button

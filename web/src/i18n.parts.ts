@@ -55,6 +55,7 @@ const en = {
   "job.package": "Building the package and measuring on device",
   "job.keyframes": "Selecting keyframes",
   "job.pipeline": "Running the pipeline",
+  "job.prelabel": "Free local pre-labeling",
   "job.queued": "Queued",
   "job.running": "Running",
   "job.done": "Done",
@@ -139,6 +140,7 @@ const en = {
   "rule.save": "Save rule",
   // FrameCanvas
   "fc.original": "original: Claude",
+  "fc.originalDetector": "original: local detector",
   // Workspace toasts
   "toast.ingest": "Video processed, keyframes selected",
   "toast.label": "Claude finished labelling frames",
@@ -147,6 +149,7 @@ const en = {
   "toast.package": "Package built, latency measured",
   "toast.keyframes": "Keyframes selected",
   "toast.pipeline": "Pipeline paused: your step is next",
+  "toast.prelabel": "Local detector finished: sure frames are labeled for free",
   "toast.pipelineDone": "Pipeline finished: the package is ready",
 } as const;
 
@@ -201,6 +204,7 @@ const ru: Record<keyof typeof en, string> = {
   "job.package": "Сборка пакета и замер на устройстве",
   "job.keyframes": "Выбор ключевых кадров",
   "job.pipeline": "Выполняется конвейер",
+  "job.prelabel": "Бесплатная локальная предразметка",
   "job.queued": "В очереди",
   "job.running": "Выполняется",
   "job.done": "Готово",
@@ -281,6 +285,7 @@ const ru: Record<keyof typeof en, string> = {
   "rule.version": "версия правила {v}",
   "rule.save": "Сохранить правило",
   "fc.original": "исходно: Claude",
+  "fc.originalDetector": "исходно: локальный детектор",
   "toast.ingest": "Видео обработано, ключевые кадры выбраны",
   "toast.label": "Claude закончил разметку кадров",
   "toast.track": "Треки построены, события найдены",
@@ -288,6 +293,7 @@ const ru: Record<keyof typeof en, string> = {
   "toast.package": "Пакет собран, задержка измерена",
   "toast.keyframes": "Ключевые кадры выбраны",
   "toast.pipeline": "Конвейер остановился: следующий шаг ваш",
+  "toast.prelabel": "Локальный детектор закончил: уверенные кадры размечены бесплатно",
   "toast.pipelineDone": "Конвейер завершён: пакет готов",
 };
 

@@ -9,7 +9,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from . import db, jobs, ml_service, service
+from . import db, jobs, ml_service, service, zeroshot
 
 DEFAULT_TRAIN_EPOCHS = 100
 DEFAULT_TRAIN_MINUTES = 15.0
@@ -63,6 +63,11 @@ def steps(pid: str) -> list[Step]:
     add("video", "human", video.get("status") == "ready", "describe",
         running=_active(pid, "ingest") or _active(pid, "keyframes"))
     add("zone", "human", bool(project["zone"]), "describe")
+
+    todo = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0", pid)["n"]
+    # Free local detector first: confident frames get proposals, only the rest cost Claude money.
+    add("prelabel", "auto", counts["frames"] > 0 and (todo == 0 or not zeroshot.available()), "discover",
+        running=_active(pid, "prelabel"), frames_todo=todo)
 
     pending = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending'", pid)["n"]
     labeled = counts["frames"] > 0 and pending == 0
@@ -145,6 +150,8 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
     if step.id == "spec":
         service.run_planner(pid)
         return None
+    if step.id == "prelabel":
+        return service.start_prelabel(pid)
     if step.id == "label":
         return service.start_labeling(pid)
     if step.id == "dataset":
@@ -159,7 +166,7 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
     raise service.Invalid(f"Unknown step {step.id}")
 
 
-_RUNNING_KIND = {"video": "ingest", "label": "label", "events": "track", "train": "train", "package": "package"}
+_RUNNING_KIND = {"video": "ingest", "prelabel": "prelabel", "label": "label", "events": "track", "train": "train", "package": "package"}
 
 
 @jobs.register("pipeline")

@@ -10,3 +10,7 @@ ultralytics==8.4.225
 torch==2.15.0
 torchvision==0.29.2
 onnx==1.23.2
+# Text encoder for YOLOE open-vocabulary detection (what ultralytics would otherwise auto-install at runtime):
+clip @ https://github.com/ultralytics/CLIP/archive/7ffa84b3bfa40c42ecc1c77147a855e69cb2dd40.zip
+ftfy==6.3.1
+regex==2026.12.2

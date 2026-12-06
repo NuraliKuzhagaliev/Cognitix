@@ -187,6 +187,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ucols = {r[1] for r in conn.execute("PRAGMA table_info(usage)")}
     if "latency_ms" not in ucols:
         conn.execute("ALTER TABLE usage ADD COLUMN latency_ms REAL")
+    fcols = {r[1] for r in conn.execute("PRAGMA table_info(frames)")}
+    if "prelabeled" not in fcols:  # 1 = the local detector already looked at this frame
+        conn.execute("ALTER TABLE frames ADD COLUMN prelabeled INTEGER NOT NULL DEFAULT 0")
 
 
 def is_initialized() -> bool:

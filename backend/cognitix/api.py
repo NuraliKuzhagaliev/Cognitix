@@ -305,6 +305,11 @@ def estimate(pid: str) -> dict:
     return service.labeling_estimate(pid)
 
 
+@app.post("/api/projects/{pid}/prelabel")
+def prelabel(pid: str) -> dict:
+    return service.start_prelabel(pid)
+
+
 @app.post("/api/projects/{pid}/labeling")
 def labeling(pid: str) -> dict:
     return service.start_labeling(pid)

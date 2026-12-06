@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import BinaryIO
 
-from . import agents, config, db, events, export, jobs, llm, tracking, video
+from . import agents, config, db, events, export, jobs, llm, tracking, video, zeroshot
 
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
@@ -212,7 +212,19 @@ def delete_project(pid: str) -> None:
 # ---------- Describe ----------
 
 CLASS_NAME = re.compile(r"[a-z0-9_]{1,40}", re.ASCII)
+PROMPT_WORDS = re.compile(r"[a-z0-9][a-z0-9 \-]{0,39}", re.ASCII)
 MAX_SPEC_BYTES = 16_000
+
+
+def _clean_prompts(raw: object, name: str) -> list[str]:
+    """Detector words: short lowercase English phrases; the class id as words is always first."""
+    words = [name.replace("_", " ")]
+    if isinstance(raw, list):
+        for w in raw:
+            w = " ".join(str(w).strip().lower().split())
+            if w and PROMPT_WORDS.fullmatch(w) and w not in words:  # the regex also caps the length at 40
+                words.append(w)
+    return words[:6]
 
 
 def clean_spec(spec: dict) -> dict:
@@ -228,7 +240,8 @@ def clean_spec(spec: dict) -> dict:
         if not CLASS_NAME.fullmatch(name):
             raise Invalid(f"Class id '{name[:40]}' may only contain a-z, 0-9 and _.")
         cleaned.append({"name": name, "label_ru": str(o.get("label_ru", name))[:60],
-                        "description": str(o.get("description", ""))[:300]})
+                        "description": str(o.get("description", ""))[:300],
+                        "prompts": _clean_prompts(o.get("prompts") or o.get("detector_prompts"), name)})
     if len({o["name"] for o in cleaned}) != len(cleaned):
         raise Invalid("Class ids must be unique.")
     spec = {**spec, "objects": cleaned}
@@ -266,6 +279,8 @@ def update_spec(pid: str, spec: dict) -> dict:
             if before_name != after_name and after_name not in old:
                 db.execute("UPDATE objects SET cls=? WHERE project_id=? AND cls=?", after_name, pid, before_name)
     _touch(pid, spec_json=db.dumps(spec), spec_version=row["spec_version"] + 1)
+    # New object names or detector words: the free detector may look at still-unlabeled frames again.
+    db.execute("UPDATE frames SET prelabeled=0 WHERE project_id=? AND status='pending'", pid)
     _record(pid, "spec", pid, "edit_spec", db.loads(row["spec_json"]), spec)
     return get_project(pid)
 
@@ -426,7 +441,65 @@ def labeling_estimate(pid: str) -> dict:
         "key_remaining_usd": round(llm.remaining_for_slot(slot), 2),
         "project_limit_usd": row["budget_limit_usd"],
         "project_spent_usd": round(llm.spent_by_project(pid), 4),
+        "prelabel": prelabel_status(pid),
     }
+
+
+def prelabel_status(pid: str) -> dict:
+    """How many pending frames the free local detector has not looked at yet."""
+    n = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0", pid)["n"]
+    done = db.one("SELECT COUNT(*) n FROM objects WHERE project_id=? AND source='detector'", pid)["n"]
+    return {"available": zeroshot.available(), "frames_todo": n, "detector_boxes": done,
+            "model": zeroshot.MODEL_NAME}
+
+
+def start_prelabel(pid: str) -> dict:
+    spec = _project_row(pid)["spec_json"]
+    if not db.loads(spec):
+        raise Invalid("Describe the task first: the detector needs the object names.")
+    _video_info(pid)
+    if not zeroshot.available():
+        raise Invalid("The local detector needs the ML extras (pip install -r backend/requirements-ml.txt).")
+    return jobs.start(pid, "prelabel", {})
+
+
+@jobs.register("prelabel")
+def _job_prelabel(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
+    row = _project_row(pid)
+    spec = db.loads(row["spec_json"]) or {}
+    class_prompts = zeroshot.prompts_for(spec)
+    frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0 ORDER BY t", pid)
+    total, confident, boxes, ms_total = len(frames), 0, 0, 0.0
+    ctx.progress(0, total, "Loading the local detector (first run downloads ~350 MB)")
+    for i, fr in enumerate(frames):
+        dets, ms = zeroshot.detect(Path(fr["path"]), class_prompts)
+        ms_total += ms
+        if zeroshot.is_confident(dets):
+            _store_detector_proposals(pid, fr, dets, row["spec_version"])
+            confident += 1
+            boxes += len(dets)
+        db.execute("UPDATE frames SET prelabeled=1 WHERE id=?", fr["id"])
+        ctx.progress(i + 1, total, f"Local detector: {i + 1} of {total} frames, {confident} labeled for free")
+    if confident:
+        flag_disputes(pid)
+        _touch(pid, stage="validate")
+    return {"frames": total, "confident": confident, "to_claude": total - confident, "boxes": boxes,
+            "ms_per_frame": round(ms_total / total) if total else None, "model": zeroshot.MODEL_NAME}
+
+
+def _store_detector_proposals(pid: str, fr, dets: list, spec_version: int) -> None:
+    ts = db.now()
+    for d in dets:
+        db.execute(
+            "INSERT INTO objects(id, project_id, frame_id, cls, box_json, original_box_json, source, state, confidence, "
+            "note, provenance_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.new_id("obj"), pid, fr["id"], d.cls, db.dumps(d.box), db.dumps(d.box), "detector", "proposed",
+            d.confidence, None,
+            db.dumps({"agent": "detector", "model": zeroshot.MODEL_NAME, "prompt": d.prompt,
+                      "spec_version": spec_version, "frame_no": fr["frame_no"], "t": fr["t"], "at": ts}),
+            ts, ts,
+        )
+    db.execute("UPDATE frames SET status='proposed' WHERE id=?", fr["id"])
 
 
 def start_labeling(pid: str) -> dict:

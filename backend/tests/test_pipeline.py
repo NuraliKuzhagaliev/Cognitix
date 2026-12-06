@@ -7,7 +7,7 @@ import time
 
 from fastapi.testclient import TestClient
 
-from cognitix import db, demo, ml_service, pipeline
+from cognitix import db, demo, ml_service, pipeline, zeroshot
 from test_route import client  # noqa: F401  (fixture: temp DB, demo video, stubbed planner and labeler)
 
 
@@ -47,6 +47,7 @@ def client_project(pid: str) -> dict:
 
 def test_pipeline_stops_at_each_gate_and_finishes(client: TestClient, monkeypatch) -> None:  # noqa: F811
     _stub_training(monkeypatch)
+    monkeypatch.setattr(zeroshot, "available", lambda: False)  # no local detector: every frame goes to Claude
     pid = client.post("/api/projects", json={"name": "", "prompt": "Flag forklifts entering the walkway"}).json()["id"]
     st = client.get(f"/api/projects/{pid}/pipeline").json()
     assert st["next"]["id"] == "spec" and not st["done"]

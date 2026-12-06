@@ -9,7 +9,9 @@ def value_metrics(pid: str) -> dict:
     ob = db.one(
         "SELECT SUM(source='claude') total, SUM(source='claude' AND state='accepted') acc, "
         "SUM(source='claude' AND state='corrected') corr, SUM(source='claude' AND state='rejected') rej, "
-        "SUM(source='user') added FROM objects WHERE project_id=?", pid)
+        "SUM(source='user') added, SUM(source='detector') det, SUM(source='detector' AND state='accepted') det_acc, "
+        "COUNT(DISTINCT CASE WHEN source='detector' THEN frame_id END) det_frames "
+        "FROM objects WHERE project_id=?", pid)
     decided = (ob["acc"] or 0) + (ob["corr"] or 0) + (ob["rej"] or 0)
     cost = db.one("SELECT SUM(cost_usd) c FROM usage WHERE project_id=? AND role='labeler'", pid)["c"] or 0.0
     lat = db.one("SELECT AVG(latency_ms) lat FROM usage WHERE project_id=? AND role='labeler' AND latency_ms > 0", pid)
@@ -22,6 +24,9 @@ def value_metrics(pid: str) -> dict:
         "corrected": ob["corr"] or 0,
         "rejected": ob["rej"] or 0,
         "added_by_user": ob["added"] or 0,
+        "detector_boxes_total": ob["det"] or 0,
+        "detector_accepted": ob["det_acc"] or 0,
+        "detector_frames": ob["det_frames"] or 0,
         "acceptance_rate": round((ob["acc"] or 0) / decided, 3) if decided else None,
         "labeling_cost_usd": round(cost, 4),
         "cost_per_frame_usd": round(cost / frames_labeled, 4) if frames_labeled and cost else None,

@@ -9,6 +9,7 @@ export interface CanvasObject {
   state: ObjectState;
   label: string;
   originalBox?: Box | null;
+  fromDetector?: boolean;
 }
 
 type Mode = "select" | "draw" | "zone";
@@ -236,7 +237,7 @@ export function FrameCanvas(p: Props) {
                     strokeDasharray="4 4"
                   />
                   <text x={sx(o.originalBox[0]) + 4} y={sy(o.originalBox[3]) - 6} className="box-label" fill="#ffffff" fontSize={font * 0.9} strokeWidth={3 * px}>
-                    {partText(lang, "fc.original")}
+                    {partText(lang, o.fromDetector ? "fc.originalDetector" : "fc.original")}
                   </text>
                 </g>
               )}
