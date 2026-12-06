@@ -1,6 +1,6 @@
 import { ArrowRight, Bot, Images, Loader2, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, MAX_LOOSE_PHOTOS, api, isVideoFile, photosInfo, usd, videoInfo } from "../api";
+import { ApiError, MAX_CLIPS, MAX_LOOSE_PHOTOS, api, isVideoFile, photosInfo, timecode, usd, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { ZoneEditor } from "../components/ZoneRule";
@@ -20,6 +20,7 @@ export function Describe() {
   const [firstFrame, setFirstFrame] = useState<Frame | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const photos = useRef<HTMLInputElement>(null);
+  const more = useRef<HTMLInputElement>(null);
   const [reviewed, setReviewed] = useState(true);
   const isPhotos = p.media_kind === "images";
 
@@ -65,17 +66,24 @@ export function Describe() {
     }
   }
 
-  async function upload(list: FileList | null) {
+  /** append: the clips are joined to the project's current video instead of replacing it. */
+  async function upload(list: FileList | null, append = false) {
     const all = Array.from(list ?? []);
     if (!all.length) return;
     setError(null);
     try {
-      const video = all.find(isVideoFile);
-      if (!video && all.length > MAX_LOOSE_PHOTOS) {
+      const videos = all.filter(isVideoFile);
+      if (videos.length + (append ? (p.video?.clips?.length ?? 1) : 0) > MAX_CLIPS) {
+        setError(s("describe.tooManyVideos", { n: MAX_CLIPS }));
+        return;
+      }
+      if (!videos.length && all.length > MAX_LOOSE_PHOTOS) {
         setError(s("describe.tooMany"));
         return;
       }
-      if (video) await api.uploadVideo(p.id, video);
+      if (append) await api.uploadVideos(p.id, videos, true);
+      else if (videos.length === 1) await api.uploadVideo(p.id, videos[0]);
+      else if (videos.length) await api.uploadVideos(p.id, videos, false);
       else await api.uploadPhotos(p.id, all, reviewed);
       await ws.refreshJobs();
       await ws.reload();
@@ -88,6 +96,7 @@ export function Describe() {
   const specDirty = JSON.stringify(spec) !== JSON.stringify(p.spec);
   const needsZone = !isPhotos && p.spec?.event?.type === "zone_entry";
   const vInfo = videoInfo(p.video);
+  const clips = p.video?.clips ?? [];
   const pInfo = photosInfo(p.video);
 
   return (
@@ -165,6 +174,25 @@ export function Describe() {
                   </dd>
                   <dt>{s("describe.keyframes")}</dt>
                   <dd className="mono">{p.counts.frames}</dd>
+                  {clips.length > 1 && (
+                    <>
+                      <dt>{s("describe.clips")}</dt>
+                      <dd>
+                        <ul className="clip-list">
+                          {clips.map((c) => (
+                            <li key={c.start_frame}>
+                              <span className="clip-name" title={c.name}>
+                                {c.name}
+                              </span>
+                              <span className="mono faint">
+                                {timecode(c.start_s)} · {s("describe.durationVal", { n: c.duration_s.toFixed(1) })}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </dd>
+                    </>
+                  )}
                 </>
               )}
               {pInfo && (
@@ -181,9 +209,32 @@ export function Describe() {
               )}
             </dl>
           )}
+          {videoReady && !isPhotos && !(ingest && ingest.status !== "done") && (
+            <div className="stack" style={{ gap: 4 }}>
+              <div className="row wrap">
+                <button className="btn sm" onClick={() => more.current?.click()}>
+                  <Plus size={15} aria-hidden /> {s("describe.addVideos")}
+                </button>
+              </div>
+              <span className="faint" style={{ fontSize: 13 }}>
+                {s("describe.addVideosHint")}
+              </span>
+            </div>
+          )}
           {videoReady && !isPhotos && <VideoMeta />}
           {ingest && ingest.status !== "done" && <JobPanel job={ingest} onChanged={() => void ws.refreshJobs()} />}
-          <input ref={file} type="file" accept="video/*,.mkv,.avi" hidden onChange={(e) => void upload(e.target.files)} />
+          <input ref={file} type="file" accept="video/*,.mkv,.avi" multiple hidden onChange={(e) => void upload(e.target.files)} />
+          <input
+            ref={more}
+            type="file"
+            accept="video/*,.mkv,.avi"
+            multiple
+            hidden
+            onChange={(e) => {
+              void upload(e.target.files, true);
+              e.target.value = "";
+            }}
+          />
           <input
             ref={photos}
             type="file"

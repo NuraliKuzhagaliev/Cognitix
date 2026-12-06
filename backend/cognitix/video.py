@@ -6,6 +6,7 @@ import hashlib
 import shutil
 import subprocess
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import cv2
@@ -84,6 +85,44 @@ def make_preview(src: Path, dst: Path) -> bool:
     return result.returncode == 0 and dst.exists()
 
 
+def _ffmpeg() -> str:
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        raise VideoError("Several videos in one project need ffmpeg on PATH (winget install Gyan.FFmpeg).")
+    return ffmpeg
+
+
+def normalize_clip(src: Path, dst: Path, width: int, height: int, fps: float) -> int:
+    """Re-encode a clip to the project's frame size and rate (letterboxed, near-lossless H.264) so clips can be joined
+    without re-encoding. Returns the exact frame count of the result."""
+    rate = Fraction(fps).limit_denominator(1001)
+    vf = (f"scale={width}:{height}:force_original_aspect_ratio=decrease,"
+          f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={rate.numerator}/{rate.denominator},format=yuv420p")
+    cmd = [_ffmpeg(), "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-i", str(src), "-an", "-vf", vf,
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "17", "-movflags", "+faststart", str(dst)]
+    result = subprocess.run(cmd, capture_output=True, timeout=1800)
+    if result.returncode != 0 or not dst.exists():
+        raise VideoError(f"Cannot convert {src.name}: {result.stderr.decode(errors='replace')[-300:].strip()}")
+    n = _count_frames(dst)
+    if n == 0:
+        raise VideoError(f"{src.name} has no readable frames.")
+    return n
+
+
+def concat(parts: list[Path], dst: Path) -> int:
+    """Join clips that share size, rate and codec (see normalize_clip) without re-encoding. Returns the frame count."""
+    listing = dst.with_suffix(".txt")
+    quoted = (p.resolve().as_posix().replace("'", "'\\''") for p in parts)  # concat syntax: ' -> '\''
+    listing.write_text("".join(f"file '{q}'\n" for q in quoted), encoding="utf-8")
+    cmd = [_ffmpeg(), "-y", "-loglevel", "error", "-protocol_whitelist", "file", "-f", "concat", "-safe", "0",
+           "-i", str(listing), "-c", "copy", "-movflags", "+faststart", str(dst)]
+    result = subprocess.run(cmd, capture_output=True, timeout=1800)
+    listing.unlink(missing_ok=True)
+    if result.returncode != 0 or not dst.exists():
+        raise VideoError(f"Cannot join the clips: {result.stderr.decode(errors='replace')[-300:].strip()}")
+    return _count_frames(dst)
+
+
 def _signature(frame: np.ndarray) -> np.ndarray:
     small = cv2.resize(frame, (32, 18), interpolation=cv2.INTER_AREA)
     hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
@@ -93,17 +132,20 @@ def _signature(frame: np.ndarray) -> np.ndarray:
     return np.concatenate([hist * 2.0, gray])
 
 
-def select_keyframes(path: Path, info: VideoInfo, count: int, sample_fps: float = 2.0) -> list[int]:
-    """Greedy farthest-point selection over sampled frames: diverse frames, spread over time."""
+def select_keyframes(path: Path, info: VideoInfo, count: int, sample_fps: float = 2.0,
+                     start: int = 0, end: int | None = None) -> list[int]:
+    """Greedy farthest-point selection over sampled frames [start, end): diverse frames, spread over time."""
     step = max(1, int(round(info.fps / sample_fps)))
     cap = cv2.VideoCapture(str(path))
+    if start:
+        cap.set(cv2.CAP_PROP_POS_FRAMES, start)
     candidates: list[tuple[int, np.ndarray]] = []
-    idx = 0
-    while True:
+    idx = start
+    while end is None or idx < end:
         ok = cap.grab()
         if not ok:
             break
-        if idx % step == 0:
+        if (idx - start) % step == 0:
             ok, frame = cap.retrieve()
             if ok and frame is not None:
                 candidates.append((idx, _signature(frame)))
@@ -113,7 +155,7 @@ def select_keyframes(path: Path, info: VideoInfo, count: int, sample_fps: float 
         raise VideoError("Could not extract frames from the video.")
     count = min(count, len(candidates))
     feats = np.stack([c[1] for c in candidates])
-    times = np.array([c[0] for c in candidates], dtype=np.float32) / max(1, idx)
+    times = (np.array([c[0] for c in candidates], dtype=np.float32) - start) / max(1, idx - start)
     chosen = [0]
     dist = np.full(len(candidates), np.inf)
     while len(chosen) < count:

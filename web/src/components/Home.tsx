@@ -2,7 +2,7 @@ import { Logo } from "./Logo";
 import { ArrowRight, Film, FlaskConical, KeyRound, Languages, Loader2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { navigate } from "../App";
-import { ApiError, MAX_LOOSE_PHOTOS, api, isVideoFile } from "../api";
+import { ApiError, MAX_CLIPS, MAX_LOOSE_PHOTOS, api, isVideoFile } from "../api";
 import { setLang, useLang, useT, type MsgKey } from "../i18n";
 import { jumpTo, useReveal } from "../landing/motion";
 import { AgentsBlock, Footer, HeroVideo, Pipeline, Results, UseCases } from "../landing/Sections";
@@ -51,6 +51,7 @@ export function Home() {
     try {
       const p = await api.createProject("", prompt.trim());
       if (files.length === 1 && isVideoFile(files[0])) await api.uploadVideo(p.id, files[0]);
+      else if (files.length && files.every(isVideoFile)) await api.uploadVideos(p.id, files, false);
       else if (files.length) await api.uploadPhotos(p.id, files, reviewed);
       else if (demo) await api.demoVideo(p.id);
       navigate(p.id, "describe");
@@ -60,23 +61,31 @@ export function Home() {
     }
   }
 
-  /** One video, or any number of photos / one .zip dataset. */
+  /** One or more videos (joined into one project video), or any number of photos / one .zip dataset. */
   function pick(list: FileList | null | undefined) {
     const all = Array.from(list ?? []);
     if (!all.length) return;
-    const video = all.find(isVideoFile);
-    if (!video && all.length > MAX_LOOSE_PHOTOS) {
+    const videos = all.filter(isVideoFile);
+    if (videos.length > MAX_CLIPS) {
+      setError(t("c.tooManyVideos").replace("{n}", String(MAX_CLIPS)));
+      return;
+    }
+    if (!videos.length && all.length > MAX_LOOSE_PHOTOS) {
       setError(t("c.tooMany"));
       return;
     }
     setError(null);
-    setFiles(video ? [video] : all);
+    setFiles(videos.length ? videos : all);
     setDemo(false);
   }
 
   const zipPicked = files.length === 1 && /\.zip$/i.test(files[0].name);
   const picked =
-    files.length === 1 ? files[0].name : files.length > 1 ? t("c.photosPicked").replace("{n}", String(files.length)) : null;
+    files.length === 1
+      ? files[0].name
+      : files.length > 1
+        ? t(files.every(isVideoFile) ? "c.videosPicked" : "c.photosPicked").replace("{n}", String(files.length))
+        : null;
 
   return (
     <div className="lp" ref={root}>

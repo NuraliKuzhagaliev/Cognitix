@@ -311,7 +311,7 @@ export function Validate() {
             src={frame.url}
             width={frame.width}
             height={frame.height}
-            alt={s("validate.frameAlt", { n: frame.frame_no, t: frameLabel(frame, p.media_kind) })}
+            alt={s("validate.frameAlt", { n: frame.frame_no, t: frameLabel(frame, p.media_kind, p.video?.clips) })}
             mode={mode}
             objects={(frame.objects ?? []).map((o) => ({
               id: o.id,
@@ -331,7 +331,7 @@ export function Validate() {
               .map((f) => ({ id: f.id, box: f.proposed_box as Box, label: t("findings.boxLabel") }))}
             hud={
               <>
-                <span className="hud-chip mono">{frameLabel(frame, p.media_kind)}</span>
+                <span className="hud-chip mono">{frameLabel(frame, p.media_kind, p.video?.clips)}</span>
                 <span className="hud-chip mono">{s("validate.hudFrame", { n: frame.frame_no })}</span>
                 <span className="hud-chip">{frame.status === "validated" ? s("validate.hudReviewed") : s("validate.hudOpen", { n: openCount })}</span>
                 {mode === "draw" && <span className="hud-chip">{s("validate.hudDraw")}</span>}
@@ -346,8 +346,8 @@ export function Validate() {
               className={`tl-mark ${f.status === "validated" ? "validated" : f.disputed ? "disputed" : ""} ${f.id === currentId ? "current" : ""}`}
               style={{ left: `calc(8px + (100% - 16px) * ${f.t / duration})` }}
               onClick={() => goFrame(f.id)}
-              title={`${frameLabel(f, p.media_kind)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
-              aria-label={s("validate.frameAria", { t: frameLabel(f, p.media_kind), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
+              title={`${frameLabel(f, p.media_kind, p.video?.clips)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
+              aria-label={s("validate.frameAria", { t: frameLabel(f, p.media_kind, p.video?.clips), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
             />
           ))}
           <span className="tl-time mono" style={{ left: 0 }}>
@@ -359,10 +359,10 @@ export function Validate() {
         </div>
         <div className="thumbs" aria-label={s("validate.thumbs")}>
           {visibleFrames.map((f) => (
-            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: frameLabel(f, p.media_kind) })}>
+            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: frameLabel(f, p.media_kind, p.video?.clips) })}>
               <img src={f.url} alt="" loading="lazy" />
               <span className="thumb-meta">
-                <span className="mono">{frameLabel(f, p.media_kind)}</span>
+                <span className="mono">{frameLabel(f, p.media_kind, p.video?.clips)}</span>
                 <span>{f.status === "validated" ? "✓" : f.disputed ? "⚠" : f.counts?.proposed ? `${f.counts.proposed}?` : "·"}</span>
               </span>
             </button>
@@ -465,7 +465,7 @@ export function Validate() {
                 </dd>
                 <dt>{s("validate.frameLabel")}</dt>
                 <dd className="mono">
-                  #{frame?.frame_no} · {frame ? frameLabel(frame, p.media_kind) : ""}
+                  #{frame?.frame_no} · {frame ? frameLabel(frame, p.media_kind, p.video?.clips) : ""}
                 </dd>
                 {obj.confidence !== null && (
                   <>

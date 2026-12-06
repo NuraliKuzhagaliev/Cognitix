@@ -1,6 +1,6 @@
 import { Flag, Play, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api, timecode, videoInfo } from "../api";
+import { ApiError, api, frameLabel, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { RuleEditor, ZoneEditor } from "../components/ZoneRule";
@@ -179,7 +179,7 @@ export function Improve() {
               </button>
               <div className="stack" style={{ gap: 4 }}>
                 <div className="row">
-                  <b className="mono">{timecode(e.t)}</b>
+                  <b className="mono">{frameLabel({ t: e.t, frame_no: e.frame_no, note: null }, "video", p.video?.clips)}</b>
                   {e.origin === "user_missed" ? (
                     <span className="pill warn">{s("improve.missedBySystem")}</span>
                   ) : e.verdict === "false_positive" ? (

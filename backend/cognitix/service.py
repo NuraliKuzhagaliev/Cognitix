@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 import shutil
+import threading
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, Iterator
 
 from . import agents, config, db, events, export, jobs, llm, media_import, tracking, video, zeroshot
 
@@ -305,17 +307,45 @@ def update_spec(pid: str, spec: dict) -> dict:
 
 # ---------- photos and datasets ----------
 
+_media_locks: dict[str, threading.RLock] = {}
+_media_locks_guard = threading.Lock()
+
+
+@contextmanager
+def _media_change(pid: str) -> Iterator[None]:
+    """One media change per project at a time: concurrent uploads must not reset or overwrite each other's work."""
+    with _media_locks_guard:
+        lock = _media_locks.setdefault(pid, threading.RLock())
+    if not lock.acquire(blocking=False):
+        raise Invalid("Another upload to this project is in progress; wait until it is done.")
+    try:
+        if jobs.active_job(pid, "ingest") or jobs.active_job(pid, "photos"):
+            raise Invalid("A video or photos are still being processed; wait until it is done.")
+        yield
+    finally:
+        lock.release()
+
+
 def _reset_media(pid: str) -> None:
     """New media invalidates frames, proposals, tracks and runs of the old one."""
     for table in ("objects", "frames", "runs", "events"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
     db.execute("UPDATE revisions SET undone=1 WHERE project_id=? AND target IN ('object','frame')", pid)
-    shutil.rmtree(project_dir(pid) / "frames", ignore_errors=True)
+    d = project_dir(pid)
+    for sub in ("frames", "clips"):
+        shutil.rmtree(d / sub, ignore_errors=True)
+    for f in d.glob("source-*clips.mp4"):
+        f.unlink(missing_ok=True)
 
 
 def save_photos(pid: str, files: list[tuple[str, BinaryIO]], *, labels_reviewed: bool = True) -> dict:
     """Photos (several images) or one .zip with photos and optional YOLO / COCO labels become the project's frames."""
     _project_row(pid)
+    with _media_change(pid):
+        return _save_photos(pid, files, labels_reviewed=labels_reviewed)
+
+
+def _save_photos(pid: str, files: list[tuple[str, BinaryIO]], *, labels_reviewed: bool) -> dict:
     if not files:
         raise Invalid("Choose photos or a .zip archive.")
     d = project_dir(pid)
@@ -450,6 +480,11 @@ def _require_media(pid: str) -> None:
 
 def save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False) -> dict:
     _project_row(pid)
+    with _media_change(pid):
+        return _save_upload(pid, filename, stream, demo=demo)
+
+
+def _save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False) -> dict:
     ext = Path(filename or "").suffix.lower()
     if ext not in config.ALLOWED_VIDEO_EXT:
         raise Invalid(f"Format {ext or '(no extension)'} is not supported. Use: {', '.join(sorted(config.ALLOWED_VIDEO_EXT))}.")
@@ -474,8 +509,180 @@ def save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False
     return jobs.start(pid, "ingest", {"keyframes": 16})
 
 
+def save_videos(pid: str, files: list[tuple[str, BinaryIO]], *, append: bool = False) -> dict:
+    """Several clips (or one more clip for an existing video project) become one project video. The server joins them;
+    the joins become cut points, so tracks never cross clips and validation takes whole clips."""
+    _project_row(pid)
+    if not files:
+        raise Invalid("Choose one or more videos.")
+    with _media_change(pid):
+        return _save_videos(pid, files, append=append)
+
+
+def _save_videos(pid: str, files: list[tuple[str, BinaryIO]], *, append: bool) -> dict:
+    current = db.loads(_project_row(pid)["video_json"]) or {}
+    if append:
+        if current.get("kind") == "images":
+            raise Invalid("This project is made of photos; videos cannot be added to it.")
+        if current.get("status") != "ready":
+            raise Invalid("Upload a video first, then add more.")
+    elif len(files) == 1:
+        name, stream = files[0]
+        return _save_upload(pid, name, stream)
+    existing = len(current.get("clips") or [1]) if append else 0
+    if existing + len(files) > config.MAX_CLIPS:
+        raise Invalid(f"A project holds at most {config.MAX_CLIPS} videos.")
+    for name, _ in files:
+        ext = Path(name or "").suffix.lower()
+        if ext not in config.ALLOWED_VIDEO_EXT:
+            raise Invalid(f"{Path(name).name or 'A file'}: format {ext or '(no extension)'} is not supported. "
+                          f"Use: {', '.join(sorted(config.ALLOWED_VIDEO_EXT))}.")
+    up = project_dir(pid) / "uploads" / db.new_id("up")
+    up.mkdir(parents=True)
+    saved: list[dict] = []
+    for i, (name, stream) in enumerate(files):
+        dst = up / f"{i:02d}{Path(name).suffix.lower()}"
+        size = 0
+        with dst.open("wb") as out:
+            while chunk := stream.read(1024 * 1024):
+                size += len(chunk)
+                if size > config.MAX_UPLOAD_BYTES:
+                    out.close()
+                    shutil.rmtree(up, ignore_errors=True)
+                    raise Invalid(f"{Path(name).name} is larger than 300 MB.")
+                out.write(chunk)
+        if size == 0:
+            shutil.rmtree(up, ignore_errors=True)
+            raise Invalid(f"{Path(name).name} is empty.")
+        saved.append({"path": str(dst), "name": Path(name).name, "size": size})
+    if not append:
+        _reset_media(pid)
+        _touch(pid, video_json=db.dumps({"status": "processing", "filename": f"{len(saved)} videos",
+                                         "size": sum(f["size"] for f in saved)}), cuts_json=db.dumps([]), is_demo=0)
+    return jobs.start(pid, "ingest", {"keyframes": 16, "uploads": saved, "append": append, "upload_dir": str(up)})
+
+
+def _clip_keyframes(total: int, durations: list[float]) -> list[int]:
+    """Keyframes per clip: proportional to duration, at least MIN_CLIP_KEYFRAMES each."""
+    whole = sum(durations) or 1.0
+    return [max(config.MIN_CLIP_KEYFRAMES, round(total * d / whole)) for d in durations]
+
+
+def _discard_failed_clips(pid: str, params: dict, error: str) -> None:
+    """A failed join leaves the project as it was: an append keeps the current video, frames and labels; files and
+    frames made for the failed clips are removed."""
+    d = project_dir(pid)
+    shutil.rmtree(params.get("upload_dir") or d / "uploads", ignore_errors=True)
+    vid = db.loads(_project_row(pid)["video_json"]) or {}
+    keep_parts = {Path(c["part"]).name for c in vid.get("clips") or []} if params.get("append") else set()
+    for f in (d / "clips").glob("*.mp4"):
+        if f.name not in keep_parts:
+            f.unlink(missing_ok=True)
+    for f in d.glob("source-*clips.mp4"):
+        if str(f) != vid.get("path"):
+            f.unlink(missing_ok=True)
+    if params.get("append"):
+        total = (vid.get("info") or {}).get("frame_count", 0)
+        for fr in db.all_rows("SELECT id, path FROM frames WHERE project_id=? AND frame_no>=?", pid, total):
+            db.execute("DELETE FROM objects WHERE frame_id=?", fr["id"])
+            db.execute("DELETE FROM frames WHERE id=?", fr["id"])
+            Path(fr["path"]).unlink(missing_ok=True)
+    else:
+        _touch(pid, video_json=db.dumps({**vid, "status": "error", "error": error}))
+
+
+def _ingest_clips(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
+    vid = db.loads(_project_row(pid)["video_json"]) or {}
+    append = bool(params.get("append"))
+    d = project_dir(pid)
+    parts_dir = d / "clips"
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    clips: list[dict] = list(vid.get("clips") or []) if append else []
+    uploads = params["uploads"]
+    steps = len(uploads) + 4
+    ctx.progress(0, steps, "Checking the videos")
+    if append and not clips:  # the project had one video: it becomes the first clip, frame for frame
+        info0 = vid["info"]
+        part = parts_dir / "00.mp4"
+        n = video.normalize_clip(Path(vid["path"]), part, info0["width"], info0["height"], info0["fps"])
+        if n != info0["frame_count"]:
+            part.unlink(missing_ok=True)
+            raise video.VideoError("The first video cannot be extended without shifting its labeled frames. "
+                                   "Create a new project and upload all videos together.")
+        clips.append({"name": vid.get("filename", "video"), "part": str(part), "start_frame": 0, "frames": n,
+                      "source": {k: info0[k] for k in ("width", "height", "fps")}})
+    probes = []
+    for up in uploads:  # check every file before spending time on conversion
+        try:
+            probes.append(video.probe(Path(up["path"])))
+        except video.VideoError as e:
+            raise video.VideoError(f"{up['name']}: {e}") from e
+    total_s = sum(p.duration_s for p in probes) + (vid["info"]["duration_s"] if append else 0.0)
+    if total_s > config.MAX_VIDEO_TOTAL_S:
+        raise video.VideoError(f"All videos together are {total_s / 60:.0f} min long; a project holds up to "
+                               f"{config.MAX_VIDEO_TOTAL_S // 60} min.")
+    if shutil.disk_usage(d).free < config.MIN_FREE_DISK_BYTES:
+        raise video.VideoError("Not enough free disk space to convert the videos.")
+    if append:  # keep the current frame size and rate: labeled frames must not move
+        width, height, fps = vid["info"]["width"], vid["info"]["height"], vid["info"]["fps"]
+    else:
+        first = probes[0]
+        scale = min(1.0, config.MAX_CLIP_SIDE / max(first.width, first.height))
+        width, height, fps = int(first.width * scale) // 2 * 2, int(first.height * scale) // 2 * 2, first.fps
+    new: list[dict] = []
+    for i, (up, info) in enumerate(zip(uploads, probes)):
+        ctx.progress(1 + i, steps, f"Converting {up['name']} ({i + 1}/{len(uploads)})")
+        src = Path(up["path"])
+        part = parts_dir / f"{len(clips) + len(new):02d}.mp4"
+        n = video.normalize_clip(src, part, width, height, fps)
+        new.append({"name": up["name"], "part": str(part), "frames": n,
+                    "source": {"width": info.width, "height": info.height, "fps": info.fps}})
+    ctx.progress(len(uploads) + 1, steps, "Joining the clips")
+    start = sum(c["frames"] for c in clips)
+    for c in new:
+        c["start_frame"] = start
+        start += c["frames"]
+    clips += new
+    joined = d / f"source-{len(clips)}clips.mp4"
+    total = video.concat([Path(c["part"]) for c in clips], joined)
+    if total != start:
+        raise video.VideoError(f"Joined video has {total} frames instead of {start}; the clips were not changed.")
+    info = video.probe(joined)
+    for c in clips:
+        c["start_s"] = round(c["start_frame"] / info.fps, 3)
+        c["duration_s"] = round(c["frames"] / info.fps, 3)
+    ctx.progress(len(uploads) + 2, steps, "Preparing a browser preview")
+    has_preview = video.make_preview(joined, d / "preview.mp4")
+    ctx.progress(len(uploads) + 3, steps, "Selecting diverse keyframes in every clip")
+    picks = [no for c, k in zip(new, _clip_keyframes(int(params.get("keyframes", 16)), [c["duration_s"] for c in new]))
+             for no in video.select_keyframes(joined, info, k, start=c["start_frame"], end=c["start_frame"] + c["frames"])]
+    for no in picks:  # only after every clip was read: a failure above leaves no frames behind
+        _insert_frame(pid, joined, no, info.fps)
+    added = len(picks)
+    row = _project_row(pid)
+    cuts = sorted({c["start_s"] for c in clips[1:]} | set(db.loads(row["cuts_json"]) or []))
+    old_path = vid.get("path")
+    vid = {**{k: v for k, v in vid.items() if k in ("source",)}, "status": "ready", "kind": "video",
+           "filename": f"{len(clips)} videos", "size": sum(Path(c["part"]).stat().st_size for c in clips),
+           "path": str(joined), "info": info.to_dict(), "preview": has_preview,
+           "clips": [{k: c[k] for k in ("name", "part", "start_frame", "frames", "start_s", "duration_s", "source")}
+                     for c in clips]}
+    _touch(pid, video_json=db.dumps(vid), cuts_json=db.dumps(cuts), stage="discover")
+    if old_path and Path(old_path) != joined and Path(old_path).parent == d and Path(old_path).name.startswith("source"):
+        Path(old_path).unlink(missing_ok=True)
+    shutil.rmtree(params.get("upload_dir") or d / "uploads", ignore_errors=True)
+    ctx.progress(steps, steps, "Done")
+    return {"frames": added, "clips": len(clips), "added_clips": len(new), "info": info.to_dict()}
+
+
 @jobs.register("ingest")
 def _job_ingest(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
+    if params.get("uploads"):
+        try:
+            return _ingest_clips(pid, params, ctx)
+        except Exception as e:
+            _discard_failed_clips(pid, params, str(e))
+            raise
     row = _project_row(pid)
     vid = db.loads(row["video_json"]) or {}
     src = Path(vid["path"])

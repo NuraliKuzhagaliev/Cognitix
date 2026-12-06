@@ -198,6 +198,9 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
 .kv dt { color: var(--text-muted); }
 .kv dd { margin: 0; }
+.clip-list { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: minmax(0, auto) auto; gap: 2px 12px; }
+.clip-list li { display: contents; }
+.clip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history { display: grid; gap: 6px; font-size: 13px; max-height: 220px; overflow: auto; }
 .history .faint { color: var(--text-muted); }
 .history li { list-style: none; padding: 6px 8px; border-left: 2px solid var(--border-strong); background: var(--bg); border-radius: 0 6px 6px 0; }

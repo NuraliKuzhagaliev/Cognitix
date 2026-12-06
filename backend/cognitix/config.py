@@ -25,6 +25,11 @@ PROMPT_VERSION = "2026-12-02.3"
 
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
+MAX_CLIPS = 20  # videos per project; the server joins them into one timeline
+MIN_CLIP_KEYFRAMES = 4  # every clip gets at least this many keyframes to label
+MAX_VIDEO_TOTAL_S = 60 * 60  # all clips of a project together; joined clips are re-encoded near-losslessly
+MAX_CLIP_SIDE = 1920  # joined clips are brought to the first clip's size, at most this long side
+MIN_FREE_DISK_BYTES = 2 * 1024**3
 MAX_PHOTOS_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024  # photos or a labeled dataset (.zip)
 
 

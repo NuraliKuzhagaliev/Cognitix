@@ -121,7 +121,7 @@ export function Discover() {
               <figure key={f.id}>
                 <img src={f.url} alt={s("discover.frameAlt", { n: f.frame_no })} loading="lazy" />
                 <figcaption>
-                  <span className="mono">{frameLabel(f, p.media_kind)}</span>
+                  <span className="mono">{frameLabel(f, p.media_kind, p.video?.clips)}</span>
                   <span className={`pill ${f.status === "validated" ? "ok" : f.disputed ? "warn" : ""}`} style={{ fontSize: 11 }}>
                     {f.status === "pending" ? s("discover.pending") : f.status === "validated" ? s("discover.validated") : f.disputed ? s("discover.disputed") : s("discover.proposed")}
                   </span>

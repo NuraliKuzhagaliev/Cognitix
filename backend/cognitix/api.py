@@ -39,7 +39,7 @@ MAX_PHOTOS_REQUEST_BYTES = config.MAX_PHOTOS_UPLOAD_BYTES + 10 * 1024 * 1024
 
 def _request_cap(path: str) -> tuple[int, str]:
     """Photo sets and dataset archives may be larger than a video clip; everything else keeps the video cap."""
-    if path.startswith("/api/projects/") and path.endswith("/photos"):
+    if path.startswith("/api/projects/") and path.endswith(("/photos", "/videos")):
         return MAX_PHOTOS_REQUEST_BYTES, "The upload is larger than 3 GB."
     return MAX_REQUEST_BYTES, "The file is larger than 300 MB."
 
@@ -240,6 +240,12 @@ def put_spec(pid: str, spec: dict[str, Any]) -> dict:
 @app.post("/api/projects/{pid}/video")
 def upload(pid: str, file: UploadFile = File(...)) -> dict:
     return service.save_upload(pid, file.filename or "", file.file)
+
+
+@app.post("/api/projects/{pid}/videos")
+def upload_videos(pid: str, files: list[UploadFile] = File(...), append: bool = Form(False)) -> dict:
+    """Several videos for one project (joined on the server), or with append=true more videos for its current one."""
+    return service.save_videos(pid, [(f.filename or "", f.file) for f in files], append=append)
 
 
 @app.post("/api/projects/{pid}/photos")

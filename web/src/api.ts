@@ -19,6 +19,7 @@ import type {
   Spec,
   TrainRun,
   ValueMetrics,
+  VideoClip,
   VideoInfo,
   VideoState,
 } from "./types";
@@ -77,6 +78,13 @@ export const api = {
     const fd = new FormData();
     fd.append("file", file);
     return request<Job>("POST", `/api/projects/${pid}/video`, fd);
+  },
+  /** Several clips joined into one project video, or with `append` more clips for the current one. */
+  uploadVideos: (pid: string, files: File[], append: boolean) => {
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f);
+    fd.append("append", String(append));
+    return request<Job>("POST", `/api/projects/${pid}/videos`, fd);
   },
   uploadPhotos: (pid: string, files: File[], labelsReviewed: boolean) => {
     const fd = new FormData();
@@ -155,7 +163,25 @@ export function timecode(t: number): string {
 }
 
 /** Where a frame sits: a timecode in a video, the original file name in a photo project. */
-export function frameLabel(f: { t: number; frame_no: number; note: string | null }, kind: MediaKind): string {
+/** The clip of a joined project video that holds this frame. */
+export function clipAt(frameNo: number, clips: VideoClip[] | undefined): VideoClip | null {
+  if (!clips || clips.length < 2) return null;
+  return clips.find((c) => frameNo >= c.start_frame && frameNo < c.start_frame + c.frames) ?? null;
+}
+
+function shortName(name: string): string {
+  const base = name.replace(/\.[^.]+$/, "");
+  return base.length > 18 ? `${base.slice(0, 17)}…` : base;
+}
+
+/** Frame caption: timecode, or clip name + time inside the clip, or the photo's file name. */
+export function frameLabel(
+  f: { t: number; frame_no: number; note: string | null },
+  kind: MediaKind,
+  clips?: VideoClip[],
+): string {
+  const clip = kind !== "images" ? clipAt(f.frame_no, clips) : null;
+  if (clip) return `${shortName(clip.name)} · ${timecode(f.t - clip.start_s)}`;
   if (kind !== "images") return timecode(f.t);
   const name = (f.note ?? "").split("/").pop();
   return name || `#${f.frame_no + 1}`;
@@ -168,6 +194,9 @@ export function videoInfo(v: VideoState | null): VideoInfo | null {
 export function photosInfo(v: VideoState | null): PhotosInfo | null {
   return v?.info && "images" in v.info ? v.info : null;
 }
+
+/** Videos per project (the server joins them into one timeline). */
+export const MAX_CLIPS = 20;
 
 /** The server's form parser takes at most this many files per request; a .zip has no such limit. */
 export const MAX_LOOSE_PHOTOS = 1000;

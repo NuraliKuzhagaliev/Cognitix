@@ -65,8 +65,19 @@ export interface VideoState {
   error?: string;
   preview?: boolean;
   source?: string;
-  kind?: "images";
+  kind?: "images" | "video";
   info?: VideoInfo | PhotosInfo;
+  /** Present when the project video was joined from several uploaded clips. */
+  clips?: VideoClip[];
+}
+
+export interface VideoClip {
+  name: string;
+  start_frame: number;
+  frames: number;
+  start_s: number;
+  duration_s: number;
+  source: { width: number; height: number; fps: number };
 }
 
 export interface VideoInfo {
