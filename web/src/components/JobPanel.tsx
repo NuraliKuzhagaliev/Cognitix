@@ -13,6 +13,7 @@ const TITLE: Record<Job["kind"], PartKey> = {
   keyframes: "job.keyframes",
   pipeline: "job.pipeline",
   prelabel: "job.prelabel",
+  photos: "job.photos",
 };
 
 /** Long-operation panel: what is done, what is happening now, and whether it is safe to leave the page. */

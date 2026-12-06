@@ -1,6 +1,6 @@
 import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, SquareDashedMousePointer, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, api, timecode } from "../api";
+import { ApiError, api, frameLabel, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { FrameCanvas, STATE_STYLE, stateWord } from "../components/FrameCanvas";
 import { useLang, useT } from "../i18n";
@@ -37,7 +37,7 @@ export function Validate() {
   const classes = p.spec?.objects ?? [];
   const [drawCls, setDrawCls] = useState(classes[0]?.name ?? "");
   const labels = useMemo(() => Object.fromEntries(classes.map((c) => [c.name, c.label_ru])), [classes]);
-  const duration = p.video?.info?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
+  const duration = videoInfo(p.video)?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
   const currentId = ws.selection.frameId ?? ws.routeFrame;
   const t = useT();
   const s = useS();
@@ -311,7 +311,7 @@ export function Validate() {
             src={frame.url}
             width={frame.width}
             height={frame.height}
-            alt={s("validate.frameAlt", { n: frame.frame_no, t: timecode(frame.t) })}
+            alt={s("validate.frameAlt", { n: frame.frame_no, t: frameLabel(frame, p.media_kind) })}
             mode={mode}
             objects={(frame.objects ?? []).map((o) => ({
               id: o.id,
@@ -331,7 +331,7 @@ export function Validate() {
               .map((f) => ({ id: f.id, box: f.proposed_box as Box, label: t("findings.boxLabel") }))}
             hud={
               <>
-                <span className="hud-chip mono">{timecode(frame.t)}</span>
+                <span className="hud-chip mono">{frameLabel(frame, p.media_kind)}</span>
                 <span className="hud-chip mono">{s("validate.hudFrame", { n: frame.frame_no })}</span>
                 <span className="hud-chip">{frame.status === "validated" ? s("validate.hudReviewed") : s("validate.hudOpen", { n: openCount })}</span>
                 {mode === "draw" && <span className="hud-chip">{s("validate.hudDraw")}</span>}
@@ -346,23 +346,23 @@ export function Validate() {
               className={`tl-mark ${f.status === "validated" ? "validated" : f.disputed ? "disputed" : ""} ${f.id === currentId ? "current" : ""}`}
               style={{ left: `calc(8px + (100% - 16px) * ${f.t / duration})` }}
               onClick={() => goFrame(f.id)}
-              title={`${timecode(f.t)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
-              aria-label={s("validate.frameAria", { t: timecode(f.t), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
+              title={`${frameLabel(f, p.media_kind)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
+              aria-label={s("validate.frameAria", { t: frameLabel(f, p.media_kind), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
             />
           ))}
           <span className="tl-time mono" style={{ left: 0 }}>
-            00:00
+            {p.media_kind === "images" ? "1" : "00:00"}
           </span>
           <span className="tl-time mono" style={{ right: 0 }}>
-            {timecode(duration)}
+            {p.media_kind === "images" ? frames.length : timecode(duration)}
           </span>
         </div>
         <div className="thumbs" aria-label={s("validate.thumbs")}>
           {visibleFrames.map((f) => (
-            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: timecode(f.t) })}>
+            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: frameLabel(f, p.media_kind) })}>
               <img src={f.url} alt="" loading="lazy" />
               <span className="thumb-meta">
-                <span className="mono">{timecode(f.t)}</span>
+                <span className="mono">{frameLabel(f, p.media_kind)}</span>
                 <span>{f.status === "validated" ? "✓" : f.disputed ? "⚠" : f.counts?.proposed ? `${f.counts.proposed}?` : "·"}</span>
               </span>
             </button>
@@ -465,7 +465,7 @@ export function Validate() {
                 </dd>
                 <dt>{s("validate.frameLabel")}</dt>
                 <dd className="mono">
-                  #{frame?.frame_no} · {timecode(frame?.t ?? 0)}
+                  #{frame?.frame_no} · {frame ? frameLabel(frame, p.media_kind) : ""}
                 </dd>
                 {obj.confidence !== null && (
                   <>

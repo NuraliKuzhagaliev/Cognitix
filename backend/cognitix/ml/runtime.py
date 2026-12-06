@@ -281,14 +281,54 @@ def run_video(
     }
 
 
-def run_package_dir(
-    package_dir: str | Path, video_path: str | Path, *, max_frames: int | None = None
+def run_images(
+    onnx_path: str | Path,
+    classes: list[str],
+    images: list[Path],
+    *,
+    imgsz: int = 640,
+    conf: float = 0.25,
+    iou: float = 0.45,
 ) -> dict[str, Any]:
-    """Run an unpacked deploy package (manifest.json + rules.json + model.onnx) on a video."""
+    """Detection only (no tracker, no zone rule): boxes per image and counts per class."""
+    detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou)
+    results: list[dict[str, Any]] = []
+    counts: dict[str, int] = {}
+    latencies: list[float] = []
+    for p in images:
+        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        start = time.perf_counter()
+        dets = detector.detect(img)
+        latencies.append((time.perf_counter() - start) * 1000.0)
+        for d in dets:
+            counts[d["cls"]] = counts.get(d["cls"], 0) + 1
+        results.append({"image": p.name, "detections": dets})
+    return {
+        "images": len(results),
+        "counts": counts,
+        "results": results,
+        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+    }
+
+
+def run_package_dir(
+    package_dir: str | Path, video_path: str | Path | None = None, *, max_frames: int | None = None,
+    images_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run an unpacked deploy package (manifest.json + rules.json + model.onnx) on a video or a folder of images.
+    Without a zone (photo projects) a video is processed as detection only."""
     root = Path(package_dir)
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
+    model = root / manifest.get("model_file", "model.onnx")
+    if images_dir is not None:
+        return run_images(model, manifest["classes"], list_images(images_dir), imgsz=int(manifest["imgsz"]),
+                          conf=float(infer.get("conf", 0.25)), iou=float(infer.get("iou", 0.45)))
+    if not rules.get("zone"):
+        raise ValueError("This package has no zone rule (photo project): run it with --images <folder>.")
     return run_video(
         root / manifest.get("model_file", "model.onnx"),
         manifest["classes"],
@@ -326,23 +366,48 @@ def cpu_name() -> str:
     return platform.processor() or platform.machine() or "unknown"
 
 
+IMAGE_EXT = (".jpg", ".jpeg", ".png", ".bmp", ".webp")
+
+
+def list_images(folder: str | Path) -> list[Path]:
+    return sorted(p for p in Path(folder).iterdir() if p.suffix.lower() in IMAGE_EXT)
+
+
+def _read_images(paths: list[Path], limit: int) -> list[np.ndarray]:
+    frames = []
+    for p in paths[:limit]:
+        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
+        if img is not None:
+            frames.append(img)
+    return frames
+
+
 def benchmark(
-    onnx_path: str | Path, classes: list[str], video_path: str | Path, imgsz: int = 640, max_frames: int = 150
+    onnx_path: str | Path,
+    classes: list[str],
+    video_path: str | Path | None = None,
+    imgsz: int = 640,
+    max_frames: int = 150,
+    images: list[Path] | None = None,
 ) -> dict[str, Any]:
-    """Measure end-to-end per-frame detector latency (preprocess + inference + decode/NMS) on CPU."""
+    """Measure end-to-end per-frame detector latency (preprocess + inference + decode/NMS) on CPU,
+    on the first frames of a video or on a list of images."""
     detector = Detector(onnx_path, classes, imgsz=imgsz)
-    cap = _open_video(video_path)
     frames: list[np.ndarray] = []
-    try:
-        while len(frames) < max_frames:
-            ok, frame = cap.read()
-            if not ok:
-                break
-            frames.append(frame)
-    finally:
-        cap.release()
+    if images is not None:
+        frames = _read_images(images, max_frames)
+    else:
+        cap = _open_video(video_path)
+        try:
+            while len(frames) < max_frames:
+                ok, frame = cap.read()
+                if not ok:
+                    break
+                frames.append(frame)
+        finally:
+            cap.release()
     if not frames:
-        raise ValueError(f"No frames could be read from {video_path}")
+        raise ValueError(f"No frames could be read from {video_path or 'the images'}")
     for frame in frames[: min(5, len(frames))]:  # warm-up, not measured
         detector.detect(frame)
     samples: list[float] = []

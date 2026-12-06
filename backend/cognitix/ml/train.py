@@ -42,60 +42,105 @@ def _epoch_callback(progress: ProgressFn) -> Callable[[Any], None]:
     return on_fit_epoch_end
 
 
+def default_device() -> str:
+    """The first CUDA GPU when torch sees one (an order of magnitude faster), otherwise the CPU."""
+    try:
+        import torch
+
+        return "0" if torch.cuda.is_available() else "cpu"
+    except ImportError:
+        return "cpu"
+
+
+def _cap_callback(max_hours: float, started: float, state: dict[str, Any]) -> Callable[[Any], None]:
+    """Safety limit, not a quality knob: finish the current epoch and stop if training runs far longer than expected."""
+
+    def on_fit_epoch_end(trainer: Any) -> None:
+        if not trainer.stop and time.perf_counter() - started > max_hours * 3600:
+            trainer.stop = True
+            state["stop_reason"] = "time_cap"
+
+    return on_fit_epoch_end
+
+
 def train_yolo(
     dataset_dir: Path,
     run_dir: Path,
     *,
-    epochs: int = 30,
+    epochs: int = 150,
+    patience: int = 25,
     imgsz: int = 640,
     base_weights: str = "yolo11n.pt",
-    device: str = "cpu",
+    device: str | None = None,
     progress: ProgressFn | None = None,
-    time_hours: float | None = None,
+    max_hours: float | None = None,
 ) -> dict[str, Any]:
-    """Fine-tune `base_weights` on the dataset, validate the best checkpoint, export it to ONNX.
+    """Fine-tune `base_weights` until validation stops improving, validate the best checkpoint, export it to ONNX.
 
+    `epochs` is a ceiling; training stops earlier when the validation fitness has not improved for `patience` epochs
+    (early stopping). `max_hours` only guards against a run going far beyond any expected length. A run interrupted
+    mid-way (crash, restart) continues from its last checkpoint when called again with the same `run_dir`.
     All metrics come from Ultralytics' validation run of the best weights on the val split.
     """
     if not ultralytics_available():
         raise TrainingUnavailable(
             "Training needs the 'ultralytics' package: pip install -r backend/requirements-ml.txt"
         )
-    if epochs < 1 or imgsz < 32 or imgsz % 32:
-        raise ValueError("epochs must be >= 1 and imgsz a positive multiple of 32")
+    if epochs < 1 or patience < 1 or imgsz < 32 or imgsz % 32:
+        raise ValueError("epochs and patience must be >= 1 and imgsz a positive multiple of 32")
 
     import ultralytics
     from ultralytics import YOLO
 
+    device = device or default_device()
     dataset_dir, run_dir = Path(dataset_dir).resolve(), Path(run_dir).resolve()
     data_yaml = _validate_dataset(dataset_dir)
     run_dir.mkdir(parents=True, exist_ok=True)
+    weights = run_dir / "train" / "weights"
+    last = weights / "last.pt"
 
     started = time.perf_counter()
-    model = YOLO(base_weights)
-    if progress is not None:
-        model.add_callback("on_fit_epoch_end", _epoch_callback(progress))
-    model.train(
-        data=str(data_yaml),
-        epochs=epochs,
-        imgsz=imgsz,
-        device=device,
-        project=str(run_dir),
-        name="train",
-        exist_ok=True,
-        workers=0,  # Windows: avoid dataloader worker processes
-        plots=False,
-        verbose=False,
-        seed=0,
-        deterministic=True,
-        # Ultralytics times the first epoch and then fits the epoch count into this wall-clock budget.
-        **({"time": time_hours} if time_hours else {}),
-    )
-    trainer = model.trainer
-    best = Path(trainer.best)
+    state: dict[str, Any] = {"stop_reason": None, "resumed": last.is_file()}
+    common = {"data": str(data_yaml), "device": device, "workers": 0, "plots": False}  # workers=0: Windows dataloaders
+
+    def build(source: str) -> Any:
+        m = YOLO(source)
+        if progress is not None:
+            m.add_callback("on_fit_epoch_end", _epoch_callback(progress))
+        if max_hours:
+            m.add_callback("on_fit_epoch_end", _cap_callback(max_hours, started, state))
+        return m
+
+    trainer = None
+    if state["resumed"]:
+        model = build(str(last))
+        try:
+            model.train(resume=True, **common)
+            trainer = model.trainer
+        except AssertionError:  # the interrupted run had already finished training; only validation/export remain
+            pass
+    else:
+        model = build(base_weights)
+        model.train(
+            epochs=epochs,
+            patience=patience,
+            imgsz=imgsz,
+            project=str(run_dir),
+            name="train",
+            exist_ok=True,
+            verbose=False,
+            seed=0,
+            deterministic=True,
+            **common,
+        )
+        trainer = model.trainer
+    best = weights / "best.pt"
     if not best.is_file():
-        best = Path(trainer.last)
-    epochs_done = int(trainer.epoch) + 1
+        best = last
+    epochs_done = int(trainer.epoch) + 1 if trainer is not None else None
+    best_epoch = int(trainer.stopper.best_epoch) + 1 if trainer is not None else None
+    if trainer is not None and state["stop_reason"] is None:
+        state["stop_reason"] = "converged" if epochs_done is not None and epochs_done < int(trainer.epochs) else "epochs"
 
     best_model = YOLO(str(best))
     val = best_model.val(
@@ -123,6 +168,11 @@ def train_yolo(
         "onnx": str(Path(onnx_path).resolve()),
         "metrics": metrics,
         "epochs": epochs_done,
+        "epochs_max": epochs,
+        "best_epoch": best_epoch,
+        "patience": patience,
+        "stop_reason": state["stop_reason"],
+        "resumed": state["resumed"],
         "imgsz": imgsz,
         "device": device,
         "duration_s": round(time.perf_counter() - started, 2),

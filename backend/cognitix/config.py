@@ -25,6 +25,7 @@ PROMPT_VERSION = "2026-12-02.3"
 
 MAX_UPLOAD_BYTES = 300 * 1024 * 1024
 ALLOWED_VIDEO_EXT = {".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v"}
+MAX_PHOTOS_UPLOAD_BYTES = 3 * 1024 * 1024 * 1024  # photos or a labeled dataset (.zip)
 
 
 @dataclass(frozen=True)

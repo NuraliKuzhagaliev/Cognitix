@@ -2,7 +2,7 @@ import { Logo } from "./Logo";
 import { ArrowRight, Film, FlaskConical, KeyRound, Languages, Loader2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { navigate } from "../App";
-import { ApiError, api } from "../api";
+import { ApiError, MAX_LOOSE_PHOTOS, api, isVideoFile } from "../api";
 import { setLang, useLang, useT, type MsgKey } from "../i18n";
 import { jumpTo, useReveal } from "../landing/motion";
 import { AgentsBlock, Footer, HeroVideo, Pipeline, Results, UseCases } from "../landing/Sections";
@@ -22,7 +22,8 @@ export function Home() {
   const t = useT();
   const lang = useLang();
   const [prompt, setPrompt] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [reviewed, setReviewed] = useState(true);
   const [demo, setDemo] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -49,7 +50,8 @@ export function Home() {
     setError(null);
     try {
       const p = await api.createProject("", prompt.trim());
-      if (file) await api.uploadVideo(p.id, file);
+      if (files.length === 1 && isVideoFile(files[0])) await api.uploadVideo(p.id, files[0]);
+      else if (files.length) await api.uploadPhotos(p.id, files, reviewed);
       else if (demo) await api.demoVideo(p.id);
       navigate(p.id, "describe");
     } catch (e) {
@@ -58,11 +60,23 @@ export function Home() {
     }
   }
 
-  function pick(f: File | undefined | null) {
-    if (!f) return;
-    setFile(f);
+  /** One video, or any number of photos / one .zip dataset. */
+  function pick(list: FileList | null | undefined) {
+    const all = Array.from(list ?? []);
+    if (!all.length) return;
+    const video = all.find(isVideoFile);
+    if (!video && all.length > MAX_LOOSE_PHOTOS) {
+      setError(t("c.tooMany"));
+      return;
+    }
+    setError(null);
+    setFiles(video ? [video] : all);
     setDemo(false);
   }
+
+  const zipPicked = files.length === 1 && /\.zip$/i.test(files[0].name);
+  const picked =
+    files.length === 1 ? files[0].name : files.length > 1 ? t("c.photosPicked").replace("{n}", String(files.length)) : null;
 
   return (
     <div className="lp" ref={root}>
@@ -166,23 +180,26 @@ export function Home() {
                 onDrop={(e) => {
                   e.preventDefault();
                   setDrag(false);
-                  pick(e.dataTransfer.files[0]);
+                  pick(e.dataTransfer.files);
                 }}
               >
                 <Upload size={20} aria-hidden className="muted" />
                 <div style={{ minWidth: 0 }}>
-                  {file ? <b>{file.name}</b> : demo ? <b>{t("c.demoPicked")}</b> : <b>{t("c.drop")}</b>}
+                  {picked ? <b>{picked}</b> : demo ? <b>{t("c.demoPicked")}</b> : <b>{t("c.drop")}</b>}
                   <div className="faint" style={{ fontSize: 13 }}>
                     {t("c.formats")}
+                    <br />
+                    {t("c.formatsPhotos")}
                   </div>
                 </div>
                 <div className="spacer" />
                 <input
                   ref={input}
                   type="file"
-                  accept="video/*,.mkv,.avi"
+                  accept="video/*,.mkv,.avi,image/jpeg,image/png,image/webp,image/bmp,.zip"
+                  multiple
                   hidden
-                  onChange={(e) => pick(e.target.files?.[0])}
+                  onChange={(e) => pick(e.target.files)}
                 />
               </div>
               <div className="row wrap" style={{ marginTop: 14 }}>
@@ -190,12 +207,18 @@ export function Home() {
                   className="btn sm ghost"
                   onClick={() => {
                     setDemo(true);
-                    setFile(null);
+                    setFiles([]);
                   }}
                   aria-pressed={demo}
                 >
                   <FlaskConical size={15} aria-hidden /> {t("c.demo")}
                 </button>
+                {zipPicked && (
+                  <label className="row" style={{ gap: 6, fontSize: 14 }}>
+                    <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} />
+                    {t("c.reviewed")}
+                  </label>
+                )}
                 <div className="spacer" />
                 <button className="btn primary lg" onClick={() => void start()} disabled={busy}>
                   {busy ? <Loader2 size={18} className="spin" aria-hidden /> : null}

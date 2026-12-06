@@ -11,12 +11,16 @@ import type {
   Frame,
   Job,
   LabelObject,
+  MediaKind,
+  PhotosInfo,
   PipelineStatus,
   Project,
   Rule,
   Spec,
   TrainRun,
   ValueMetrics,
+  VideoInfo,
+  VideoState,
 } from "./types";
 
 export class ApiError extends Error {
@@ -74,6 +78,12 @@ export const api = {
     fd.append("file", file);
     return request<Job>("POST", `/api/projects/${pid}/video`, fd);
   },
+  uploadPhotos: (pid: string, files: File[], labelsReviewed: boolean) => {
+    const fd = new FormData();
+    for (const f of files) fd.append("files", f);
+    fd.append("labels_reviewed", String(labelsReviewed));
+    return request<Job>("POST", `/api/projects/${pid}/photos`, fd);
+  },
   demoVideo: (pid: string) => request<Job>("POST", `/api/projects/${pid}/demo-video`),
   putCuts: (pid: string, cuts: number[]) => request<Project>("PUT", `/api/projects/${pid}/cuts`, { cuts }),
   putSource: (pid: string, source: string) => request<Project>("PUT", `/api/projects/${pid}/video/source`, { source }),
@@ -112,11 +122,11 @@ export const api = {
     }),
   trainStatus: (pid: string) =>
     request<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] }>("GET", `/api/projects/${pid}/train`),
-  startTrain: (pid: string, epochs: number, use_engineer: boolean, time_budget_min: number | null) =>
-    request<Job>("POST", `/api/projects/${pid}/train`, { epochs, use_engineer, time_budget_min }),
+  startTrain: (pid: string, body: { epochs?: number; patience?: number; use_engineer: boolean; max_hours?: number }) =>
+    request<Job>("POST", `/api/projects/${pid}/train`, body),
   startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
   pipeline: (pid: string) => request<PipelineStatus>("GET", `/api/projects/${pid}/pipeline`),
-  runPipeline: (pid: string, body: { approved_usd?: number; train_minutes?: number }) =>
+  runPipeline: (pid: string, body: { approved_usd?: number; max_train_hours?: number }) =>
     request<Job>("POST", `/api/projects/${pid}/pipeline`, body),
   budget: () => request<BudgetStatus>("GET", "/api/settings/budget"),
   putRoles: (roles: Record<string, number>) => request<BudgetStatus>("PUT", "/api/settings/roles", { roles }),
@@ -142,6 +152,29 @@ export function timecode(t: number): string {
   const m = Math.floor(t / 60);
   const s = t - m * 60;
   return `${String(m).padStart(2, "0")}:${s.toFixed(2).padStart(5, "0")}`;
+}
+
+/** Where a frame sits: a timecode in a video, the original file name in a photo project. */
+export function frameLabel(f: { t: number; frame_no: number; note: string | null }, kind: MediaKind): string {
+  if (kind !== "images") return timecode(f.t);
+  const name = (f.note ?? "").split("/").pop();
+  return name || `#${f.frame_no + 1}`;
+}
+
+export function videoInfo(v: VideoState | null): VideoInfo | null {
+  return v?.info && "duration_s" in v.info ? v.info : null;
+}
+
+export function photosInfo(v: VideoState | null): PhotosInfo | null {
+  return v?.info && "images" in v.info ? v.info : null;
+}
+
+/** The server's form parser takes at most this many files per request; a .zip has no such limit. */
+export const MAX_LOOSE_PHOTOS = 1000;
+
+/** Video files go to the video path; images and .zip archives become a photo project. */
+export function isVideoFile(f: File): boolean {
+  return f.type.startsWith("video/") || /\.(mp4|mov|avi|mkv|webm|m4v)$/i.test(f.name);
 }
 
 export function usd(v: number | null | undefined): string {

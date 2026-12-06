@@ -11,8 +11,6 @@ from dataclasses import dataclass
 
 from . import db, jobs, ml_service, service, zeroshot
 
-DEFAULT_TRAIN_EPOCHS = 100
-DEFAULT_TRAIN_MINUTES = 15.0
 _POLL_S = 1.5
 
 
@@ -48,6 +46,7 @@ def steps(pid: str) -> list[Step]:
     project = service.get_project(pid)
     counts = project["counts"]
     video = project["video"] or {}
+    photos = project["media_kind"] == "images"  # no zone, tracks or events for photo projects
     out: list[Step] = []
 
     def add(sid: str, kind: str, done: bool, stage: str, running: bool = False, **detail: object) -> None:
@@ -61,8 +60,8 @@ def steps(pid: str) -> list[Step]:
 
     add("spec", "auto", bool(project["spec"]), "describe")
     add("video", "human", video.get("status") == "ready", "describe",
-        running=_active(pid, "ingest") or _active(pid, "keyframes"))
-    add("zone", "human", bool(project["zone"]), "describe")
+        running=_active(pid, "ingest") or _active(pid, "keyframes") or _active(pid, "photos"))
+    add("zone", "human", bool(project["zone"]) or photos, "describe", skipped=photos)
 
     todo = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0", pid)["n"]
     # Free local detector first: confident frames get proposals, only the rest cost Claude money.
@@ -95,7 +94,8 @@ def steps(pid: str) -> list[Step]:
 
     tracked_at = _latest_done_job_at(pid, "track")
     ds_at = db.one("SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] if datasets else None
-    add("events", "auto", bool(fresh_dataset and tracked_at and ds_at and tracked_at >= ds_at), "improve",
+    add("events", "auto", photos or bool(fresh_dataset and tracked_at and ds_at and tracked_at >= ds_at), "improve",
+        skipped=photos,
         running=_active(pid, "track"), events=counts["events"])
 
     train_row = db.one("SELECT id, meta_json FROM runs WHERE project_id=? AND kind='train' "
@@ -108,8 +108,8 @@ def steps(pid: str) -> list[Step]:
                      "ORDER BY created_at DESC LIMIT 1", pid)
     pkg = db.loads(pkg_row["meta_json"]) if pkg_row else {}
     packaged = bool(trained and pkg and pkg.get("train_run") == train_row["id"]
-                    and pkg.get("zone_version") == project["zone_version"]
-                    and pkg.get("rule_version") == project["rule_version"])
+                    and (photos or (pkg.get("zone_version") == project["zone_version"]
+                                    and pkg.get("rule_version") == project["rule_version"])))
     add("package", "auto", packaged, "deploy", running=_active(pid, "package"), version=pkg.get("version"))
     return out
 
@@ -125,10 +125,11 @@ def status(pid: str) -> dict:
     }
 
 
-def start(pid: str, approved_usd: float | None, train_minutes: float | None) -> dict:
+def start(pid: str, approved_usd: float | None, max_train_hours: float | None = None) -> dict:
+    """`max_train_hours` is only a safety limit: training runs until validation stops improving."""
     service.get_project(pid)  # 404 for an unknown project
     params = {"approved_usd": float(approved_usd) if approved_usd is not None else None,
-              "train_minutes": float(train_minutes) if train_minutes else DEFAULT_TRAIN_MINUTES}
+              "max_train_hours": float(max_train_hours) if max_train_hours else None}
     return jobs.start(pid, "pipeline", params)
 
 
@@ -164,13 +165,15 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
     if step.id == "events":
         return service.start_tracking(pid)
     if step.id == "train":
-        return ml_service.start_training(pid, DEFAULT_TRAIN_EPOCHS, False, params.get("train_minutes"))
+        return ml_service.start_training(pid, max_hours=params.get("max_train_hours"))
     if step.id == "package":
         return ml_service.start_package(pid)
     raise service.Invalid(f"Unknown step {step.id}")
 
 
-_RUNNING_KIND = {"video": "ingest", "prelabel": "prelabel", "label": "label", "events": "track", "train": "train", "package": "package"}
+# Stage jobs a running step may be waiting for, in order of preference.
+_RUNNING_KINDS = {"video": ("ingest", "photos", "keyframes"), "prelabel": ("prelabel",), "label": ("label",),
+                  "events": ("track",), "train": ("train", "train_agent"), "package": ("package",)}
 
 
 @jobs.register("pipeline")
@@ -186,10 +189,7 @@ def _job_pipeline(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         index, step = nxt
         ctx.progress(index, total, step.id, step_id=step.id)
         if step.status == "running":
-            kind = _RUNNING_KIND.get(step.id)
-            job = jobs.active_job(pid, kind) if kind else None
-            if step.id == "train" and job is None:
-                job = jobs.active_job(pid, "train_agent")
+            job = next((j for k in _RUNNING_KINDS.get(step.id, ()) if (j := jobs.active_job(pid, k))), None)
             if job:
                 _wait(pid, job, ctx, index, total, step.id)
             continue

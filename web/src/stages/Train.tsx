@@ -14,7 +14,8 @@ interface TrainMeta {
   device: string;
   duration_s: number;
   dataset_version: number;
-  time_budget_min?: number | null;
+  best_epoch?: number | null;
+  stop_reason?: "converged" | "time_cap" | "epochs" | null;
   base_weights: string;
   ultralytics_version: string;
   engineer_plan: { architecture?: string; reason?: string; model_variant?: string; split?: string; risks?: string[]; error?: string } | null;
@@ -24,9 +25,9 @@ export function Train() {
   const ws = useWs();
   const p = ws.project;
   const [status, setStatus] = useState<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] } | null>(null);
-  const [epochs, setEpochs] = useState(100);
+  const [epochs, setEpochs] = useState(150);
+  const [patience, setPatience] = useState(25);
   const [engineer, setEngineer] = useState(true);
-  const [budget, setBudget] = useState(15);
   const [error, setError] = useState<string | null>(null);
   const job = ws.latestJob("train");
   const t = useP();
@@ -40,7 +41,7 @@ export function Train() {
   async function start() {
     setError(null);
     try {
-      await api.startTrain(p.id, epochs, engineer, budget > 0 ? budget : null);
+      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer });
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -82,14 +83,17 @@ export function Train() {
             {t("train.smallDataset", { n: ds.stats.train + ds.stats.val })}
           </div>
         )}
+        <p className="faint" style={{ margin: 0, fontSize: 14 }}>
+          {t("train.converge")}
+        </p>
         <div className="row wrap">
-          <label className="field" style={{ width: 220 }}>
-            <span>{t("train.budget")}</span>
-            <input className="input mono" type="number" min={0} max={60} value={budget} onChange={(e) => setBudget(Number(e.target.value))} />
-          </label>
           <label className="field" style={{ width: 200 }}>
             <span>{t("train.epochs")}</span>
-            <input className="input mono" type="number" min={1} max={200} value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} />
+            <input className="input mono" type="number" min={1} max={300} value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} />
+          </label>
+          <label className="field" style={{ width: 280 }}>
+            <span>{t("train.patience")}</span>
+            <input className="input mono" type="number" min={1} max={100} value={patience} onChange={(e) => setPatience(Number(e.target.value))} />
           </label>
           <label className="row" style={{ gap: 6, marginTop: 20 }}>
             <input type="checkbox" checked={engineer} onChange={(e) => setEngineer(e.target.checked)} />
@@ -119,7 +123,18 @@ export function Train() {
                 <span className="pill mono">
                   {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device}
                 </span>
-                <span className="pill mono">{m.duration_s.toFixed(0)} {t("train.seconds")}</span>
+                <span className="pill mono">
+                  {m.duration_s < 600 ? `${m.duration_s.toFixed(0)} ${t("train.seconds")}` : `${(m.duration_s / 60).toFixed(0)} ${t("train.minutes")}`}
+                </span>
+                {m.stop_reason && (
+                  <span className="faint" style={{ fontSize: 13 }}>
+                    {m.stop_reason === "converged"
+                      ? t("train.stopConverged", { n: m.best_epoch ?? "—" })
+                      : m.stop_reason === "time_cap"
+                        ? t("train.stopCap", { n: m.best_epoch ?? "—" })
+                        : t("train.stopEpochs")}
+                  </span>
+                )}
               </div>
               <div className="grid-3" style={{ gridTemplateColumns: "repeat(4, minmax(0,1fr))" }}>
                 <div className="stat">

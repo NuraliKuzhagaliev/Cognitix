@@ -11,7 +11,7 @@ interface PackageMeta {
   version: string;
   package: { size_bytes: number; sha256: string; files: string[] };
   benchmark: { device: string; cpu_name: string; provider: string; frames: number; mean_ms: number; p95_ms: number; fps: number; imgsz: number; measured_at: string };
-  edge_run: { events: { t: number; frame: number; track_id: string }[]; frames: number; latency: { mean_ms: number; p95_ms: number; fps: number } };
+  edge_run: { events: { t: number; frame: number; track_id: string }[]; frames: number; detections?: Record<string, number>; latency: { mean_ms: number; p95_ms: number; fps: number } };
   zone_version: number;
   rule_version: number;
 }
@@ -107,11 +107,22 @@ export function Deploy() {
               {m.benchmark.cpu_name} · {m.benchmark.provider} · {t("deploy.benchFrames", { n: m.benchmark.frames, px: m.benchmark.imgsz })} ·{" "}
               {new Date(m.benchmark.measured_at).toLocaleString(locale)}
             </div>
-            <div className="section-title">{t("deploy.edgeRun")}</div>
-            <div style={{ fontSize: 14 }}>
-              {t("deploy.edgeEvents", { events: m.edge_run.events.length, frames: m.edge_run.frames, zone: m.zone_version, rule: m.rule_version })}{" "}
-              <span className="mono">{m.edge_run.events.map((e) => timecode(e.t)).join(", ") || "—"}</span>
-            </div>
+            <div className="section-title">{m.edge_run.detections ? t("deploy.edgeRunPhotos") : t("deploy.edgeRun")}</div>
+            {m.edge_run.detections ? (
+              <div style={{ fontSize: 14 }}>
+                {t("deploy.edgeDetections", { n: m.edge_run.frames })}{" "}
+                <span className="mono">
+                  {Object.entries(m.edge_run.detections)
+                    .map(([cls, n]) => `${cls} ${n}`)
+                    .join(", ") || "—"}
+                </span>
+              </div>
+            ) : (
+              <div style={{ fontSize: 14 }}>
+                {t("deploy.edgeEvents", { events: m.edge_run.events.length, frames: m.edge_run.frames, zone: m.zone_version, rule: m.rule_version })}{" "}
+                <span className="mono">{m.edge_run.events.map((e) => timecode(e.t)).join(", ") || "—"}</span>
+              </div>
+            )}
           </section>
         );
       })}

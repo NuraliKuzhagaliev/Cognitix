@@ -21,6 +21,7 @@ import cv2
 from . import db, harness, jobs, service
 
 MAX_SMOKE_ATTEMPTS = 4
+MAX_TRAIN_HOURS = 72.0  # hard upper bound for a human-approved safety limit
 SMOKE_TIMEOUT_S = 420
 SCRIPT = "train_agent.py"
 ALLOWED_IMPORTS = {
@@ -33,12 +34,14 @@ BANNED_ATTRS = {"system", "popen", "spawnl", "spawnv", "execv", "execl", "remove
 
 INTERFACE = f"""Contract for `{SCRIPT}` (the Cognitix server runs it as a separate process):
 
-    python {SCRIPT} --data <path to data.yaml> --out <output dir> --epochs <int> --imgsz <int> [--time-hours <float>]
+    python {SCRIPT} --data <path to data.yaml> --out <output dir> --epochs <int> --imgsz <int> --patience <int>
 
 Requirements:
 - Fine-tune an Ultralytics YOLO detector starting from the local weights file passed via env COGNITIX_BASE_WEIGHTS
   (yolo11n.pt; there is no internet access for downloads). device="cpu", workers=0 (Windows), seed 0.
-- Use `--time-hours` (Ultralytics `time=` argument) when given; it overrides epochs.
+- `--epochs` is a ceiling: pass `--patience` as Ultralytics `patience=` so training stops once validation stops
+  improving. Do not use Ultralytics `time=` (it stretches training to fill the time). The server stops the process
+  if it runs past the approved safety limit.
 - After training, validate the best weights on the val split and export them to ONNX: opset 17, static imgsz,
   dynamic=False, simplify=False. The ONNX output must be [1, 4+nc, N] (standard YOLOv8/YOLO11 detect head).
 - Write `<out>/result.json` with exactly: {{"weights": str, "onnx": str, "metrics": {{"map50": float,
@@ -54,8 +57,9 @@ SYSTEM = f"""You are the ML engineer agent of Cognitix. Write a training and exp
 prove it works with a smoke test, then ask the human to approve it for full training.
 Workflow: inspect_dataset -> read_interface -> write_code -> run_smoke_test -> (read_log, fix, re-test) ->
 request_approval -> start_full_training (only after APPROVED) -> finish.
-You have at most {MAX_SMOKE_ATTEMPTS} smoke tests. Choose epochs/imgsz for the dataset size and the CPU time budget
-(the full run gets a wall-clock budget; use --time-hours). Explain your choices briefly in request_approval."""
+You have at most {MAX_SMOKE_ATTEMPTS} smoke tests. Choose the epoch ceiling, patience and imgsz for the
+dataset size: training runs until validation stops improving, not for a fixed time; max_hours is only a safety limit
+sized from the smoke test's epoch time. Explain your choices briefly in request_approval."""
 
 
 def run_dir(rid: str) -> Path:
@@ -167,11 +171,11 @@ def _smoke_dataset(pid: str, dst: Path) -> Path:
     return dst / "data.yaml"
 
 
-def _run_script(rid: str, data_yaml: Path, out: Path, epochs: int, imgsz: int, time_hours: float | None,
+def _run_script(rid: str, data_yaml: Path, out: Path, epochs: int, imgsz: int, patience: int,
                 timeout: int, log_name: str) -> tuple[int | None, str]:
     d = run_dir(rid)
     cmd = [sys.executable, "-I", SCRIPT, "--data", str(data_yaml), "--out", str(out), "--epochs", str(epochs),
-           "--imgsz", str(imgsz)] + (["--time-hours", f"{time_hours:.4f}"] if time_hours else [])
+           "--imgsz", str(imgsz), "--patience", str(patience)]
     log = d / log_name
     try:
         with log.open("w", encoding="utf-8") as f:
@@ -195,7 +199,7 @@ def _smoke(args: dict, ctx: harness.RunContext) -> harness.ToolResult:
     d = run_dir(ctx.run_id)
     data_yaml = _smoke_dataset(ctx.project_id, d / "smoke_data")
     out = d / f"smoke_out_{attempts + 1}"
-    code, log = _run_script(ctx.run_id, data_yaml, out, epochs=1, imgsz=320, time_hours=None,
+    code, log = _run_script(ctx.run_id, data_yaml, out, epochs=1, imgsz=320, patience=1,
                             timeout=SMOKE_TIMEOUT_S, log_name=f"smoke_{attempts + 1}.log")
     ctx.state["last_log"] = f"smoke_{attempts + 1}.log"
     tail = "\n".join(log.splitlines()[-40:])
@@ -235,10 +239,12 @@ def _request_approval(args: dict, ctx: harness.RunContext) -> harness.ToolResult
         return harness.ToolResult(text="The current code has not passed a smoke test.", is_error=True)
     code = (run_dir(ctx.run_id) / SCRIPT).read_text(encoding="utf-8")
     ctx.state["plan"] = {"epochs": int(args["epochs"]), "imgsz": int(args["imgsz"]),
-                         "time_budget_min": float(args["time_budget_min"])}
+                         "patience": max(1, int(args["patience"])),
+                         "max_hours": max(0.1, min(MAX_TRAIN_HOURS, float(args["max_hours"])))}
     return harness.ToolResult(text="Waiting for the human.", gate={
-        "title": f"Approve full training with agent-written code ({args['epochs']} epochs max, imgsz {args['imgsz']}, "
-                 f"{args['time_budget_min']} min budget)",
+        "title": f"Approve full training with agent-written code (up to {args['epochs']} epochs, stops after "
+                 f"{args['patience']} epochs without improvement, imgsz {args['imgsz']}, safety limit "
+                 f"{args['max_hours']} h)",
         "detail": args["rationale"], "code": code, "path": SCRIPT})
 
 
@@ -275,7 +281,8 @@ TOOLS = [
                  _schema({"last_lines": {"type": "integer"}}), _read_log),
     harness.Tool("request_approval", "Ask the human to approve the code and the full-run plan.",
                  _schema({"epochs": {"type": "integer"}, "imgsz": {"type": "integer"},
-                          "time_budget_min": {"type": "number"}, "rationale": {"type": "string"}}), _request_approval),
+                          "patience": {"type": "integer"}, "max_hours": {"type": "number"},
+                          "rationale": {"type": "string"}}), _request_approval),
     harness.Tool("start_full_training", "Start the approved full training run in the background.", _schema({}),
                  _start_full),
     harness.Tool("finish", "End with a short summary for the human.", _schema({"summary": {"type": "string"}}), _finish),
@@ -290,7 +297,8 @@ def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
                              goal="Write, smoke-test and hand over a YOLO training + ONNX export script")
     p = service.get_project(pid)
     first = (f"Project task: {p['prompt']}\nClasses: {[o['name'] for o in (p['spec'] or {}).get('objects', [])]}\n"
-             "Full-run CPU budget: at most 15 minutes of training. Build, test and hand over the training script.")
+             "The full run trains until validation stops improving (early stopping), not for a fixed time. "
+             "Build, test and hand over the training script.")
     return spec, first
 
 
@@ -300,17 +308,18 @@ def _job_train_agent(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     ds = _latest_dataset(pid)
     data_yaml = service.dataset_dir(pid, ds["version"]) / "data.yaml"
     out = run_dir(rid) / "full_out"
-    budget = float(params.get("time_budget_min") or 15)
-    ctx.progress(0, 1, f"Agent-written training: up to {budget:.0f} min on CPU")
+    max_hours = float(params.get("max_hours") or MAX_TRAIN_HOURS)
+    patience = int(params.get("patience") or 25)
+    ctx.progress(0, 1, f"Agent-written training: until validation stops improving (safety limit {max_hours:g} h)")
     code, log = _run_script(rid, data_yaml, out, epochs=int(params["epochs"]), imgsz=int(params["imgsz"]),
-                            time_hours=budget / 60, timeout=int(budget * 60 + 600), log_name="full.log")
+                            patience=patience, timeout=int(max_hours * 3600 + 600), log_name="full.log")
     if code != 0:
         raise RuntimeError(f"Agent training failed (exit {code}): " + "\n".join(log.splitlines()[-8:]))
     result = json.loads((out / "result.json").read_text(encoding="utf-8"))
     classes = [o["name"] for o in (service.get_project(pid)["spec"] or {}).get("objects", [])]
     meta = {**result, "dataset_version": ds["version"], "classes": classes, "base_weights": "yolo11n.pt",
             "ultralytics_version": "agent script", "trained_by": "ml_engineer agent", "agent_run": rid,
-            "time_budget_min": budget, "engineer_plan": None}
+            "max_hours": max_hours, "patience": patience, "engineer_plan": None}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                db.new_id("run"), pid, "train", db.dumps(meta), db.now())
     harness._log(rid, "system", f"Full training finished: metrics {result['metrics']}")

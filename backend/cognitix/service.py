@@ -8,7 +8,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import BinaryIO
 
-from . import agents, config, db, events, export, jobs, llm, tracking, video, zeroshot
+from . import agents, config, db, events, export, jobs, llm, media_import, tracking, video, zeroshot
 
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
@@ -142,7 +142,7 @@ def _next_action(stage: str, counts: dict, has_video: bool, has_spec: bool) -> s
     if not has_spec:
         return "Describe the task"
     if not has_video:
-        return "Upload a video"
+        return "Upload a video or photos"
     if counts["frames_proposed"] == 0 and counts["frames_validated"] == 0:
         return "Get Claude proposals"
     if counts["objects_proposed"] > 0:
@@ -170,6 +170,7 @@ def get_project(pid: str) -> dict:
         "rule": db.loads(row["rule_json"]) or default_rule(spec),
         "rule_version": row["rule_version"],
         "video": vid,
+        "media_kind": (vid or {}).get("kind", "video"),
         "cuts": db.loads(row["cuts_json"]) or [],
         "budget_limit_usd": row["budget_limit_usd"],
         "spent_usd": round(llm.spent_by_project(pid), 4),
@@ -265,7 +266,7 @@ def run_planner(pid: str) -> dict:
     first = db.one("SELECT path FROM frames WHERE project_id=? ORDER BY t LIMIT 1", pid)
     jpeg = video.jpeg_for_model(Path(first["path"]), 768) if first else None
     spec, result = agents.plan(pid, row["prompt"], jpeg)
-    spec = clean_spec(spec)
+    spec = clean_spec(_keep_imported_classes(pid, row, spec))
     fields: dict[str, object] = {
         "spec_json": db.dumps(spec),
         "spec_version": row["spec_version"] + 1,
@@ -275,6 +276,15 @@ def run_planner(pid: str) -> dict:
         fields["rule_json"] = db.dumps(default_rule(spec))
     _touch(pid, **fields)
     return {"project": get_project(pid), "cost_usd": result.cost_usd}
+
+
+def _keep_imported_classes(pid: str, row, spec: dict) -> dict:
+    """A re-plan must not drop classes that imported dataset labels use: their boxes would lose their class."""
+    used = [r["cls"] for r in db.all_rows("SELECT DISTINCT cls FROM objects WHERE project_id=? AND source='import'", pid)]
+    have = {o["name"] for o in spec.get("objects", [])}
+    old = {o["name"]: o for o in (db.loads(row["spec_json"]) or {}).get("objects", [])}
+    extra = [old.get(c) or {"name": c, "label_ru": c, "description": "", "prompts": []} for c in used if c not in have]
+    return {**spec, "objects": [*spec.get("objects", []), *extra]} if extra else spec
 
 
 def update_spec(pid: str, spec: dict) -> dict:
@@ -291,6 +301,149 @@ def update_spec(pid: str, spec: dict) -> dict:
     db.execute("UPDATE frames SET prelabeled=0 WHERE project_id=? AND status='pending'", pid)
     _record(pid, "spec", pid, "edit_spec", db.loads(row["spec_json"]), spec)
     return get_project(pid)
+
+
+# ---------- photos and datasets ----------
+
+def _reset_media(pid: str) -> None:
+    """New media invalidates frames, proposals, tracks and runs of the old one."""
+    for table in ("objects", "frames", "runs", "events"):
+        db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
+    db.execute("UPDATE revisions SET undone=1 WHERE project_id=? AND target IN ('object','frame')", pid)
+    shutil.rmtree(project_dir(pid) / "frames", ignore_errors=True)
+
+
+def save_photos(pid: str, files: list[tuple[str, BinaryIO]], *, labels_reviewed: bool = True) -> dict:
+    """Photos (several images) or one .zip with photos and optional YOLO / COCO labels become the project's frames."""
+    _project_row(pid)
+    if not files:
+        raise Invalid("Choose photos or a .zip archive.")
+    d = project_dir(pid)
+    d.mkdir(parents=True, exist_ok=True)
+    dst = d / "photos.zip"
+    tmp = d / "photos.zip.part"
+    size = 0
+
+    def guard(n: int) -> None:
+        if n > config.MAX_PHOTOS_UPLOAD_BYTES:
+            tmp.unlink(missing_ok=True)
+            raise Invalid("The upload is larger than 3 GB.")
+
+    single_zip = len(files) == 1 and Path(files[0][0] or "").suffix.lower() == ".zip"
+    if single_zip:
+        with tmp.open("wb") as out:
+            while chunk := files[0][1].read(1024 * 1024):
+                size += len(chunk)
+                guard(size)
+                out.write(chunk)
+        name = Path(files[0][0]).name
+    else:  # loose images are packed into one archive so both paths share the same reader
+        import zipfile
+
+        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_STORED) as zf:
+            for i, (fname, stream) in enumerate(files):
+                ext = Path(fname or "").suffix.lower()
+                if ext not in media_import.IMAGE_EXT:
+                    continue
+                data = stream.read(media_import.MAX_IMAGE_BYTES + 1)
+                if len(data) > media_import.MAX_IMAGE_BYTES:
+                    raise Invalid(f"{Path(fname).name} is larger than 40 MB.")
+                size += len(data)
+                guard(size)
+                zf.writestr(f"{i:05d}_{media_import.class_id(Path(fname).stem)}{ext}", data)
+        name = f"{len(files)} photos"
+    if size == 0:
+        tmp.unlink(missing_ok=True)
+        raise Invalid("The upload is empty.")
+    tmp.replace(dst)
+    _reset_media(pid)
+    _touch(pid, video_json=db.dumps({"status": "processing", "kind": "images", "filename": name, "size": size,
+                                     "path": str(dst)}), is_demo=0)
+    return jobs.start(pid, "photos", {"labels_reviewed": bool(labels_reviewed)})
+
+
+@jobs.register("photos")
+def _job_photos(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
+    row = _project_row(pid)
+    media = db.loads(row["video_json"]) or {}
+    src = Path(media["path"])
+    ctx.progress(0, 1, "Reading the archive")
+    try:
+        plan = media_import.read_zip(src)
+    except media_import.ImportError_ as e:
+        media.update(status="error", error=str(e))
+        _touch(pid, video_json=db.dumps(media))
+        raise Invalid(str(e)) from e
+    reviewed = bool(params.get("labels_reviewed", True)) and plan.label_format is not None
+    classes = _merge_dataset_classes(pid, plan.class_names) if plan.class_names else {}
+    total, boxes, skipped = len(plan.images), 0, 0
+    out_dir = project_dir(pid) / "frames"
+    ts = db.now()
+    for i, (im, data) in enumerate(media_import.iter_image_bytes(src, plan)):
+        try:
+            img = media_import.decode_image(data)
+        except media_import.ImportError_:
+            skipped += 1
+            continue
+        path = out_dir / f"{i:06d}.jpg"
+        sha = video.save_jpeg(img, path)
+        h, w = img.shape[:2]
+        fid = db.new_id("frm")
+        status = "validated" if reviewed else ("proposed" if im.boxes else "pending")
+        db.execute(
+            "INSERT INTO frames(id, project_id, frame_no, t, path, sha, width, height, status, note, prelabeled) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            fid, pid, i, float(i), str(path), sha, w, h, status, im.name[-200:], 1 if im.boxes else 0,
+        )
+        for cls, box in im.boxes:
+            if cls not in classes:
+                continue
+            db.execute(
+                "INSERT INTO objects(id, project_id, frame_id, cls, box_json, original_box_json, source, state, "
+                "confidence, note, provenance_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                db.new_id("obj"), pid, fid, classes[cls], db.dumps(box), db.dumps(box), "import",
+                "accepted" if reviewed else "proposed", None, None,
+                db.dumps({"agent": "import", "format": plan.label_format, "file": im.name[-200:],
+                          "class": cls, "frame_no": i, "t": float(i), "at": ts}),
+                ts, ts,
+            )
+            boxes += 1
+        if i % 10 == 0 or i == total - 1:
+            ctx.progress(i + 1, total, f"Saving photos: {i + 1} of {total}")
+    info = {"images": total - skipped, "skipped": skipped, "label_format": plan.label_format,
+            "imported_boxes": boxes, "labels_reviewed": reviewed, "classes": sorted(set(classes.values()))}
+    media.update(status="ready", info=info)
+    _touch(pid, video_json=db.dumps(media), stage="validate" if reviewed else "discover")
+    return info
+
+
+def _merge_dataset_classes(pid: str, names: list[str]) -> dict[str, str]:
+    """Add the dataset's classes to the spec (creating a spec if there is none). Returns dataset name -> class id."""
+    row = _project_row(pid)
+    spec = db.loads(row["spec_json"]) or {"title": row["name"] or "Imported dataset", "objects": [], "event": None,
+                                          "expected_output": "", "question": None, "assumptions": []}
+    have = {o["name"] for o in spec["objects"]}
+    mapping: dict[str, str] = {}
+    for n in names:
+        cid = media_import.class_id(n)
+        mapping[n] = cid
+        if cid not in have and len(spec["objects"]) < 20:
+            spec["objects"].append({"name": cid, "label_ru": n[:60], "description": "", "prompts": []})
+            have.add(cid)
+    spec = clean_spec(spec)
+    kept = {o["name"] for o in spec["objects"]}
+    _touch(pid, spec_json=db.dumps(spec), spec_version=row["spec_version"] + (0 if row["spec_json"] else 1))
+    return {n: c for n, c in mapping.items() if c in kept}
+
+
+def media_kind(pid: str) -> str:
+    return (db.loads(_project_row(pid)["video_json"]) or {}).get("kind", "video")
+
+
+def _require_media(pid: str) -> None:
+    media = db.loads(_project_row(pid)["video_json"]) or {}
+    if media.get("status") != "ready":
+        raise Invalid("Upload a video or photos first.")
 
 
 # ---------- video ----------
@@ -315,11 +468,7 @@ def save_upload(pid: str, filename: str, stream: BinaryIO, *, demo: bool = False
     if size == 0:
         dst.unlink(missing_ok=True)
         raise Invalid("The file is empty.")
-    # A new video invalidates frames, proposals and tracks of the old one.
-    for table in ("objects", "frames", "runs", "events"):
-        db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
-    db.execute("UPDATE revisions SET undone=1 WHERE project_id=? AND target IN ('object','frame')", pid)
-    shutil.rmtree(d / "frames", ignore_errors=True)
+    _reset_media(pid)
     _touch(pid, video_json=db.dumps({"status": "processing", "filename": Path(filename).name, "size": size,
                                      "path": str(dst)}), is_demo=1 if demo else 0)
     return jobs.start(pid, "ingest", {"keyframes": 16})
@@ -369,6 +518,8 @@ def _insert_frame(pid: str, src: Path, frame_no: int, fps: float, note: str | No
 
 def _video_info(pid: str) -> tuple[Path, dict]:
     vid = db.loads(_project_row(pid)["video_json"]) or {}
+    if vid.get("kind") == "images":
+        raise Invalid("This step needs a video; this project is made of photos.")
     if vid.get("status") != "ready":
         raise Invalid("Upload a video first.")
     return Path(vid["path"]), vid["info"]
@@ -521,7 +672,7 @@ def start_prelabel(pid: str) -> dict:
     spec = _project_row(pid)["spec_json"]
     if not db.loads(spec):
         raise Invalid("Describe the task first: the detector needs the object names.")
-    _video_info(pid)
+    _require_media(pid)
     if not zeroshot.available():
         raise Invalid("The local detector needs the ML extras (pip install -r backend/requirements-ml.txt).")
     return jobs.start(pid, "prelabel", {})
@@ -568,7 +719,7 @@ def _store_detector_proposals(pid: str, fr, dets: list, spec_version: int) -> No
 
 def start_labeling(pid: str) -> dict:
     _classes(pid)
-    _video_info(pid)
+    _require_media(pid)
     return jobs.start(pid, "label", {})
 
 

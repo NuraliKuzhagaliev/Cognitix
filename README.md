@@ -165,7 +165,7 @@ loop on the Messages API. Developer details: [docs/agents.md](docs/agents.md).
 | Agent | Tools | Human approves |
 |---|---|---|
 | **Label auditor** (effort `high`) | `view_frames` (≤6 frames, boxes drawn and numbered, zone overlaid), `flag_frame`, `propose_box_fix`, `check_events` (zone rule on cached tracks), `finish` | Every finding. The agent cannot edit labels; findings mark the frame disputed and wait in Validate for *apply* / *dismiss*. |
-| **ML engineer** (effort `xhigh`) | `inspect_dataset`, `read_interface` (script contract + reference trainer), `write_code`, `run_smoke_test` (≤4: 1 epoch, imgsz 320, 8+4 images, ONNX loaded by the Cognitix runtime), `read_log`, `request_approval`, `start_full_training`, `finish` | The code and the full-run plan (epochs, imgsz, time budget) before full training. `start_full_training` refuses without an `APPROVED` decision. |
+| **ML engineer** (effort `xhigh`) | `inspect_dataset`, `read_interface` (script contract + reference trainer), `write_code`, `run_smoke_test` (≤4: 1 epoch, imgsz 320, 8+4 images, ONNX loaded by the Cognitix runtime), `read_log`, `request_approval`, `start_full_training`, `finish` | The code and the full-run plan (epoch ceiling, early-stopping patience, imgsz, safety time limit) before full training. `start_full_training` refuses without an `APPROVED` decision. |
 
 **Honest note on running agent-written code.** The ML agent's script runs in a separate process with a timeout,
 after a static check of imports and calls, with every `*KEY*` / `*TOKEN*` / `*SECRET*` / `ANTHROPIC*` variable
@@ -244,7 +244,7 @@ Type check: `npm --prefix web run typecheck`.
 6. Agents → run the label auditor: watch it plan, look at frames and file findings; open Validate to apply or dismiss them.
 7. Improve → **Build tracks and find events** → 2 events (00:03.68, 00:15.84) for the moving forklift, none for the parked one.
    Move a zone corner → events are re-checked instantly, no retraining.
-8. Train → **Train locally** (100 epochs ≈ 4–6 min on CPU); Deploy → **Build package and measure** → latency measured
+8. Train → **Train locally** (runs until validation stops improving, a few minutes on CPU for this project); Deploy → **Build package and measure** → latency measured
    on this CPU and an offline run of the package on the demo video.
 
 ### B. Real clips (after step 5 of the run section)
@@ -255,7 +255,7 @@ Type check: `npm --prefix web run typecheck`.
 3. Draw the zone on a frame when Claude asks for it (or in Improve → **Zone**).
 4. Discover: set the frame count to 72 → **Pick again**, check the frame count and cost estimate, set a
    spend limit, run Claude labeling.
-5. Validate the proposals (accept / fix / reject / add), build the dataset, Train with a 15-minute time budget,
+5. Validate the proposals (accept / fix / reject / add), build the dataset, Train (runs until validation stops improving),
    Deploy → build the package.
 6. Run the model on the test-only clips and look at the saved frames:
    `.\.venv\Scripts\python scripts/eval_clips.py <project_id> data/external/safety-clips/3_te1.mp4 data/external/safety-clips/7_te1.mp4 data/external/safety-clips/0_te1.mp4 data/external/safety-clips/4_te1.mp4`
@@ -319,6 +319,8 @@ web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
   llm.py          role -> key slot (1..3), spend from API usage, per-key / shared-pool / per-project limits, cache
   jobs.py         background jobs with progress in SQLite; "interrupted" after a crash, resumable
   video.py        probe, H.264 preview, diverse keyframe selection
+  media_import.py photos and YOLO / COCO .zip datasets: read in memory, never extracted by name; size, count and ratio caps
+  zeroshot.py     free local open-vocabulary detector (YOLOE) for pre-labeling
   tracking.py     tracks from verified boxes (OpenCV MIL), cached per run
   events.py       zone-entry rule, pure Python, shipped inside the edge package too
   export.py       YOLO / COCO / manifest

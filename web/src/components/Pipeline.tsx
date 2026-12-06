@@ -41,7 +41,6 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
   const [st, setSt] = useState<PipelineStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [minutes, setMinutes] = useState("15");
 
   const load = useCallback(async () => {
     try {
@@ -68,9 +67,7 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      const m = Math.max(1, Math.min(60, Math.round(Number(minutes)) || 15));
-      setMinutes(String(m));
-      await api.runPipeline(pid, { approved_usd: approved, train_minutes: m });
+      await api.runPipeline(pid, { approved_usd: approved });
       await ws.refreshJobs();
       await load();
     } catch (e) {
@@ -168,17 +165,9 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
     return (
       <div className="row wrap">
         {trainPending && (
-          <label className="row faint" style={{ gap: 6, fontSize: 13 }}>
-            {t("pl.trainMinutes")}
-            <input
-              type="number"
-              min={1}
-              max={60}
-              value={minutes}
-              onChange={(e) => setMinutes(e.target.value)}
-              style={{ width: 64 }}
-            />
-          </label>
+          <span className="faint" style={{ fontSize: 13, maxWidth: 420 }}>
+            {t("pl.trainNote")}
+          </span>
         )}
         <div className="spacer" />
         <button className="btn primary" disabled={busy} onClick={() => void run(cost > 0 ? cost : undefined)}>

@@ -1,6 +1,6 @@
 import { ArrowRight, Cpu, Sparkles } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, api, timecode, usd } from "../api";
+import { ApiError, api, frameLabel, usd } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { isActive } from "../hooks";
@@ -103,7 +103,7 @@ export function Discover() {
           <p className="muted" style={{ margin: 0 }}>
             {s("discover.intro")}
           </p>
-          {p.counts.frames_proposed + p.counts.frames_validated === 0 && (
+          {p.media_kind !== "images" && p.counts.frames_proposed + p.counts.frames_validated === 0 && (
             <div className="row wrap">
               <label className="row" style={{ gap: 8 }}>
                 <span className="muted">{s("discover.howMany")}</span>
@@ -121,7 +121,7 @@ export function Discover() {
               <figure key={f.id}>
                 <img src={f.url} alt={s("discover.frameAlt", { n: f.frame_no })} loading="lazy" />
                 <figcaption>
-                  <span className="mono">{timecode(f.t)}</span>
+                  <span className="mono">{frameLabel(f, p.media_kind)}</span>
                   <span className={`pill ${f.status === "validated" ? "ok" : f.disputed ? "warn" : ""}`} style={{ fontSize: 11 }}>
                     {f.status === "pending" ? s("discover.pending") : f.status === "validated" ? s("discover.validated") : f.disputed ? s("discover.disputed") : s("discover.proposed")}
                   </span>

@@ -4,6 +4,7 @@ fastapi==0.165.0
 uvicorn[standard]==0.55.0
 python-multipart==0.0.34
 python-dotenv==1.2.4
+PyYAML==6.0.4
 pydantic==2.14.4
 numpy==2.5.5
 opencv-python-headless==5.1.0.95

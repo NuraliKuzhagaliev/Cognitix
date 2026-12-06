@@ -1,6 +1,6 @@
 import { Flag, Play, RotateCcw, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, api, timecode } from "../api";
+import { ApiError, api, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { RuleEditor, ZoneEditor } from "../components/ZoneRule";
@@ -23,7 +23,7 @@ export function Improve() {
   const [recheck, setRecheck] = useState<string | null>(null);
   const video = useRef<HTMLVideoElement>(null);
   const track = ws.latestJob("track");
-  const duration = p.video?.info?.duration_s ?? 1;
+  const duration = videoInfo(p.video)?.duration_s ?? 1;
 
   const loadEvents = useCallback(() => api.events(p.id).then(setEvents).catch((e: ApiError) => setError(e.message)), [p.id]);
   useEffect(() => {

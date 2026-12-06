@@ -322,3 +322,19 @@ def test_train_export_benchmark_package_end_to_end() -> None:
     }
     (work / "smoke_result.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print(json.dumps(summary, indent=2))
+
+
+def test_training_safety_limit_stops_after_the_current_epoch() -> None:
+    """The hour limit is a safety net, not the stopping rule: it only flips the trainer's stop flag between epochs."""
+    import time
+    from types import SimpleNamespace
+
+    from cognitix.ml import train
+
+    state: dict = {"stop_reason": None}
+    trainer = SimpleNamespace(stop=False)
+    train._cap_callback(1.0, time.perf_counter(), state)(trainer)
+    assert trainer.stop is False and state["stop_reason"] is None
+    train._cap_callback(1.0, time.perf_counter() - 3601, state)(trainer)
+    assert trainer.stop is True and state["stop_reason"] == "time_cap"
+    assert train.default_device() in ("cpu", "0")

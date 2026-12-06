@@ -23,10 +23,13 @@ def _run(client: TestClient, pid: str, **body: object) -> dict:  # noqa: F811
 
 
 def _stub_training(monkeypatch) -> None:
-    def fake_train(pid: str, epochs: int, use_engineer: bool, minutes: float | None) -> None:
+    def fake_train(pid: str, epochs: int | None = None, use_engineer: bool = False, max_hours: float | None = None,
+                   patience: int | None = None) -> None:
+        assert epochs is None and patience is None, "the pipeline relies on the convergence defaults"
         version = ml_service._latest_dataset(pid)["version"]
         db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
-                   db.new_id("run"), pid, "train", db.dumps({"dataset_version": version, "minutes": minutes}), db.now())
+                   db.new_id("run"), pid, "train", db.dumps({"dataset_version": version, "max_hours": max_hours}),
+                   db.now())
 
     def fake_package(pid: str) -> None:
         train_id, _ = ml_service._latest_train(pid)
@@ -81,7 +84,7 @@ def test_pipeline_stops_at_each_gate_and_finishes(client: TestClient, monkeypatc
             client.post(f"/api/projects/{pid}/frames/{f['id']}/reviewed")
 
     # 5. Dataset, tracks/events, training and the package run without stopping.
-    r = _run(client, pid, train_minutes=5)
+    r = _run(client, pid, max_train_hours=2)
     assert r["stopped_at"] is None and r["ran"] == ["dataset", "events", "train", "package"]
     st = client.get(f"/api/projects/{pid}/pipeline").json()
     assert st["done"] and all(s["status"] == "done" for s in st["steps"])
@@ -97,4 +100,4 @@ def test_pipeline_stops_at_each_gate_and_finishes(client: TestClient, monkeypatc
 
 def test_pipeline_status_unknown_project(client: TestClient) -> None:  # noqa: F811
     assert client.get("/api/projects/nope/pipeline").status_code == 404
-    assert pipeline.DEFAULT_TRAIN_MINUTES > 0
+    assert ml_service.TRAIN_PATIENCE < ml_service.TRAIN_EPOCHS_MAX and ml_service.TRAIN_MAX_HOURS > 1

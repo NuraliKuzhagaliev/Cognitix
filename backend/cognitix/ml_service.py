@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from . import agents, config, db, jobs, llm, service
@@ -26,13 +27,24 @@ def training_status(pid: str) -> dict:
     }
 
 
-def start_training(pid: str, epochs: int, use_engineer: bool, time_budget_min: float | None = None) -> dict:
+# Train until validation stops improving: the epoch count is a ceiling, `patience` epochs without a better validation
+# score end the run, and the hour limit only catches a run that goes far beyond any expected length. Small projects
+# finish in minutes, a 1000-photo set in a few hours on a laptop CPU, much faster on a GPU.
+TRAIN_EPOCHS_MAX = 150
+TRAIN_PATIENCE = 25
+TRAIN_MAX_HOURS = 12.0
+
+
+def start_training(pid: str, epochs: int | None = None, use_engineer: bool = False, max_hours: float | None = None,
+                   patience: int | None = None) -> dict:
     ds = _latest_dataset(pid)
     if ds["stats"].get("boxes", 0) < 1:
         raise service.Invalid("The dataset has no boxes.")
-    return jobs.start(pid, "train", {"dataset_version": ds["version"], "epochs": max(1, min(200, int(epochs))),
+    return jobs.start(pid, "train", {"dataset_version": ds["version"],
+                                     "epochs": max(1, min(300, int(epochs or TRAIN_EPOCHS_MAX))),
+                                     "patience": max(1, min(100, int(patience or TRAIN_PATIENCE))),
                                      "use_engineer": bool(use_engineer),
-                                     "time_budget_min": time_budget_min})
+                                     "max_hours": float(max_hours or TRAIN_MAX_HOURS)})
 
 
 @jobs.register("train")
@@ -52,30 +64,40 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
             plan = {"error": str(e)}
         if plan and plan.get("architecture") not in (None, "yolo"):
             raise service.Invalid("This version supports detection (YOLO) only.")
-    run_dir = service.project_dir(pid) / "train" / f"ds{version}-{db.new_id('r')}"
-    ctx.progress(0, epochs, "Training YOLO on CPU (the first run downloads yolo11n.pt)")
+    # One folder per job: a resumed job (after a crash or restart) continues from the last checkpoint in it.
+    run_dir = service.project_dir(pid) / "train" / f"ds{version}-{ctx.job_id}"
+    device = train.default_device()
+    patience = int(params.get("patience") or TRAIN_PATIENCE)
+    max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
+    where = "GPU" if device != "cpu" else "CPU"
+    ctx.progress(0, epochs, f"Training YOLO on {where} until validation stops improving")
+    started = time.monotonic()
 
     def on_epoch(p: dict) -> None:
         m = p.get("metrics", {})
-        ctx.progress(int(p["epoch"]), int(p["epochs"]), f"Epoch {p['epoch']} of {p['epochs']}",
-                     map50=m.get("metrics/mAP50(B)"))
+        n = int(p["epoch"])
+        per_epoch = (time.monotonic() - started) / max(1, n)
+        ctx.progress(n, int(p["epochs"]),
+                     f"Epoch {n} (up to {p['epochs']}; stops after {patience} epochs without improvement)",
+                     map50=m.get("metrics/mAP50(B)"), epoch_s=round(per_epoch, 1),
+                     eta_max_s=round(per_epoch * (int(p["epochs"]) - n)))
 
     weights_dir = config.DATA_DIR / "weights"
     weights_dir.mkdir(parents=True, exist_ok=True)
     base = weights_dir / "yolo11n.pt"
-    budget = params.get("time_budget_min")
-    result = train.train_yolo(ds_dir, run_dir, epochs=epochs, imgsz=imgsz,
+    result = train.train_yolo(ds_dir, run_dir, epochs=epochs, patience=patience, imgsz=imgsz, device=device,
                               base_weights=str(base) if base.exists() else "yolo11n.pt", progress=on_epoch,
-                              time_hours=float(budget) / 60 if budget else None)
+                              max_hours=max_hours)
     downloaded = Path("yolo11n.pt")
     if not base.exists() and downloaded.exists():
         downloaded.replace(base)
-    meta = {**result, "dataset_version": version, "time_budget_min": budget, "engineer_plan": plan, "classes": _classes(pid)}
+    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": plan, "classes": _classes(pid)}
     rid = db.new_id("run")
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "train", db.dumps(meta), db.now())
     service.update_project(pid, stage="deploy")
-    return {"run_id": rid, **{k: meta[k] for k in ("metrics", "epochs", "duration_s", "device", "dataset_version")}}
+    return {"run_id": rid, **{k: meta[k] for k in ("metrics", "epochs", "best_epoch", "stop_reason", "duration_s", "device",
+                                                  "dataset_version")}}
 
 
 def _classes(pid: str) -> list[str]:
@@ -93,7 +115,7 @@ def _latest_train(pid: str) -> tuple[str, dict]:
 def start_package(pid: str) -> dict:
     _latest_train(pid)
     project = service.get_project(pid)
-    if not project["zone"]:
+    if not project["zone"] and project["media_kind"] == "video":
         raise service.Invalid("Draw the zone on a frame first: it is part of the rules package.")
     return jobs.start(pid, "package", {})
 
@@ -104,7 +126,9 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
 
     train_id, meta = _latest_train(pid)
     project = service.get_project(pid)
-    src, _info = service._video_info(pid)
+    photos = project["media_kind"] == "images"
+    src = None if photos else service._video_info(pid)[0]
+    images = [Path(r["path"]) for r in db.all_rows("SELECT path FROM frames WHERE project_id=? ORDER BY frame_no", pid)]
     n = db.one("SELECT COUNT(*) n FROM runs WHERE project_id=? AND kind='package'", pid)["n"] + 1
     version = f"{n}.0.0"
     ctx.progress(0, 3, "Building the package: model, preprocessing, classes, rules")
@@ -112,17 +136,24 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     train_meta = {k: meta.get(k) for k in ("metrics", "epochs", "imgsz", "ultralytics_version", "duration_s")}
     train_meta["base_weights"] = Path(str(meta.get("base_weights", ""))).name  # no local paths in the package
     pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
-                                imgsz=int(meta["imgsz"]), zone=project["zone"], rule=project["rule"],
+                                imgsz=int(meta["imgsz"]), zone=None if photos else project["zone"],
+                                rule=None if photos else project["rule"],
                                 dataset_version=str(meta["dataset_version"]), train_meta=train_meta)
-    ctx.progress(1, 3, "Measuring latency on this CPU (150 frames of the project video)")
-    bench = runtime.benchmark(Path(meta["onnx"]), meta["classes"], src, imgsz=int(meta["imgsz"]), max_frames=150)
-    ctx.progress(2, 3, "Running the package: detector → tracker → zone rule")
-    run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rule=project["rule"],
-                            imgsz=int(meta["imgsz"]), max_frames=None)
+    ctx.progress(1, 3, f"Measuring latency on this CPU (150 {'photos' if photos else 'frames of the project video'})")
+    bench = runtime.benchmark(Path(meta["onnx"]), meta["classes"], src, imgsz=int(meta["imgsz"]), max_frames=150,
+                              images=images if photos else None)
+    if photos:
+        ctx.progress(2, 3, "Running the package on the project photos: detections per image")
+        run = runtime.run_images(Path(meta["onnx"]), meta["classes"], images, imgsz=int(meta["imgsz"]))
+        edge_run = {"events": [], "frames": run["images"], "detections": run["counts"], "latency": run["latency"]}
+    else:
+        ctx.progress(2, 3, "Running the package: detector → tracker → zone rule")
+        run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rule=project["rule"],
+                                imgsz=int(meta["imgsz"]), max_frames=None)
+        edge_run = {"events": run["events"], "frames": run["frames"], "latency": run["latency"]}
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
-              "benchmark": bench, "edge_run": {"events": run["events"], "frames": run["frames"],
-                                               "latency": run["latency"]},
+              "benchmark": bench, "edge_run": edge_run,
               "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())

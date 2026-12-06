@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Optional
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -34,6 +34,14 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost
 ALLOWED_ORIGINS = {"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000"} | {
     o.strip() for o in os.environ.get("COGNITIX_ALLOWED_ORIGINS", "").split(",") if o.strip()}
 MAX_REQUEST_BYTES = config.MAX_UPLOAD_BYTES + 10 * 1024 * 1024
+MAX_PHOTOS_REQUEST_BYTES = config.MAX_PHOTOS_UPLOAD_BYTES + 10 * 1024 * 1024
+
+
+def _request_cap(path: str) -> tuple[int, str]:
+    """Photo sets and dataset archives may be larger than a video clip; everything else keeps the video cap."""
+    if path.startswith("/api/projects/") and path.endswith("/photos"):
+        return MAX_PHOTOS_REQUEST_BYTES, "The upload is larger than 3 GB."
+    return MAX_REQUEST_BYTES, "The file is larger than 300 MB."
 
 
 @app.middleware("http")
@@ -42,8 +50,9 @@ async def guard_requests(request: Request, call_next):
     if request.method not in ("GET", "HEAD", "OPTIONS") and origin and origin not in ALLOWED_ORIGINS:
         return JSONResponse({"error": "forbidden_origin", "message": "Cross-site request rejected."}, status_code=403)
     length = request.headers.get("content-length")
-    if length and length.isdigit() and int(length) > MAX_REQUEST_BYTES:
-        return JSONResponse({"error": "too_large", "message": "The file is larger than 300 MB."}, status_code=413)
+    cap, message = _request_cap(request.url.path)
+    if length and length.isdigit() and int(length) > cap:
+        return JSONResponse({"error": "too_large", "message": message}, status_code=413)
     return await call_next(request)
 
 
@@ -135,15 +144,16 @@ class BillingIn(BaseModel):
 
 
 class TrainIn(BaseModel):
-    epochs: int = Field(100, ge=1, le=300)
+    epochs: Optional[int] = Field(None, ge=1, le=300)  # ceiling; training stops earlier when it stops improving
+    patience: Optional[int] = Field(None, ge=1, le=100)
     use_engineer: bool = True
-    time_budget_min: Optional[float] = Field(None, ge=1, le=60)
+    max_hours: Optional[float] = Field(None, gt=0, le=72)  # safety limit only
 
 
 class PipelineIn(BaseModel):
     # The labeling cost the user approved in the UI; the pipeline stops if the estimate is higher.
     approved_usd: Optional[float] = Field(None, ge=0, le=1000)
-    train_minutes: Optional[float] = Field(None, ge=1, le=60)
+    max_train_hours: Optional[float] = Field(None, gt=0, le=72)  # safety limit; training stops when it converges
 
 
 class CutsIn(BaseModel):
@@ -229,6 +239,12 @@ def put_spec(pid: str, spec: dict[str, Any]) -> dict:
 @app.post("/api/projects/{pid}/video")
 def upload(pid: str, file: UploadFile = File(...)) -> dict:
     return service.save_upload(pid, file.filename or "", file.file)
+
+
+@app.post("/api/projects/{pid}/photos")
+def upload_photos(pid: str, files: list[UploadFile] = File(...), labels_reviewed: bool = Form(True)) -> dict:
+    """Several photos, or one .zip with photos and optional YOLO / COCO labels."""
+    return service.save_photos(pid, [(f.filename or "", f.file) for f in files], labels_reviewed=labels_reviewed)
 
 
 @app.post("/api/projects/{pid}/demo-video")
@@ -419,7 +435,7 @@ def train_status(pid: str) -> dict:
 
 @app.post("/api/projects/{pid}/train")
 def train(pid: str, body: TrainIn) -> dict:
-    return ml_service.start_training(pid, body.epochs, body.use_engineer, body.time_budget_min)
+    return ml_service.start_training(pid, body.epochs, body.use_engineer, body.max_hours, body.patience)
 
 
 @app.get("/api/projects/{pid}/pipeline")
@@ -429,7 +445,7 @@ def pipeline_status(pid: str) -> dict:
 
 @app.post("/api/projects/{pid}/pipeline")
 def pipeline_run(pid: str, body: PipelineIn) -> dict:
-    return pipeline.start(pid, body.approved_usd, body.train_minutes)
+    return pipeline.start(pid, body.approved_usd, body.max_train_hours)
 
 
 @app.post("/api/projects/{pid}/package")

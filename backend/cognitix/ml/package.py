@@ -30,9 +30,10 @@ POSTPROCESSING = {
     "boxes": "x1, y1, x2, y2 normalised 0..1 in the original frame",
 }
 
-RUN_PY = '''"""Offline CPU runner: detector -> tracker -> zone-entry events.
+RUN_PY = '''"""Offline CPU runner: detector -> tracker -> zone-entry events on a video, or detections on a folder of images.
 
 Usage: python run.py --video in.mp4 [--out events.json] [--max-frames N]
+       python run.py --images photos/ [--out detections.json]
 """
 
 from __future__ import annotations
@@ -49,12 +50,27 @@ from cognitix_runtime.runtime import run_package_dir  # noqa: E402
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the Cognitix model package on a video (CPU).")
-    parser.add_argument("--video", required=True, help="input video file")
+    parser = argparse.ArgumentParser(description="Run the Cognitix model package on a video or images (CPU).")
+    src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--video", help="input video file")
+    src.add_argument("--images", help="folder with .jpg / .png images (detection only)")
     parser.add_argument("--out", help="write the full result as JSON to this file")
     parser.add_argument("--max-frames", type=int, default=None, help="stop after N frames")
     args = parser.parse_args()
 
+    if args.images:
+        if not Path(args.images).is_dir():
+            print(f"error: folder not found: {args.images}", file=sys.stderr)
+            return 2
+        result = run_package_dir(HERE, images_dir=args.images)
+        for r in result["results"]:
+            found = ", ".join(f"{d['cls']} {d['conf']:.2f}" for d in r["detections"]) or "nothing"
+            print(f"{r['image']}: {found}")
+        lat = result["latency"]
+        print(f"{result['images']} image(s), {result['counts']}; latency mean {lat['mean_ms']} ms on {lat['cpu_name']}")
+        if args.out:
+            Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return 0
     if not Path(args.video).is_file():
         print(f"error: video not found: {args.video}", file=sys.stderr)
         return 2
@@ -87,7 +103,8 @@ Contents
 
 Run (Python 3.10+, CPU only)
   pip install -r requirements.txt
-  python run.py --video in.mp4 --out events.json
+  python run.py --video in.mp4 --out events.json      (zone-entry events; video projects)
+  python run.py --images photos/ --out detections.json (detections per image)
 
 The runner prints every zone-entry event and the measured per-frame latency on this machine.
 """
@@ -127,8 +144,8 @@ def build_package(
     onnx_path: Path,
     classes: list[str],
     imgsz: int,
-    zone: dict[str, Any],
-    rule: dict[str, Any],
+    zone: dict[str, Any] | None,
+    rule: dict[str, Any] | None,
     dataset_version: str,
     train_meta: dict[str, Any],
 ) -> dict[str, Any]:
@@ -140,11 +157,12 @@ def build_package(
         raise ValueError("version must not be empty")
     if not classes:
         raise ValueError("classes must not be empty")
-    zone_from_dict(zone)  # validate before shipping
-    rule_from_dict(rule)
+    if zone:  # photo projects ship detection only, without a zone rule
+        zone_from_dict(zone)  # validate before shipping
+        rule_from_dict(rule or {})
 
     manifest = _manifest(version, onnx_path, list(classes), imgsz, dataset_version, train_meta)
-    rules = {"zone": zone, "rule": rule, "inference": {"conf": 0.25, "iou": 0.45}}
+    rules = {"zone": zone or None, "rule": rule if zone else None, "inference": {"conf": 0.25, "iou": 0.45}}
     text_files = {
         "manifest.json": json.dumps(manifest, indent=2),
         "rules.json": json.dumps(rules, indent=2),

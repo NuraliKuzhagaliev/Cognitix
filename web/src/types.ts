@@ -65,8 +65,29 @@ export interface VideoState {
   error?: string;
   preview?: boolean;
   source?: string;
-  info?: { width: number; height: number; fps: number; frame_count: number; duration_s: number };
+  kind?: "images";
+  info?: VideoInfo | PhotosInfo;
 }
+
+export interface VideoInfo {
+  width: number;
+  height: number;
+  fps: number;
+  frame_count: number;
+  duration_s: number;
+}
+
+/** What an imported photo set or dataset .zip contained. */
+export interface PhotosInfo {
+  images: number;
+  skipped: number;
+  label_format: "yolo" | "coco" | null;
+  imported_boxes: number;
+  labels_reviewed: boolean;
+  classes: string[];
+}
+
+export type MediaKind = "video" | "images";
 
 export interface Project {
   id: string;
@@ -80,6 +101,7 @@ export interface Project {
   rule: Rule;
   rule_version: number;
   video: VideoState | null;
+  media_kind: MediaKind;
   cuts: number[];
   budget_limit_usd: number | null;
   spent_usd: number;
@@ -148,7 +170,7 @@ export interface Frame {
 export interface Job {
   id: string;
   project_id: string;
-  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline" | "prelabel";
+  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline" | "prelabel" | "photos";
   status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
   progress: {
     done?: number;

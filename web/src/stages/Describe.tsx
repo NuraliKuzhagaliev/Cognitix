@@ -1,6 +1,6 @@
-import { ArrowRight, Bot, Loader2, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
+import { ArrowRight, Bot, Images, Loader2, Plus, RefreshCw, Trash2, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { ApiError, api, usd } from "../api";
+import { ApiError, MAX_LOOSE_PHOTOS, api, isVideoFile, photosInfo, usd, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { ZoneEditor } from "../components/ZoneRule";
@@ -19,6 +19,9 @@ export function Describe() {
   const [error, setError] = useState<string | null>(null);
   const [firstFrame, setFirstFrame] = useState<Frame | null>(null);
   const file = useRef<HTMLInputElement>(null);
+  const photos = useRef<HTMLInputElement>(null);
+  const [reviewed, setReviewed] = useState(true);
+  const isPhotos = p.media_kind === "images";
 
   useEffect(() => setSpec(p.spec), [p.spec]);
 
@@ -62,10 +65,18 @@ export function Describe() {
     }
   }
 
-  async function upload(f: File | undefined) {
-    if (!f) return;
+  async function upload(list: FileList | null) {
+    const all = Array.from(list ?? []);
+    if (!all.length) return;
+    setError(null);
     try {
-      await api.uploadVideo(p.id, f);
+      const video = all.find(isVideoFile);
+      if (!video && all.length > MAX_LOOSE_PHOTOS) {
+        setError(s("describe.tooMany"));
+        return;
+      }
+      if (video) await api.uploadVideo(p.id, video);
+      else await api.uploadPhotos(p.id, all, reviewed);
       await ws.refreshJobs();
       await ws.reload();
     } catch (e) {
@@ -73,9 +84,11 @@ export function Describe() {
     }
   }
 
-  const ingest = ws.latestJob("ingest");
+  const ingest = ws.latestJob(isPhotos ? "photos" : "ingest");
   const specDirty = JSON.stringify(spec) !== JSON.stringify(p.spec);
-  const needsZone = p.spec?.event?.type === "zone_entry";
+  const needsZone = !isPhotos && p.spec?.event?.type === "zone_entry";
+  const vInfo = videoInfo(p.video);
+  const pInfo = photosInfo(p.video);
 
   return (
     <div className="stack" style={{ gap: 18, maxWidth: 1100 }}>
@@ -91,15 +104,18 @@ export function Describe() {
           </div>
         </section>
         <section className="card card-pad stack">
-          <h2 className="section-title">{s("describe.video")}</h2>
+          <h2 className="section-title">{s("describe.media")}</h2>
           {!p.video && (
             <div className="stack">
               <p className="muted" style={{ margin: 0 }}>
-                {s("describe.noVideo")}
+                {s("describe.noMedia")}
               </p>
               <div className="row wrap">
                 <button className="btn primary" onClick={() => file.current?.click()}>
                   <Upload size={16} aria-hidden /> {s("describe.upload")}
+                </button>
+                <button className="btn" onClick={() => photos.current?.click()}>
+                  <Images size={16} aria-hidden /> {s("describe.uploadPhotos")}
                 </button>
                 <button className="btn" onClick={() => void api.demoVideo(p.id).then(() => ws.refreshJobs()).then(() => ws.reload())}>
                   {s("describe.demo")}
@@ -109,15 +125,29 @@ export function Describe() {
           )}
           {p.video?.status === "error" && (
             <div className="notice error stack">
-              <b>{s("describe.badVideo")}</b>
+              <b>{isPhotos ? s("describe.badPhotos") : s("describe.badVideo")}</b>
               <span>{p.video.error}</span>
-              <span className="muted">{s("describe.badVideoHint")}</span>
-              <div>
+              {!isPhotos && <span className="muted">{s("describe.badVideoHint")}</span>}
+              <div className="row wrap">
                 <button className="btn sm" onClick={() => file.current?.click()}>
                   {s("describe.uploadOther")}
                 </button>
+                <button className="btn sm" onClick={() => photos.current?.click()}>
+                  {s("describe.uploadPhotos")}
+                </button>
               </div>
             </div>
+          )}
+          {(!p.video || p.video.status === "error") && (
+            <label className="row" style={{ gap: 8, alignItems: "flex-start", fontSize: 14 }}>
+              <input type="checkbox" checked={reviewed} onChange={(e) => setReviewed(e.target.checked)} style={{ marginTop: 3 }} />
+              <span>
+                {s("describe.reviewed")}
+                <span className="faint" style={{ display: "block", fontSize: 13 }}>
+                  {s("describe.reviewedHint")}
+                </span>
+              </span>
+            </label>
           )}
           {p.video && p.video.status !== "error" && (
             <dl className="kv" style={{ gridTemplateColumns: "auto 1fr" }}>
@@ -125,23 +155,43 @@ export function Describe() {
               <dd>
                 {p.video.filename} {p.is_demo && <span className="pill demo-badge">{s("describe.demoBadge")}</span>}
               </dd>
-              {p.video.info && (
+              {vInfo && (
                 <>
                   <dt>{s("describe.duration")}</dt>
-                  <dd className="mono">{s("describe.durationVal", { n: p.video.info.duration_s.toFixed(1) })}</dd>
+                  <dd className="mono">{s("describe.durationVal", { n: vInfo.duration_s.toFixed(1) })}</dd>
                   <dt>{s("describe.frameSize")}</dt>
                   <dd className="mono">
-                    {p.video.info.width}×{p.video.info.height}, {p.video.info.fps.toFixed(0)} {s("describe.fps")}
+                    {vInfo.width}×{vInfo.height}, {vInfo.fps.toFixed(0)} {s("describe.fps")}
                   </dd>
                   <dt>{s("describe.keyframes")}</dt>
                   <dd className="mono">{p.counts.frames}</dd>
                 </>
               )}
+              {pInfo && (
+                <>
+                  <dt>{s("describe.images")}</dt>
+                  <dd className="mono">{pInfo.images}</dd>
+                  <dt>{s("describe.labelFormat")}</dt>
+                  <dd>
+                    {pInfo.label_format
+                      ? s("describe.importedBoxes", { n: pInfo.imported_boxes, fmt: pInfo.label_format.toUpperCase() })
+                      : s("describe.noLabels")}
+                  </dd>
+                </>
+              )}
             </dl>
           )}
-          {videoReady && <VideoMeta />}
+          {videoReady && !isPhotos && <VideoMeta />}
           {ingest && ingest.status !== "done" && <JobPanel job={ingest} onChanged={() => void ws.refreshJobs()} />}
-          <input ref={file} type="file" accept="video/*,.mkv,.avi" hidden onChange={(e) => void upload(e.target.files?.[0])} />
+          <input ref={file} type="file" accept="video/*,.mkv,.avi" hidden onChange={(e) => void upload(e.target.files)} />
+          <input
+            ref={photos}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/bmp,.zip"
+            multiple
+            hidden
+            onChange={(e) => void upload(e.target.files)}
+          />
         </section>
       </div>
 
@@ -297,8 +347,11 @@ export function Describe() {
       {p.spec && videoReady && (
         <div className="row">
           <div className="spacer" />
-          <button className="btn primary lg" onClick={() => ws.go("discover")}>
-            {s("describe.next")} <ArrowRight size={18} aria-hidden />
+          <button
+            className="btn primary lg"
+            onClick={() => ws.go(isPhotos && pInfo?.labels_reviewed ? "validate" : "discover")}
+          >
+            {isPhotos && pInfo?.labels_reviewed ? s("describe.nextPhotos") : s("describe.next")} <ArrowRight size={18} aria-hidden />
           </button>
         </div>
       )}

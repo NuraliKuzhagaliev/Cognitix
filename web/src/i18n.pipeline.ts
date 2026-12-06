@@ -36,7 +36,7 @@ const en = {
   "pl.sub.progress": "{done} of {total}",
   "pl.allDone": "Everything is done: the edge package is ready to download.",
   "pl.toDeploy": "Open Deploy",
-  "pl.trainMinutes": "Training time limit, minutes",
+  "pl.trainNote": "Training runs until the model stops improving: minutes for a small project, hours for a large photo set.",
   "pl.failed": "The last run stopped: {error}",
 } as const;
 
@@ -76,7 +76,7 @@ const ru: Record<keyof typeof en, string> = {
   "pl.sub.progress": "{done} из {total}",
   "pl.allDone": "Всё готово: пакет для устройства можно скачать.",
   "pl.toDeploy": "Открыть «Deploy»",
-  "pl.trainMinutes": "Лимит времени обучения, минут",
+  "pl.trainNote": "Обучение идёт, пока модель улучшается: минуты для маленького проекта, часы для большого набора фото.",
   "pl.failed": "Последний запуск остановился: {error}",
 };
 
