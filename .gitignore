@@ -12,3 +12,5 @@ web/dist/
 *.log
 .claude/settings.local.json
 *.tsbuildinfo
+# ultralytics weights dir (its settings point at the repo root when first run inside it)
+weights/

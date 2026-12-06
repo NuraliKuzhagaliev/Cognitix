@@ -77,7 +77,7 @@ def _ensure_assets() -> Path:
         encoder_dir.mkdir(parents=True, exist_ok=True)
         local = _weights_dir() / TEXT_ENCODER
         if local.exists():
-            shutil.copy2(local, encoder)
+            shutil.move(str(local), str(encoder))  # keep one copy of the 250 MB encoder
         else:
             attempt_download_asset(str(encoder))
     if not model_path.exists() or not encoder.exists():
