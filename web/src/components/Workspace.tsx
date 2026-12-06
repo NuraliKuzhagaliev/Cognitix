@@ -15,6 +15,7 @@ import { Copilot } from "./Copilot";
 import { WsContext, type Selection, type WsApi } from "./context";
 import { Settings } from "./Settings";
 import { Agents } from "./Agents";
+import { PipelineButton } from "./Pipeline";
 import { partText } from "../i18n.parts";
 import { STAGE_ORDER } from "./stagesMeta";
 
@@ -45,7 +46,9 @@ export function Workspace({ route }: { route: Route }) {
     (job: Job) => {
       void reload();
       if (job.status === "done") {
-        setToastMsg(partText(langRef.current, `toast.${job.kind}` as const));
+        const key =
+          job.kind === "pipeline" ? (job.result?.stopped_at ? "toast.pipeline" : "toast.pipelineDone") : (`toast.${job.kind}` as const);
+        setToastMsg(partText(langRef.current, key));
       }
     },
     [reload],
@@ -171,6 +174,8 @@ export function Workspace({ route }: { route: Route }) {
               </span>
             ))}
           </nav>
+          <div className="spacer" />
+          <PipelineButton />
         </header>
         <main className="ws-main">
           <div className="ws-body">

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, service, video
+from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, pipeline, service, video
 
 
 @asynccontextmanager
@@ -138,6 +138,12 @@ class TrainIn(BaseModel):
     epochs: int = Field(100, ge=1, le=300)
     use_engineer: bool = True
     time_budget_min: Optional[float] = Field(None, ge=1, le=60)
+
+
+class PipelineIn(BaseModel):
+    # The labeling cost the user approved in the UI; the pipeline stops if the estimate is higher.
+    approved_usd: Optional[float] = Field(None, ge=0, le=1000)
+    train_minutes: Optional[float] = Field(None, ge=1, le=60)
 
 
 class CutsIn(BaseModel):
@@ -409,6 +415,16 @@ def train_status(pid: str) -> dict:
 @app.post("/api/projects/{pid}/train")
 def train(pid: str, body: TrainIn) -> dict:
     return ml_service.start_training(pid, body.epochs, body.use_engineer, body.time_budget_min)
+
+
+@app.get("/api/projects/{pid}/pipeline")
+def pipeline_status(pid: str) -> dict:
+    return pipeline.status(pid)
+
+
+@app.post("/api/projects/{pid}/pipeline")
+def pipeline_run(pid: str, body: PipelineIn) -> dict:
+    return pipeline.start(pid, body.approved_usd, body.train_minutes)
 
 
 @app.post("/api/projects/{pid}/package")

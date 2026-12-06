@@ -54,6 +54,7 @@ const en = {
   "job.train": "Training the model",
   "job.package": "Building the package and measuring on device",
   "job.keyframes": "Selecting keyframes",
+  "job.pipeline": "Running the pipeline",
   "job.queued": "Queued",
   "job.running": "Running",
   "job.done": "Done",
@@ -145,6 +146,8 @@ const en = {
   "toast.train": "Training finished",
   "toast.package": "Package built, latency measured",
   "toast.keyframes": "Keyframes selected",
+  "toast.pipeline": "Pipeline paused: your step is next",
+  "toast.pipelineDone": "Pipeline finished: the package is ready",
 } as const;
 
 const ru: Record<keyof typeof en, string> = {
@@ -197,6 +200,7 @@ const ru: Record<keyof typeof en, string> = {
   "job.train": "Обучение модели",
   "job.package": "Сборка пакета и замер на устройстве",
   "job.keyframes": "Выбор ключевых кадров",
+  "job.pipeline": "Выполняется конвейер",
   "job.queued": "В очереди",
   "job.running": "Выполняется",
   "job.done": "Готово",
@@ -283,6 +287,8 @@ const ru: Record<keyof typeof en, string> = {
   "toast.train": "Обучение завершено",
   "toast.package": "Пакет собран, задержка измерена",
   "toast.keyframes": "Ключевые кадры выбраны",
+  "toast.pipeline": "Конвейер остановился: следующий шаг ваш",
+  "toast.pipelineDone": "Конвейер завершён: пакет готов",
 };
 
 export type PartKey = keyof typeof en;

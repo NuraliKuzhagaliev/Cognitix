@@ -145,9 +145,18 @@ export interface Frame {
 export interface Job {
   id: string;
   project_id: string;
-  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes";
+  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline";
   status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
-  progress: { done?: number; total?: number; step?: string; cost_usd?: number; cached?: number; map50?: number };
+  progress: {
+    done?: number;
+    total?: number;
+    step?: string;
+    cost_usd?: number;
+    cached?: number;
+    map50?: number;
+    step_id?: string;
+    sub?: { done?: number; total?: number; step?: string };
+  };
   result: Record<string, unknown> | null;
   error: string | null;
   updated_at: number;
@@ -297,4 +306,21 @@ export interface ValueMetrics {
   local_cpu: string | null;
   manual_trial: { frames: number; seconds_per_frame: number; mean_iou: number | null; missed: number; extra: number } | null;
   review_seconds_per_frame: number | null;
+}
+
+export type PipelineStepId = "spec" | "video" | "zone" | "label" | "review" | "dataset" | "events" | "train" | "package";
+
+export interface PipelineStep {
+  id: PipelineStepId;
+  kind: "auto" | "human";
+  status: "done" | "running" | "todo" | "waiting_human";
+  stage: Stage;
+  detail: { estimate_usd?: number; frames_to_pay?: number; queue?: number; frames_validated?: number; version?: number | string | null };
+}
+
+export interface PipelineStatus {
+  steps: PipelineStep[];
+  next: PipelineStep | null;
+  job: Job | null;
+  done: boolean;
 }

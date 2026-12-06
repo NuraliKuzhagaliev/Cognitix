@@ -11,6 +11,7 @@ import type {
   Frame,
   Job,
   LabelObject,
+  PipelineStatus,
   Project,
   Rule,
   Spec,
@@ -113,6 +114,9 @@ export const api = {
   startTrain: (pid: string, epochs: number, use_engineer: boolean, time_budget_min: number | null) =>
     request<Job>("POST", `/api/projects/${pid}/train`, { epochs, use_engineer, time_budget_min }),
   startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
+  pipeline: (pid: string) => request<PipelineStatus>("GET", `/api/projects/${pid}/pipeline`),
+  runPipeline: (pid: string, body: { approved_usd?: number; train_minutes?: number }) =>
+    request<Job>("POST", `/api/projects/${pid}/pipeline`, body),
   budget: () => request<BudgetStatus>("GET", "/api/settings/budget"),
   putRoles: (roles: Record<string, number>) => request<BudgetStatus>("PUT", "/api/settings/roles", { roles }),
   putBilling: (shared_billing: boolean, shared_pool_usd: number) =>
