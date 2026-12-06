@@ -137,6 +137,39 @@ def test_broken_and_hostile_archives_are_rejected(client: TestClient, tmp_path: 
         media_import.read_zip(bomb)
 
 
+def _voc_xml(name: str, objects: list[tuple[str, tuple[int, int, int, int]]], doctype: str = "") -> str:
+    objs = "".join(f"<object><name>{n}</name><bndbox><xmin>{a}</xmin><ymin>{b}</ymin><xmax>{c}</xmax>"
+                   f"<ymax>{d}</ymax></bndbox></object>" for n, (a, b, c, d) in objects)
+    return (f"{doctype}<annotation><filename>{name}</filename><size><width>320</width><height>240</height>"
+            f"<depth>3</depth></size>{objs}</annotation>")
+
+
+def test_pascal_voc_dataset(client: TestClient) -> None:  # noqa: F811
+    bio = io.BytesIO()
+    with zipfile.ZipFile(bio, "w") as zf:
+        zf.writestr("VOC/JPEGImages/a.jpg", _jpeg(1))
+        zf.writestr("VOC/JPEGImages/b.jpg", _jpeg(2))
+        zf.writestr("VOC/Annotations/a.xml", _voc_xml("a.jpg", [("helmet", (33, 25, 96, 72)), ("person", (1, 1, 160, 240))]))
+        zf.writestr("VOC/Annotations/b.xml", _voc_xml("b.jpg", [("helmet", (161, 121, 320, 240))]))
+    pid = _new(client)
+    j = _wait(client, client.post(f"/api/projects/{pid}/photos",
+                                  files=[("files", ("voc.zip", bio.getvalue(), "application/zip"))]).json()["id"])
+    assert j["status"] == "done", j["error"]
+    assert j["result"]["label_format"] == "voc" and j["result"]["imported_boxes"] == 3
+    boxes = {db.loads(o["box_json"])[0]: o["cls"] for o in db.all_rows("SELECT * FROM objects WHERE project_id=?", pid)}
+    assert boxes == {0.1: "helmet", 0.0: "person", 0.5: "helmet"}, "1-based VOC pixels -> 0..1"
+
+
+def test_voc_with_doctype_is_refused(tmp_path: Path) -> None:
+    bomb = '<!DOCTYPE lolz [<!ENTITY lol "lol">]>'
+    path = tmp_path / "evil.zip"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr("JPEGImages/a.jpg", _jpeg(1))
+        zf.writestr("Annotations/a.xml", _voc_xml("a.jpg", [("x", (1, 1, 10, 10))], doctype=bomb))
+    with pytest.raises(media_import.ImportError_, match="DOCTYPE"):
+        media_import.read_zip(path)
+
+
 def test_dataset_archives_may_exceed_the_video_cap() -> None:
     from cognitix import api, config
     cap, _ = api._request_cap("/api/projects/prj_x/photos")

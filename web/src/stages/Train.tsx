@@ -16,17 +16,29 @@ interface TrainMeta {
   dataset_version: number;
   best_epoch?: number | null;
   stop_reason?: "converged" | "time_cap" | "epochs" | null;
+  tiling?: { tile: number; overlap: number; tiny_share: number } | null;
+  full_frame_eval?: { images: number; plain: FrameEval; tiled?: FrameEval } | null;
   base_weights: string;
   ultralytics_version: string;
   engineer_plan: { architecture?: string; reason?: string; model_variant?: string; split?: string; risks?: string[]; error?: string } | null;
 }
 
+interface FrameEval {
+  precision: number;
+  recall: number;
+  tiny_recall: number | null;
+  tiny_objects: number;
+}
+
+type TilingMode = "auto" | "on" | "off";
+
 export function Train() {
   const ws = useWs();
   const p = ws.project;
   const [status, setStatus] = useState<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] } | null>(null);
-  const [epochs, setEpochs] = useState(150);
+  const [epochs, setEpochs] = useState(300);
   const [patience, setPatience] = useState(25);
+  const [tiling, setTiling] = useState<TilingMode>("auto");
   const [engineer, setEngineer] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const job = ws.latestJob("train");
@@ -41,7 +53,7 @@ export function Train() {
   async function start() {
     setError(null);
     try {
-      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer });
+      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer, tiling });
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -89,11 +101,19 @@ export function Train() {
         <div className="row wrap">
           <label className="field" style={{ width: 200 }}>
             <span>{t("train.epochs")}</span>
-            <input className="input mono" type="number" min={1} max={300} value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} />
+            <input className="input mono" type="number" min={1} max={1000} value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} />
           </label>
           <label className="field" style={{ width: 280 }}>
             <span>{t("train.patience")}</span>
             <input className="input mono" type="number" min={1} max={100} value={patience} onChange={(e) => setPatience(Number(e.target.value))} />
+          </label>
+          <label className="field" style={{ width: 230 }}>
+            <span>{t("train.tiling")}</span>
+            <select className="input" value={tiling} onChange={(e) => setTiling(e.target.value as TilingMode)}>
+              <option value="auto">{t("train.tilingAuto")}</option>
+              <option value="on">{t("train.tilingOn")}</option>
+              <option value="off">{t("train.tilingOff")}</option>
+            </select>
           </label>
           <label className="row" style={{ gap: 6, marginTop: 20 }}>
             <input type="checkbox" checked={engineer} onChange={(e) => setEngineer(e.target.checked)} />
@@ -154,6 +174,18 @@ export function Train() {
                   <span>recall</span>
                 </div>
               </div>
+              {m.tiling && (
+                <div style={{ fontSize: 14 }}>
+                  {t("train.tiled", { share: `${Math.round(m.tiling.tiny_share * 100)}%`, tile: m.tiling.tile })}
+                </div>
+              )}
+              {m.full_frame_eval && (
+                <div style={{ fontSize: 14 }}>
+                  <div className="muted">{t("train.fullEval", { n: m.full_frame_eval.images })}</div>
+                  <EvalLine label={t("train.evalPlain")} e={m.full_frame_eval.plain} />
+                  {m.full_frame_eval.tiled && <EvalLine label={t("train.evalTiled")} e={m.full_frame_eval.tiled} />}
+                </div>
+              )}
               {m.engineer_plan && !m.engineer_plan.error && (
                 <div style={{ fontSize: 14 }}>
                   <b>{t("train.engineer")}</b> {m.engineer_plan.architecture?.toUpperCase()} ({m.engineer_plan.model_variant}) — {m.engineer_plan.reason}
@@ -174,6 +206,16 @@ export function Train() {
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function EvalLine({ label, e }: { label: string; e: FrameEval }) {
+  const t = useP();
+  return (
+    <div className="mono" style={{ fontSize: 13 }}>
+      {label}: {t("train.evalLine", { p: e.precision.toFixed(3), r: e.recall.toFixed(3) })}
+      {e.tiny_recall !== null && e.tiny_objects > 0 && t("train.evalTiny", { r: Math.round(e.tiny_recall * e.tiny_objects), n: e.tiny_objects })}
     </div>
   );
 }

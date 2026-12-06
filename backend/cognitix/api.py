@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated, Any, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -144,10 +144,11 @@ class BillingIn(BaseModel):
 
 
 class TrainIn(BaseModel):
-    epochs: Optional[int] = Field(None, ge=1, le=300)  # ceiling; training stops earlier when it stops improving
+    epochs: Optional[int] = Field(None, ge=1, le=1000)  # ceiling; training stops earlier when it stops improving
     patience: Optional[int] = Field(None, ge=1, le=100)
     use_engineer: bool = True
     max_hours: Optional[float] = Field(None, gt=0, le=72)  # safety limit only
+    tiling: Literal["auto", "on", "off"] = "auto"  # small objects on large frames: train and run on tiles
 
 
 class PipelineIn(BaseModel):
@@ -435,7 +436,7 @@ def train_status(pid: str) -> dict:
 
 @app.post("/api/projects/{pid}/train")
 def train(pid: str, body: TrainIn) -> dict:
-    return ml_service.start_training(pid, body.epochs, body.use_engineer, body.max_hours, body.patience)
+    return ml_service.start_training(pid, body.epochs, body.use_engineer, body.max_hours, body.patience, body.tiling)
 
 
 @app.get("/api/projects/{pid}/pipeline")

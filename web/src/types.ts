@@ -81,7 +81,7 @@ export interface VideoInfo {
 export interface PhotosInfo {
   images: number;
   skipped: number;
-  label_format: "yolo" | "coco" | null;
+  label_format: "yolo" | "coco" | "voc" | null;
   imported_boxes: number;
   labels_reviewed: boolean;
   classes: string[];

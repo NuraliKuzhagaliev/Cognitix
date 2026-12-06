@@ -77,7 +77,7 @@ def train_yolo(
     dataset_dir: Path,
     run_dir: Path,
     *,
-    epochs: int = 150,
+    epochs: int = 300,
     patience: int = 25,
     imgsz: int = 640,
     base_weights: str = "yolo11n.pt",

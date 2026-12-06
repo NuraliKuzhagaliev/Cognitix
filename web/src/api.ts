@@ -122,7 +122,7 @@ export const api = {
     }),
   trainStatus: (pid: string) =>
     request<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] }>("GET", `/api/projects/${pid}/train`),
-  startTrain: (pid: string, body: { epochs?: number; patience?: number; use_engineer: boolean; max_hours?: number }) =>
+  startTrain: (pid: string, body: { epochs?: number; patience?: number; use_engineer: boolean; max_hours?: number; tiling?: "auto" | "on" | "off" }) =>
     request<Job>("POST", `/api/projects/${pid}/train`, body),
   startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
   pipeline: (pid: string) => request<PipelineStatus>("GET", `/api/projects/${pid}/pipeline`),

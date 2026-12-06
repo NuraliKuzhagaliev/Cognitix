@@ -106,11 +106,58 @@ def decode_output(
     ]
 
 
+def tile_grid(w: int, h: int, tile: int, overlap: float) -> list[tuple[int, int, int, int]]:
+    """Overlapping tile windows (x0, y0, x1, y1) in pixels covering a w x h image; the last row/column is aligned to
+    the image edge so every tile has the full size (unless the image is smaller than a tile)."""
+    tile = max(32, int(tile))
+    step = max(1, int(round(tile * (1.0 - min(0.9, max(0.0, overlap))))))
+
+    def starts(n: int) -> list[int]:
+        if n <= tile:
+            return [0]
+        out = list(range(0, n - tile, step))
+        out.append(n - tile)
+        return sorted(set(out))
+
+    return [(x, y, min(w, x + tile), min(h, y + tile)) for y in starts(h) for x in starts(w)]
+
+
+def _ios(a: list[float], b: list[float]) -> float:
+    """Intersection over the smaller box: a box cut by a tile edge lies mostly inside the full box."""
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    smaller = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+    return ix * iy / smaller if smaller > 0 else 0.0
+
+
+def merge_detections(dets: list[dict[str, Any]], iou: float, ios: float = 0.6) -> list[dict[str, Any]]:
+    """Class-wise greedy NMS over full-frame and tile detections. A box cut by an inner tile edge is also dropped when
+    it lies mostly (IoS >= ios) inside a higher-scoring box of the same class."""
+    kept: list[dict[str, Any]] = []
+    for d in sorted(dets, key=lambda x: -x["conf"]):
+        dup = False
+        for k in kept:
+            if k["cls"] != d["cls"]:
+                continue
+            if box_iou(k["box"], d["box"]) >= iou or ((d.get("_cut") or k.get("_cut")) and _ios(k["box"], d["box"]) >= ios):
+                dup = True
+                break
+        if not dup:
+            kept.append(d)
+    return [{k: v for k, v in d.items() if k != "_cut"} for d in kept]
+
+
 class Detector:
-    """ONNX Runtime (CPU) object detector for Ultralytics-exported YOLO models."""
+    """ONNX Runtime (CPU) object detector for Ultralytics-exported YOLO models.
+
+    With `tiling` ({"tile": px, "overlap": 0..0.9}) a frame larger than the tile is also cut into overlapping tiles at
+    native resolution, so small objects are not shrunk away by the resize to imgsz; boxes from the full frame and all
+    tiles are merged.
+    """
 
     def __init__(
-        self, onnx_path: str | Path, classes: list[str], imgsz: int = 640, conf: float = 0.25, iou: float = 0.45
+        self, onnx_path: str | Path, classes: list[str], imgsz: int = 640, conf: float = 0.25, iou: float = 0.45,
+        tiling: dict[str, Any] | None = None,
     ) -> None:
         path = Path(onnx_path)
         if not path.is_file():
@@ -121,6 +168,7 @@ class Detector:
         self.imgsz = imgsz
         self.conf = conf
         self.iou = iou
+        self.tiling = {"tile": int(tiling["tile"]), "overlap": float(tiling.get("overlap", 0.2))} if tiling else None
         self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
         model_input = self.session.get_inputs()[0]
         self.input_name = model_input.name
@@ -131,7 +179,24 @@ class Detector:
     def detect(self, frame_bgr: np.ndarray) -> list[dict[str, Any]]:
         if frame_bgr is None or frame_bgr.ndim != 3 or frame_bgr.shape[2] != 3:
             raise ValueError("detect() expects a BGR image of shape HxWx3")
-        padded, lb = letterbox(frame_bgr, self.imgsz)
+        full = self._detect_one(frame_bgr)
+        h, w = frame_bgr.shape[:2]
+        if not self.tiling or max(w, h) <= self.tiling["tile"] * 1.2:
+            return full
+        dets = list(full)
+        edge = 2.0  # px: a box this close to an inner tile edge was cut by the tile
+        for x0, y0, x1, y1 in tile_grid(w, h, self.tiling["tile"], self.tiling["overlap"]):
+            tw, th = x1 - x0, y1 - y0
+            for d in self._detect_one(frame_bgr[y0:y1, x0:x1]):
+                bx1, by1, bx2, by2 = d["box"][0] * tw, d["box"][1] * th, d["box"][2] * tw, d["box"][3] * th
+                cut = ((bx1 <= edge and x0 > 0) or (by1 <= edge and y0 > 0)
+                       or (bx2 >= tw - edge and x1 < w) or (by2 >= th - edge and y1 < h))
+                box = [(x0 + bx1) / w, (y0 + by1) / h, (x0 + bx2) / w, (y0 + by2) / h]
+                dets.append({**d, "box": [round(min(1.0, max(0.0, v)), 5) for v in box], "_cut": cut})
+        return merge_detections(dets, self.iou)
+
+    def _detect_one(self, img: np.ndarray) -> list[dict[str, Any]]:
+        padded, lb = letterbox(img, self.imgsz)
         output = self.session.run(None, {self.input_name: to_input_tensor(padded)})[0]
         return decode_output(output, lb, self.classes, self.conf, self.iou)
 
@@ -244,9 +309,10 @@ def run_video(
     conf: float = 0.25,
     iou: float = 0.45,
     max_frames: int | None = None,
+    tiling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run detector -> tracker -> zone events over a video file, offline on CPU."""
-    detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou)
+    detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
     tracker = IouTracker()
     machine = ZoneEventMachine(zone_from_dict(zone), rule_from_dict(rule))
     cap = _open_video(video_path)
@@ -289,9 +355,10 @@ def run_images(
     imgsz: int = 640,
     conf: float = 0.25,
     iou: float = 0.45,
+    tiling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Detection only (no tracker, no zone rule): boxes per image and counts per class."""
-    detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou)
+    detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
     results: list[dict[str, Any]] = []
     counts: dict[str, int] = {}
     latencies: list[float] = []
@@ -324,9 +391,10 @@ def run_package_dir(
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
     model = root / manifest.get("model_file", "model.onnx")
+    tiling = infer.get("tiling")
     if images_dir is not None:
         return run_images(model, manifest["classes"], list_images(images_dir), imgsz=int(manifest["imgsz"]),
-                          conf=float(infer.get("conf", 0.25)), iou=float(infer.get("iou", 0.45)))
+                          conf=float(infer.get("conf", 0.25)), iou=float(infer.get("iou", 0.45)), tiling=tiling)
     if not rules.get("zone"):
         raise ValueError("This package has no zone rule (photo project): run it with --images <folder>.")
     return run_video(
@@ -339,6 +407,7 @@ def run_package_dir(
         conf=float(infer.get("conf", 0.25)),
         iou=float(infer.get("iou", 0.45)),
         max_frames=max_frames,
+        tiling=tiling,
     )
 
 
@@ -389,10 +458,11 @@ def benchmark(
     imgsz: int = 640,
     max_frames: int = 150,
     images: list[Path] | None = None,
+    tiling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Measure end-to-end per-frame detector latency (preprocess + inference + decode/NMS) on CPU,
-    on the first frames of a video or on a list of images."""
-    detector = Detector(onnx_path, classes, imgsz=imgsz)
+    """Measure end-to-end per-frame detector latency (preprocess + inference + decode/NMS, all tiles included) on
+    CPU, on the first frames of a video or on a list of images."""
+    detector = Detector(onnx_path, classes, imgsz=imgsz, tiling=tiling)
     frames: list[np.ndarray] = []
     if images is not None:
         frames = _read_images(images, max_frames)
@@ -422,5 +492,6 @@ def benchmark(
         "frames": len(samples),
         **_latency_summary(samples),
         "imgsz": imgsz,
+        "tiling": detector.tiling,
         "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

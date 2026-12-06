@@ -148,8 +148,10 @@ def build_package(
     rule: dict[str, Any] | None,
     dataset_version: str,
     train_meta: dict[str, Any],
+    tiling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}."""
+    """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
+    `tiling` (the model was trained on tiles) makes the package run tiled inference too."""
     onnx_path, out_zip = Path(onnx_path), Path(out_zip)
     if not onnx_path.is_file():
         raise FileNotFoundError(f"ONNX model not found: {onnx_path}")
@@ -162,7 +164,10 @@ def build_package(
         rule_from_dict(rule or {})
 
     manifest = _manifest(version, onnx_path, list(classes), imgsz, dataset_version, train_meta)
-    rules = {"zone": zone or None, "rule": rule if zone else None, "inference": {"conf": 0.25, "iou": 0.45}}
+    inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
+    if tiling:
+        inference["tiling"] = {"tile": int(tiling["tile"]), "overlap": float(tiling["overlap"])}
+    rules = {"zone": zone or None, "rule": rule if zone else None, "inference": inference}
     text_files = {
         "manifest.json": json.dumps(manifest, indent=2),
         "rules.json": json.dumps(rules, indent=2),

@@ -1,4 +1,4 @@
-"""Photo projects: read images (single files or a .zip) and, if present, their labels in YOLO or COCO format.
+"""Photo projects: read images (single files or a .zip) and, if present, their labels in YOLO, COCO or Pascal VOC format.
 
 Archives are treated as untrusted: members are never extracted by name; each image is decoded in memory and
 re-encoded as JPEG into the project, so a member's path or content cannot write outside the project or smuggle
@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 import zipfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -40,7 +41,7 @@ class ImportedImage:
 @dataclass
 class ImportPlan:
     images: list[ImportedImage]
-    label_format: str | None  # "yolo" | "coco" | None
+    label_format: str | None  # "yolo" | "coco" | "voc" | None
     class_names: list[str]  # dataset class names in dataset order, only those that occur or are declared
 
 
@@ -138,6 +139,64 @@ def _coco(zf: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> dict | None:
     return None
 
 
+_XML_DECL = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
+
+
+def _voc_boxes(data: bytes) -> tuple[str, list[tuple[str, list[float]]]] | None:
+    """One Pascal VOC annotation -> (image stem, boxes). None if the file is not a VOC annotation.
+
+    DTDs and entities are refused before parsing (entity expansion, external entities): VOC files never need them.
+    """
+    if _XML_DECL.search(data):
+        raise ImportError_("XML annotations with DOCTYPE or ENTITY declarations are not accepted.")
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        return None
+    if root.tag != "annotation":
+        return None
+    try:
+        w = float(root.findtext("size/width") or 0)
+        h = float(root.findtext("size/height") or 0)
+    except ValueError:
+        return None
+    stem = PurePosixPath((root.findtext("filename") or "").strip()).stem.lower()
+    boxes = []
+    for obj in root.iter("object"):
+        name = (obj.findtext("name") or "").strip()
+        bb = obj.find("bndbox")
+        if not name or bb is None or w <= 0 or h <= 0:
+            continue
+        try:
+            x1, y1, x2, y2 = (float(bb.findtext(k) or "nan") for k in ("xmin", "ymin", "xmax", "ymax"))
+        except ValueError:
+            continue
+        # VOC pixel coordinates are 1-based and inclusive.
+        box = [max(0.0, (x1 - 1) / w), max(0.0, (y1 - 1) / h), min(1.0, x2 / w), min(1.0, y2 / h)]
+        if box[2] - box[0] > 0.002 and box[3] - box[1] > 0.002:
+            boxes.append((name[:60], [round(v, 5) for v in box]))
+    return stem, boxes
+
+
+def _voc(zf: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> tuple[dict[str, list], list[str]] | None:
+    labels: dict[str, list[tuple[str, list[float]]]] = {}
+    names: list[str] = []
+    for m in members:
+        p = PurePosixPath(m.filename)
+        if p.suffix.lower() != ".xml" or "__MACOSX" in m.filename:
+            continue
+        parsed = _voc_boxes(_read(zf, m, 10 * 1024 * 1024))
+        if parsed is None:
+            continue
+        stem, boxes = parsed
+        labels[stem or p.stem.lower()] = boxes
+        labels.setdefault(p.stem.lower(), boxes)  # the file name usually matches the image even if <filename> differs
+        for n, _ in boxes:
+            if n not in names:
+                names.append(n)
+    return (labels, names) if labels else None
+
+
 def read_zip(path: Path) -> ImportPlan:
     try:
         zf = zipfile.ZipFile(path)
@@ -155,7 +214,8 @@ def read_zip(path: Path) -> ImportPlan:
 
         names = _yolo_names(zf, members)
         coco = None if names else _coco(zf, members)
-        fmt = "yolo" if names else "coco" if coco else None
+        voc = None if names or coco else _voc(zf, members)
+        fmt = "yolo" if names else "coco" if coco else "voc" if voc else None
         labels: dict[str, list[tuple[str, list[float]]]] = {}
         if fmt == "yolo":
             assert names is not None
@@ -183,10 +243,14 @@ def read_zip(path: Path) -> ImportPlan:
                 if box[2] - box[0] > 0.002 and box[3] - box[1] > 0.002:
                     labels.setdefault(fname, []).append((cats[a["category_id"]], [round(v, 5) for v in box]))
 
+        elif fmt == "voc":
+            assert voc is not None
+            labels, names = voc
+
         images = []
         for m in image_members:
             p = PurePosixPath(m.filename)
-            key = _label_key(p) if fmt == "yolo" else p.name.lower()
+            key = _label_key(p) if fmt == "yolo" else p.stem.lower() if fmt == "voc" else p.name.lower()
             images.append(ImportedImage(name=str(p), member=m.filename, boxes=labels.get(key, [])))
     used = [n for n in (names or []) if any(c == n for im in images for c, _ in im.boxes)]
     return ImportPlan(images=_stable_order(images), label_format=fmt, class_names=used)
