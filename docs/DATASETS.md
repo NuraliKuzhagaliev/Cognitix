@@ -9,7 +9,7 @@ appear in public demos or the README results.
 | Dataset | Licence | Where | Used for |
 |---|---|---|---|
 | Safe and Unsafe Behaviours (O. Onal, E. Dandil), 10 forklift clips | CC BY 4.0 | `scripts/fetch_demo_data.ps1` | real-clip project, results in README |
-| Ultralytics Construction-PPE (1000 images, 12 classes; part of the images are generated, per its README) | CC BY 4.0 (LICENSE.txt in the archive checked) | `data/external/construction-ppe/`, official GitHub release asset, 648 MB | evaluation of the free detector on person / helmet / vest / forklift; real run of photo import → GPU training → package (mAP50 0.77 on its val split) |
+| Ultralytics Construction-PPE (1000 images, 12 classes; part of the images are generated, per its README) | CC BY 4.0 (LICENSE.txt in the archive checked) | `data/external/construction-ppe/`, official GitHub release asset, 648 MB | evaluation of the free detector on person / helmet / vest / forklift; real run of photo import → GPU training → package (mAP50 0.77 on its val split); far-camera 4K frames glued from its photos for the tiling measurement (`scripts/eval_tiling.py`) |
 
 ## Shortlist (checked 2026-12-06, not downloaded yet)
 | Purpose (roadmap) | Dataset | Official page | Licence | Login | Notes |

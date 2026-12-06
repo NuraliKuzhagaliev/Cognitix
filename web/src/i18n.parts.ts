@@ -7,7 +7,7 @@ const en = {
   "train.localOk": "✓ Local training available",
   "train.noUltralytics": "✕ ultralytics is not installed",
   "train.about":
-    "The architecture follows the task: YOLO for detection, U-Net for segmentation, ResNet for classification. In this version only YOLO detection (yolo11n) is actually trained, on this computer's CPU. Validation uses a continuous chunk from the end of the video so neighbouring frames do not inflate the score.",
+    "The architecture follows the task: YOLO for detection, U-Net for segmentation, ResNet for classification. In this version only YOLO detection (yolo11n) is actually trained, on this computer (on its NVIDIA GPU if there is one, otherwise on the CPU). For a video, validation uses a continuous chunk from the end so neighbouring frames do not inflate the score.",
   "train.noDataset": "No dataset version yet. Build one in Validate.",
   "train.toValidate": "Go to Validate",
   "train.dataset": "Dataset",
@@ -179,7 +179,7 @@ const ru: Record<keyof typeof en, string> = {
   "train.localOk": "✓ локальное обучение доступно",
   "train.noUltralytics": "✕ ultralytics не установлен",
   "train.about":
-    "Архитектура выбирается по задаче: YOLO — детекция, U-Net — сегментация, ResNet — классификация. В этой версии реально обучается только детекция YOLO (yolo11n) на CPU этого компьютера. Валидация берёт непрерывный кусок конца ролика, чтобы соседние кадры не завышали оценку.",
+    "Архитектура выбирается по задаче: YOLO — детекция, U-Net — сегментация, ResNet — классификация. В этой версии реально обучается только детекция YOLO (yolo11n) на этом компьютере (на видеокарте NVIDIA, если она есть, иначе на CPU). Для видео валидация берёт непрерывный кусок конца ролика, чтобы соседние кадры не завышали оценку.",
   "train.noDataset": "Нет версии датасета. Соберите её на этапе Validate.",
   "train.toValidate": "К проверке",
   "train.dataset": "Датасет",
