@@ -1,0 +1,25 @@
+# Third-party licences
+
+Updated with every new dependency. Decision (see [ROADMAP.md](ROADMAP.md)): while Cognitix is an open repository and
+is not sold, we use the strongest tools, including AGPL ones. **Before the first sale, closed SaaS or delivery to a
+client, go through the "Action before sale" column.**
+
+| Component | Used for | Licence | Action before sale |
+|---|---|---|---|
+| `ultralytics` 8.4 (YOLO11 code) | training, ONNX export, the ML engineer's scripts | AGPL-3.0; per ultralytics.com/license it also covers models trained with it | buy Ultralytics Enterprise **or** replace with an Apache-2.0 detector (RF-DETR N–L, D-FINE, RT-DETR) |
+| YOLO11n weights (`yolo11n.pt`) | base weights for fine-tuning | AGPL-3.0 | same as above |
+| `torch`, `torchvision` | training backend | BSD-3-Clause (code); torchvision weights may carry dataset terms | check the terms of each pretrained weight file used |
+| `onnx` | model export | Apache-2.0 | none |
+| `onnxruntime` | edge runtime (shipped in the package) | MIT | keep the notice in the package |
+| `opencv-python-headless` | video, tracking | Apache-2.0 (OpenCV), MIT (wheel packaging) | none |
+| `numpy` | arrays | BSD-3-Clause | none |
+| `anthropic` | Claude API client | MIT | none (API use is under Anthropic's commercial terms) |
+| `fastapi`, `pydantic`, `python-dotenv`, `python-multipart`, `uvicorn` | server | MIT / MIT / BSD-3 / Apache-2.0 / BSD-3 | none |
+| ffmpeg (external binary, not bundled) | browser previews of clips | LGPL-2.1+ or GPL, depends on the build | if we ever bundle it: ship an LGPL build and its notice |
+| React, Vite | web UI | MIT | none |
+| `lucide-react` | icons | ISC | none |
+| Manrope, JetBrains Mono (`@fontsource`) | fonts | SIL OFL-1.1 | none |
+
+Planned (roadmap stages 1–2), add a row when the dependency lands: YOLOE / SAM 2 / SAM 3 via `ultralytics` (AGPL;
+SAM 3 weights under Meta's SAM License), Grounding DINO / OWLv2 (Apache-2.0), `segmentation_models_pytorch` (MIT),
+`timm` (Apache-2.0 code, per-model weight terms).
