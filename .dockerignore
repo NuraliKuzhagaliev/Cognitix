@@ -1,0 +1,16 @@
+.env
+.git
+.github
+.venv
+.pytest_cache
+.claude
+data
+video
+docs
+**/__pycache__
+**/node_modules
+web/dist
+*.tsbuildinfo
+*.log
+*.pt
+*.onnx

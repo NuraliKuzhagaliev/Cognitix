@@ -1,5 +1,7 @@
 # Cognitix — Zero-Shot to Edge
 
+[![CI](https://github.com/NuraliKuzhagaliev/Cognitix/actions/workflows/ci.yml/badge.svg)](https://github.com/NuraliKuzhagaliev/Cognitix/actions/workflows/ci.yml)
+
 **Track: Ambitious AI-agent solution.** No-code computer vision for fixed cameras: describe what the camera should
 notice in one sentence, review the boxes Claude proposes on real frames, and get a locally trained detector plus an
 edge package that runs on a CPU without Claude. Claude agents audit the labels, write and smoke-test the training
@@ -8,6 +10,17 @@ code, and investigate wrong events, with a human approving every risky step.
 ![Cognitix start screen](docs/screenshot-home.jpg)
 
 **Demo video on YouTube: https://youtu.be/w1khWQ2KBJA** (file in the repo, 1:52: [video/cognitix-demo.mp4](video/cognitix-demo.mp4)). Footage: Safe and Unsafe Behaviours dataset (O. Onal, E. Dandil, CC BY 4.0); music and swooshes: Mixkit; voice: ElevenLabs.
+
+## Run with Docker (one command)
+Needs [Docker Desktop](https://www.docker.com/products/docker-desktop/) and an Anthropic API key.
+```powershell
+git clone https://github.com/NuraliKuzhagaliev/Cognitix cognitix; cd cognitix
+Copy-Item .env.example .env   # then put your key after ANTHROPIC_API_KEY=
+docker compose up --build
+```
+Open **http://localhost:8000**. The first build downloads CPU PyTorch and takes several minutes; later starts take
+seconds. Projects live in the Docker volume `cognitix-data`, so they survive restarts. The app is published on this
+computer only (127.0.0.1).
 
 ## Quick start for absolute beginners (Windows, ~15 minutes)
 You do not need to know programming. Copy each grey command, paste it, press **Enter**, wait until it finishes.
@@ -109,6 +122,7 @@ is built into the UI but was not run by a person, so time savings are not claime
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
 | Any object from your words | the planner takes the classes from the request, not from what the frame shows ("flag safe walkway" → `person`); labeler notes follow the request language; verified end to end with a people project on another camera: spec `person`, 79 Claude boxes on 16 frames, zone, YOLO/COCO export | done |
 | Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
+| One-click pipeline | **Run pipeline** button in every project: runs the automatic steps in order (spec → labeling → dataset → tracks and events → training → edge package) and stops only for a human decision: upload the video, draw the zone, approve the labeling cost, review the proposals. Verified on a real people project: tracks, 64 training epochs in 186 s (3-minute limit, mAP50 0.81) and package v1.0.0 in one run, no manual stage switching | done |
 | Landing page | start screen with the real model output as hero video (`scripts/make_hero_video.py`), pipeline, agents, measured results, use cases, footer; EN/RU | done |
 
 The synthetic demo video is a rendered scene, marked as demo data in the UI.

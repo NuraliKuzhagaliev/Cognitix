@@ -1,0 +1,18 @@
+# Start: docker compose up --build    → open http://localhost:8000
+services:
+  cognitix:
+    build: .
+    image: cognitix:local
+    env_file:
+      - path: .env
+        required: false
+    # Bound to this computer only: the app has no accounts yet.
+    ports:
+      - "127.0.0.1:8000:8000"
+    # Own volume, not ./data: projects created by a non-Docker run store host paths and are not portable.
+    volumes:
+      - cognitix-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  cognitix-data:
