@@ -338,3 +338,10 @@ def test_training_safety_limit_stops_after_the_current_epoch() -> None:
     train._cap_callback(1.0, time.perf_counter() - 3601, state)(trainer)
     assert trainer.stop is True and state["stop_reason"] == "time_cap"
     assert train.default_device() in ("cpu", "0")
+
+
+def test_loader_workers_only_on_gpu() -> None:
+    from cognitix.ml import train
+
+    assert train.loader_workers("cpu") == 0
+    assert 2 <= train.loader_workers("0") <= 6

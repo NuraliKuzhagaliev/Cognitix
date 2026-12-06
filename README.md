@@ -116,7 +116,7 @@ is built into the UI but was not run by a person, so time savings are not claime
 | Validate | Accept / fix (drag box or handles) / reject / add; disputed frames first; keyboard (A, R, B, N, ←/→, Tab, Enter, Ctrl+Z); Claude's original box and the user edit side by side; per-frame history; **auditor findings** with apply / dismiss | done |
 | Dataset | Versioned export: YOLO + COCO JSON + `manifest.json` (source, frame, timecode, original and corrected box); train/val split by contiguous time blocks | done |
 | Improve | Zone + rule editors; tracks from verified boxes (OpenCV MIL); events with thumbnail and timecode; clip −3 s…+3 s; "false positive" (detection vs rule error); "missed event". Changing zone/rule re-checks events on cached tracks **without retraining** | done |
-| Train | Local YOLO11n fine-tune on CPU (ultralytics), real validation metrics | done |
+| Train | Local YOLO11n fine-tune (ultralytics), real validation metrics. Trains until the validation score stops improving (epoch ceiling 150, early stop after 25 epochs without gain), not for a fixed time; uses an NVIDIA GPU automatically (~25x faster than the laptop CPU); a run interrupted by a restart continues from its last checkpoint | done |
 | Deploy | Versioned zip: ONNX model, preprocessing, classes, zone + rule, runtime, `run.py`; **measured** latency/FPS on this CPU and an offline run on the project video | done |
 | Agents | Agents screen: live step feed (thinking summaries, tool calls, results, cost per step), human gate, cancel / resume; label auditor; ML engineer | done; agent-written full training: see Results |
 | Real-data project | Same pipeline on real forklift clips from the Safe and Unsafe Behaviours dataset; 4 test clips are not part of the training video | results below |
@@ -124,6 +124,7 @@ is built into the UI but was not run by a person, so time savings are not claime
 | Event investigator agent | looks at frames around wrong/missed events, tests zone and rule changes on cached tracks (`whatif_events`, nothing saved), files the smallest fix for a human; verified on the demo project (3 turns, $0.042, no verdicts → no fix proposed) | done |
 | Free local pre-labeling | An open-vocabulary detector (YOLOE-26L, runs on the CPU) searches for the object by words the planner picks (e.g. forklift → *forklift, truck, pallet truck*; editable in Describe). Frames it is sure about get its boxes for review for free; only the rest go to Claude. On the real forklift project (72 human-reviewed frames) it labeled **34 frames for free and all 34 matched the reviewed boxes exactly**; on a new project from the same clips the whole labeling cost **$0.11 instead of $0.24**. A **Claude trust check** guards the free path: Claude labels a few of the detector's frames (a quarter, 3–6) and the detector is trusted only if they match; otherwise Claude labels its frames too, and the worst-case cost is shown before you approve. On independent Construction-PPE images (CC BY 4.0, 200 validation images) the same detector found people with 95% precision / 95% recall and hard hats with 93% / 87% | done |
 | One-click pipeline | **Run pipeline** button in every project: runs the automatic steps in order (spec → labeling → dataset → tracks and events → training → edge package) and stops only for a human decision: upload the video, draw the zone, approve the labeling cost, review the proposals. Verified on a real people project: tracks, 64 training epochs in 186 s (3-minute limit, mAP50 0.81) and package v1.0.0 in one run, no manual stage switching | done |
+| Photo projects and dataset import | Upload photos or a .zip dataset in YOLO or COCO format (up to 2000 images) instead of a video; imported labels count as reviewed or wait for review; video-only steps are skipped and the edge package runs on images (`run.py --images`). Verified on Construction-PPE (CC BY 4.0): 1000 photos and 14 863 boxes in 12 classes imported in ~75 s, $0 Claude; trained on the GPU in ~17 min to **mAP50 0.77, mAP50-95 0.56, precision 0.87, recall 0.72** on its 200 validation images; package v1.0.0 runs at 27 ms per image on the laptop CPU | done |
 | Landing page | start screen with the real model output as hero video (`scripts/make_hero_video.py`), pipeline, agents, measured results, use cases, footer; EN/RU | done |
 
 The synthetic demo video is a rendered scene, marked as demo data in the UI.
@@ -199,6 +200,11 @@ terminal), an Anthropic API key. All commands are run from the repository root.
    without it everything except training works and the UI says so):
    ```powershell
    .\.venv\Scripts\pip install -r backend/requirements.txt -r backend/requirements-ml.txt
+   ```
+   With an NVIDIA GPU, also install the CUDA build of torch (~2 GB). Training then runs on the GPU automatically:
+   on 1000 photos an epoch takes 7.5 s instead of ~190 s on the laptop CPU.
+   ```powershell
+   .\.venv\Scripts\pip install --index-url https://download.pytorch.org/whl/cu132 torch==2.15.0+cu132 torchvision==0.29.1+cu132
    ```
 3. Install the frontend:
    ```powershell

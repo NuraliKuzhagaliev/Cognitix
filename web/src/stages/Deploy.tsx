@@ -62,7 +62,8 @@ export function Deploy() {
           ))}
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-          {t("deploy.about1")} <span className="mono">run.py</span>. {t("deploy.about2")}
+          {p.media_kind === "images" ? t("deploy.aboutPhotos1") : t("deploy.about1")} <span className="mono">run.py</span>.{" "}
+          {p.media_kind === "images" ? t("deploy.aboutPhotos2") : t("deploy.about2")}
         </p>
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
         <div>

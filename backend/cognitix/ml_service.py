@@ -71,12 +71,16 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
     where = "GPU" if device != "cpu" else "CPU"
     ctx.progress(0, epochs, f"Training YOLO on {where} until validation stops improving")
-    started = time.monotonic()
+    clock: dict[str, float] = {}
 
     def on_epoch(p: dict) -> None:
         m = p.get("metrics", {})
         n = int(p["epoch"])
-        per_epoch = (time.monotonic() - started) / max(1, n)
+        # Time per epoch from epochs finished in this process (a resumed run starts mid-way).
+        now = time.monotonic()
+        clock.setdefault("t0", now)
+        clock.setdefault("n0", n)
+        per_epoch = (now - clock["t0"]) / max(1, n - clock["n0"]) if n > clock["n0"] else 0.0
         ctx.progress(n, int(p["epochs"]),
                      f"Epoch {n} (up to {p['epochs']}; stops after {patience} epochs without improvement)",
                      map50=m.get("metrics/mAP50(B)"), epoch_s=round(per_epoch, 1),
