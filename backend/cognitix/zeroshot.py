@@ -119,6 +119,38 @@ def detect(image_path: Path, class_prompts: dict[str, list[str]]) -> tuple[list[
     return _dedupe(dets), ms
 
 
+def detect_tiles(image_path: Path, class_prompts: dict[str, list[str]], windows: list[tuple[int, int, int, int]],
+                 full: list[Detection]) -> tuple[list[Detection], float]:
+    """The detector on every tile of a large frame (small objects at native resolution), merged with the full-frame
+    detections `full`. Boxes cut by an inner tile edge give way to a whole box of the same object."""
+    import cv2
+
+    from .ml import runtime
+
+    flat: list[tuple[str, str]] = [(cls, w) for cls, words in class_prompts.items() for w in words]
+    img = cv2.imread(str(image_path), cv2.IMREAD_COLOR)
+    if not flat or img is None or not windows:
+        return full, 0.0
+    h, w = img.shape[:2]
+    dets = [{"cls": d.cls, "conf": d.confidence, "box": d.box, "prompt": d.prompt} for d in full]
+    t0 = time.perf_counter()
+    with _lock:
+        model = _model_for([word for _, word in flat])
+        for x0, y0, x1, y1 in windows:
+            r = model.predict(img[y0:y1, x0:x1], conf=LOW, verbose=False)[0]
+            tw, th = x1 - x0, y1 - y0
+            for box, conf, idx in zip(r.boxes.xyxy.tolist(), r.boxes.conf.tolist(), r.boxes.cls.tolist()):
+                cut = ((box[0] <= 2 and x0 > 0) or (box[1] <= 2 and y0 > 0)
+                       or (box[2] >= tw - 2 and x1 < w) or (box[3] >= th - 2 and y1 < h))
+                cls, word = flat[int(idx)]
+                dets.append({"cls": cls, "conf": round(float(conf), 4), "prompt": word, "_cut": cut,
+                             "box": [round((x0 + box[0]) / w, 5), round((y0 + box[1]) / h, 5),
+                                     round((x0 + box[2]) / w, 5), round((y0 + box[3]) / h, 5)]})
+    ms = (time.perf_counter() - t0) * 1000
+    merged = runtime.merge_detections(dets, 0.6)  # same overlap as _dedupe for synonyms of one class
+    return [Detection(d["cls"], d["box"], d["conf"], d["prompt"]) for d in merged], ms
+
+
 def _iou(a: list[float], b: list[float]) -> float:
     ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
     iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))

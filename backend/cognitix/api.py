@@ -105,6 +105,10 @@ class ObjectEdit(BaseModel):
 Coord = Annotated[float, Field(ge=0, le=1)]
 
 
+class LabelTilesIn(BaseModel):
+    mode: Literal["auto", "on", "off"]
+
+
 class ZoneIn(BaseModel):
     points: list[Annotated[list[Coord], Field(min_length=2, max_length=2)]] = Field(..., min_length=3, max_length=32)
     name: Optional[str] = Field(None, max_length=60)
@@ -331,6 +335,12 @@ def estimate(pid: str) -> dict:
 @app.post("/api/projects/{pid}/prelabel")
 def prelabel(pid: str) -> dict:
     return service.start_prelabel(pid)
+
+
+@app.put("/api/projects/{pid}/labeling/tiles")
+def put_label_tiles(pid: str, body: LabelTilesIn) -> dict:
+    """Label large frames in tiles (small objects): auto, on or off. Returns the resulting plan."""
+    return service.set_label_tiles(pid, body.mode)
 
 
 @app.post("/api/projects/{pid}/labeling")

@@ -213,6 +213,20 @@ export interface Estimate {
   frames_check: number;
   max_usd: number;
   detector_check: { checked: number; exact: number; passed: boolean } | null;
+  label_tiles: LabelTilesPlan;
+}
+
+export type LabelTilesMode = "auto" | "on" | "off";
+
+/** Whether large frames are labeled in tiles so Claude sees small objects (see backend labeltiles.py). */
+export interface LabelTilesPlan {
+  mode: LabelTilesMode;
+  active: boolean;
+  reason: "small_frames" | "on" | "off" | "no_boxes_yet" | "tiny_objects" | "large_objects";
+  large_frames: number;
+  tiles_per_frame: number;
+  tiny_share: number | null;
+  tile_px: number;
 }
 
 export interface Dataset {

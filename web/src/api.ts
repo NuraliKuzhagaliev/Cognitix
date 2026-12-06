@@ -11,6 +11,8 @@ import type {
   Frame,
   Job,
   LabelObject,
+  LabelTilesMode,
+  LabelTilesPlan,
   MediaKind,
   PhotosInfo,
   PipelineStatus,
@@ -100,6 +102,8 @@ export const api = {
   cancelJob: (id: string) => request<{ ok: boolean }>("POST", `/api/jobs/${id}/cancel`),
   resumeJob: (id: string) => request<Job>("POST", `/api/jobs/${id}/resume`),
   estimate: (pid: string) => request<Estimate>("GET", `/api/projects/${pid}/labeling/estimate`),
+  setLabelTiles: (pid: string, mode: LabelTilesMode) =>
+    request<LabelTilesPlan>("PUT", `/api/projects/${pid}/labeling/tiles`, { mode }),
   prelabel: (pid: string) => request<Job>("POST", `/api/projects/${pid}/prelabel`),
   startLabeling: (pid: string) => request<Job>("POST", `/api/projects/${pid}/labeling`),
   frames: (pid: string) => request<{ frames: Frame[]; queue: string[] }>("GET", `/api/projects/${pid}/frames`),

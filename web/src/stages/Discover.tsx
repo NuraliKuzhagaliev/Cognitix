@@ -5,7 +5,7 @@ import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { isActive } from "../hooks";
 import { useS } from "../i18n.stages";
-import type { Estimate, Frame } from "../types";
+import type { Estimate, Frame, LabelTilesMode } from "../types";
 
 export function Discover() {
   const ws = useWs();
@@ -50,6 +50,16 @@ export function Discover() {
     try {
       const next = v === "" ? await api.patchProject(p.id, { clear_budget: true }) : await api.patchProject(p.id, { budget_limit_usd: Number(v) });
       ws.setProject(next);
+      setEst(await api.estimate(p.id));
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  }
+
+  async function setTiles(mode: LabelTilesMode) {
+    setError(null);
+    try {
+      await api.setLabelTiles(p.id, mode);
       setEst(await api.estimate(p.id));
     } catch (e) {
       setError((e as ApiError).message);
@@ -160,6 +170,28 @@ export function Discover() {
                     exact: est.detector_check.exact,
                     n: est.detector_check.checked,
                   })}
+                </div>
+              )}
+              {est.label_tiles.large_frames > 0 && (
+                <div className="stack" style={{ gap: 6 }}>
+                  <label className="field">
+                    <span>{s("discover.tiles")}</span>
+                    <select
+                      className="input"
+                      value={est.label_tiles.mode}
+                      onChange={(e) => void setTiles(e.target.value as LabelTilesMode)}
+                    >
+                      <option value="auto">{s("discover.tiles.auto")}</option>
+                      <option value="on">{s("discover.tiles.on", { n: est.label_tiles.tiles_per_frame })}</option>
+                      <option value="off">{s("discover.tiles.off")}</option>
+                    </select>
+                  </label>
+                  <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+                    {s(`discover.tiles.why.${est.label_tiles.reason}`, {
+                      n: est.label_tiles.tiles_per_frame,
+                      k: est.label_tiles.tiles_per_frame + 1,
+                    })}
+                  </p>
                 </div>
               )}
               <dl className="kv">

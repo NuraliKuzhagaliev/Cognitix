@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-from . import agents, config, db, events, export, jobs, llm, media_import, tracking, video, zeroshot
+from . import agents, config, db, events, export, jobs, labeltiles, llm, media_import, tracking, video, zeroshot
 
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
@@ -331,6 +331,7 @@ def _reset_media(pid: str) -> None:
     for table in ("objects", "frames", "runs", "events"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
     db.execute("UPDATE revisions SET undone=1 WHERE project_id=? AND target IN ('object','frame')", pid)
+    db.set_setting(f"label_tiles_evidence:{pid}", {"boxes": 0, "tiny": 0})
     d = project_dir(pid)
     for sub in ("frames", "clips"):
         shutil.rmtree(d / sub, ignore_errors=True)
@@ -847,13 +848,17 @@ def labeling_estimate(pid: str) -> dict:
     unchecked = _unchecked_detector_frames(pid) if detector_trust(pid) is None else []
     check = len(_check_sample(unchecked))
     slot = llm.role_slots()["labeler"]
-    per = agents.LABELER_ESTIMATE_USD
+    tiles = label_tiles_plan(pid)
+    # A tiled frame costs one call for the whole frame plus one per tile.
+    calls = 1 + (tiles["tiles_per_frame"] if tiles["active"] else 0)
+    per = agents.LABELER_ESTIMATE_USD * calls
     return {
         "frames_selected": len(frames),
         "frames_cached": cached,
         "frames_to_pay": to_pay + check,
         "frames_check": check,
         "per_frame_usd": per,
+        "label_tiles": tiles,
         "estimate_usd": round((to_pay + check) * per, 2),
         # If the check fails, Claude also labels the rest of the detector frames.
         "max_usd": round((to_pay + len(unchecked)) * per, 2),
@@ -893,8 +898,19 @@ def _job_prelabel(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0 ORDER BY t", pid)
     total, confident, boxes, ms_total = len(frames), 0, 0, 0.0
     ctx.progress(0, total, "Loading the local detector (first run downloads ~350 MB)")
+    tile_mode = label_tiles_mode(pid)
+    seen = db.get_setting(f"label_tiles_evidence:{pid}", {"boxes": 0, "tiny": 0})
     for i, fr in enumerate(frames):
         dets, ms = zeroshot.detect(Path(fr["path"]), class_prompts)
+        wins = labeltiles.windows(fr["width"], fr["height"]) if tile_mode != "off" else []
+        sizes = [((d.box[2] - d.box[0]) * fr["width"], (d.box[3] - d.box[1]) * fr["height"]) for d in dets]
+        share = labeltiles.tiny_share(sizes, [max(fr["width"], fr["height"])] * len(sizes))
+        if share is not None:
+            seen = {"boxes": seen["boxes"] + len(sizes), "tiny": seen["tiny"] + round(share * len(sizes))}
+            db.set_setting(f"label_tiles_evidence:{pid}", seen)
+        if wins and (tile_mode == "on" or (share or 0.0) >= labeltiles.MIN_TINY_SHARE):
+            dets, extra_ms = zeroshot.detect_tiles(Path(fr["path"]), class_prompts, wins, dets)
+            ms += extra_ms
         ms_total += ms
         if zeroshot.is_confident(dets):
             _store_detector_proposals(pid, fr, dets, row["spec_version"])
@@ -924,6 +940,76 @@ def _store_detector_proposals(pid: str, fr, dets: list, spec_version: int) -> No
     db.execute("UPDATE frames SET status='proposed' WHERE id=?", fr["id"])
 
 
+def label_tiles_mode(pid: str) -> str:
+    return db.get_setting(f"label_tiles:{pid}", "auto")
+
+
+def set_label_tiles(pid: str, mode: str) -> dict:
+    _project_row(pid)
+    if mode not in labeltiles.MODES:
+        raise Invalid(f"Tile labeling is one of: {', '.join(labeltiles.MODES)}.")
+    db.set_setting(f"label_tiles:{pid}", mode)
+    return label_tiles_plan(pid)
+
+
+def label_tiles_plan(pid: str) -> dict:
+    """Whether pending frames are labeled in tiles. auto: only large frames, and only when the boxes known so far
+    (free detector, imports, reviewed frames) are mostly tiny in the image Claude gets."""
+    mode = label_tiles_mode(pid)
+    sizes = [(f["width"], f["height"]) for f in
+             db.all_rows("SELECT width, height FROM frames WHERE project_id=? AND status='pending'", pid)]
+    large = [wh for wh in sizes if labeltiles.windows(*wh)]
+    per_frame = len(labeltiles.windows(*large[0])) if large else 0
+    rows = db.all_rows("SELECT o.box_json, f.width, f.height FROM objects o JOIN frames f ON f.id=o.frame_id "
+                       "WHERE o.project_id=? AND o.state!='rejected'", pid)
+    boxes, sides = [], []
+    for r in rows:
+        b = db.loads(r["box_json"])
+        boxes.append(((b[2] - b[0]) * r["width"], (b[3] - b[1]) * r["height"]))
+        sides.append(max(r["width"], r["height"]))
+    share = labeltiles.tiny_share(boxes, sides)
+    # Sizes the free detector saw on frames it was not sure enough to label: evidence even without stored boxes.
+    seen = db.get_setting(f"label_tiles_evidence:{pid}", {"boxes": 0, "tiny": 0})
+    if seen["boxes"]:
+        known_tiny = round((share or 0.0) * len(boxes))
+        share = (known_tiny + seen["tiny"]) / (len(boxes) + seen["boxes"])
+    if not large:
+        active, reason = False, "small_frames"
+    elif mode == "on":
+        active, reason = True, "on"
+    elif mode == "off":
+        active, reason = False, "off"
+    elif share is None:
+        active, reason = False, "no_boxes_yet"
+    else:
+        active = share >= labeltiles.MIN_TINY_SHARE
+        reason = "tiny_objects" if active else "large_objects"
+    return {"mode": mode, "active": active, "reason": reason, "large_frames": len(large),
+            "tiles_per_frame": per_frame, "tiny_share": None if share is None else round(share, 3),
+            "tile_px": labeltiles.TILE}
+
+
+def _label_in_tiles(pid: str, fr, classes: list[dict], row, full: llm.CallResult) -> llm.CallResult:
+    """Claude on every tile of a large frame; merged with the full-frame answer into one result."""
+    import cv2
+
+    img = cv2.imread(str(fr["path"]), cv2.IMREAD_COLOR)
+    if img is None:
+        raise video.VideoError(f"Frame {Path(fr['path']).name} cannot be read.")
+    h, w = img.shape[:2]
+    parts, cost, cached = [], full.cost_usd, full.cached
+    for win in labeltiles.windows(w, h):
+        jpeg, size = labeltiles.crop_jpeg(img, win)
+        tag = f"{fr['sha']}:tile:{labeltiles.TILE}:{','.join(map(str, win))}"
+        r = agents.label_frame(pid, jpeg, tag, classes, row["spec_version"], size, row["prompt"])
+        parts.append((win, r.data.get("objects", [])))
+        cost += r.cost_usd
+        cached = cached and r.cached
+    objects = labeltiles.merge(full.data.get("objects", []), parts, w, h)
+    return llm.CallResult(data={**full.data, "objects": objects}, cached=cached, cost_usd=cost,
+                          key_slot=full.key_slot, model=full.model)
+
+
 def start_labeling(pid: str) -> dict:
     _classes(pid)
     _require_media(pid)
@@ -937,10 +1023,15 @@ def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     names = {c["name"] for c in classes}
     cost, cached, done = 0.0, 0, 0
 
+    tiles = label_tiles_plan(pid)["active"]
+
     def label(fr) -> llm.CallResult:
         jpeg = video.jpeg_for_model(Path(fr["path"]))
         size = video.model_image_size(fr["width"], fr["height"])
-        return agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size, row["prompt"])
+        full = agents.label_frame(pid, jpeg, fr["sha"], classes, row["spec_version"], size, row["prompt"])
+        if tiles and labeltiles.windows(fr["width"], fr["height"]):
+            return _label_in_tiles(pid, fr, classes, row, full)
+        return full
 
     check = None
     if detector_trust(pid) is None and (unchecked := _unchecked_detector_frames(pid)):
