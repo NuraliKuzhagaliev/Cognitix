@@ -395,6 +395,27 @@ def frame_masks(pid: str, fid: str, body: MasksIn) -> dict:
     return service.make_frame_masks(pid, fid, body.object_ids, body.redo)
 
 
+class MaskEditIn(BaseModel):
+    # The box the editor was opened on. A NaN is refused by the service with a 400 (refusing it here would put the
+    # NaN into the 422 body, which cannot be serialised as JSON).
+    box: list[float] = Field(min_length=4, max_length=4)
+    png_base64: str = Field(max_length=22_400_000)  # PNG of the box region, painted pixels opaque (~16 MB decoded)
+    updated_at: Optional[float] = None  # the object's version when the editor opened: a change since is refused
+
+
+@app.put("/api/projects/{pid}/objects/{oid}/mask")
+def save_mask(pid: str, oid: str, body: MaskEditIn) -> dict:
+    """A mask edited by hand (brush, eraser, polygon); an empty one removes the mask."""
+    import base64
+    import binascii
+
+    try:
+        png = base64.b64decode(body.png_base64, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise service.Invalid("The mask is not valid base64.") from exc
+    return service.save_object_mask(pid, oid, body.box, png, body.updated_at)
+
+
 @app.post("/api/projects/{pid}/masks")
 def project_masks(pid: str) -> dict:
     """Background job: masks for every reviewed box that has none yet."""

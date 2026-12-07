@@ -1,9 +1,10 @@
-import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, Shapes, SquareDashedMousePointer, Undo2, X } from "lucide-react";
+import { Brush, Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, Shapes, SquareDashedMousePointer, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, frameLabel, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { FrameCanvas, STATE_STYLE, stateWord } from "../components/FrameCanvas";
 import { JobPanel } from "../components/JobPanel";
+import { MaskEditor } from "../components/MaskEditor";
 import { isActive } from "../hooks";
 import { useLang, useT } from "../i18n";
 import { type StageKey, type StageT, useS } from "../i18n.stages";
@@ -15,6 +16,8 @@ const ACTION_TEXT: Record<string, StageKey> = {
   reject: "validate.act.reject",
   add: "validate.act.add",
   mark_reviewed: "validate.act.mark_reviewed",
+  mask: "validate.act.mask",
+  remask: "validate.act.remask",
 };
 
 function describeRevision(r: Revision, labels: Record<string, string>, s: StageT): string {
@@ -37,6 +40,8 @@ export function Validate() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const [maskBusy, setMaskBusy] = useState(false);
+  // The object whose mask is open in the editor, as it was when opened (a reload must not resize the canvas).
+  const [editing, setEditing] = useState<{ id: string; box: Box; mask: number[][] | null; updatedAt: number; frameId: string } | null>(null);
   const classes = p.spec?.objects ?? [];
   const classify = p.task === "classification";
   const [showMasks, setShowMasks] = useState(true);
@@ -118,7 +123,7 @@ export function Validate() {
       : frames;
 
   function goFrame(fid: string | null | undefined) {
-    if (!fid) return;
+    if (!fid || editing) return; // the mask editor is open: save or cancel first
     setMode("select");
     ws.go("validate", fid);
   }
@@ -193,6 +198,29 @@ export function Validate() {
       else ws.toast(s(redo ? "validate.maskKept" : "validate.maskNone"));
     });
   };
+  function openEditor(o: LabelObject) {
+    if (!frame || pending) return;
+    setMode("select");
+    setEditing({ id: o.id, box: o.box, mask: o.mask, updatedAt: o.updated_at, frameId: frame.id });
+  }
+  const saveMask = (png: string) => {
+    if (!editing) return;
+    let saved: LabelObject | null | undefined;
+    void mutate(async () => {
+      const r = await api.saveMask(p.id, editing.id, editing.box, png, editing.updatedAt);
+      saved = r.object;
+      return r;
+    }, true).then((ok) => {
+      if (!ok) return;
+      setEditing(null);
+      ws.toast(s(saved?.mask ? "validate.maskSaved" : "validate.maskRemoved"));
+    });
+  };
+  // Another frame (browser back, a link) or the object gone (undo in another tab): the editor closes.
+  useEffect(() => {
+    if (editing && (editing.frameId !== currentId || (frame && !frame.objects?.some((o) => o.id === editing.id && o.state !== "rejected"))))
+      setEditing(null);
+  }, [editing, currentId, frame]);
   async function startProjectMasks() {
     setError(null);
     try {
@@ -219,6 +247,7 @@ export function Validate() {
     function onKey(e: KeyboardEvent) {
       const t = e.target as HTMLElement;
       if (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName)) return;
+      if (editing) return; // the mask editor has its own keys
       const k = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && k === "z") {
         e.preventDefault();
@@ -235,9 +264,10 @@ export function Validate() {
         if (c) setClass(c.name);
       } else if (classify && k === "a") {
         if (frameLabelObj) setClass(frameLabelObj.cls);
-      } else if (classify && (k === "b" || k === "r" || k === "m" || k === "delete" || k === "tab" || k === "enter")) return; // a class, not boxes, decides the frame
+      } else if (classify && (k === "b" || k === "r" || k === "m" || k === "e" || k === "delete" || k === "tab" || k === "enter")) return; // a class, not boxes, decides the frame
       else if (k === "a") accept();
       else if (k === "m" && obj && obj.state !== "rejected") makeMasks([obj.id], !!obj.mask);
+      else if (k === "e" && obj && obj.state !== "rejected") openEditor(obj);
       else if (k === "r" || k === "delete") reject();
       else if (k === "b") setMode((m) => (m === "draw" ? "select" : "draw"));
       else if (k === "escape") setMode("select");
@@ -303,13 +333,13 @@ export function Validate() {
     <div className="validate">
       <div style={{ minWidth: 0 }}>
         <div className="row wrap" style={{ marginBottom: 10 }}>
-          <button className="btn sm" onClick={() => step(-1)} aria-label={s("validate.prev")} title={s("validate.prevTitle")}>
+          <button className="btn sm" onClick={() => step(-1)} disabled={!!editing} aria-label={s("validate.prev")} title={s("validate.prevTitle")}>
             <ChevronLeft size={16} />
           </button>
-          <button className="btn sm" onClick={() => step(1)} aria-label={s("validate.next")} title={s("validate.nextTitle")}>
+          <button className="btn sm" onClick={() => step(1)} disabled={!!editing} aria-label={s("validate.next")} title={s("validate.nextTitle")}>
             <ChevronRight size={16} />
           </button>
-          <button className="btn sm primary" onClick={() => goFrame(nextInQueue())} disabled={!nextInQueue()}>
+          <button className="btn sm primary" onClick={() => goFrame(nextInQueue())} disabled={!!editing || !nextInQueue()}>
             {s("validate.nextQueue")} <span className="kbd">N</span>
           </button>
           <label className="row" style={{ gap: 6, fontSize: 14 }}>
@@ -332,7 +362,7 @@ export function Validate() {
           )}
           <div className="spacer" />
           {!classify && (
-          <button className={`btn sm ${mode === "draw" ? "primary" : ""}`} onClick={() => setMode(mode === "draw" ? "select" : "draw")} aria-pressed={mode === "draw"}>
+          <button className={`btn sm ${mode === "draw" ? "primary" : ""}`} onClick={() => setMode(mode === "draw" ? "select" : "draw")} aria-pressed={mode === "draw"} disabled={!!editing}>
             <SquareDashedMousePointer size={15} aria-hidden /> {s("validate.addMissed")} <span className="kbd">B</span>
           </button>
           )}
@@ -351,7 +381,7 @@ export function Validate() {
               {s("validate.showMasks")}
             </label>
           )}
-          <button className="btn sm" onClick={undo} title={s("validate.undoTitle")}>
+          <button className="btn sm" onClick={undo} disabled={!!editing} title={s("validate.undoTitle")}>
             <Undo2 size={15} aria-hidden /> {s("validate.undo")} <span className="kbd">Ctrl+Z</span>
           </button>
         </div>
@@ -366,7 +396,23 @@ export function Validate() {
             </span>
           </div>
         )}
-        {frame && (
+        {frame && editing && (
+          <MaskEditor
+            key={editing.id}
+            src={frame.url}
+            width={frame.width}
+            height={frame.height}
+            alt={s("validate.frameAlt", { n: frame.frame_no, t: frameLabel(frame, p.media_kind, p.video?.clips) })}
+            box={editing.box}
+            mask={editing.mask}
+            color={STATE_STYLE[frame.objects?.find((o) => o.id === editing.id)?.state ?? "accepted"].color}
+            label={labels[frame.objects?.find((o) => o.id === editing.id)?.cls ?? ""] ?? ""}
+            saving={pending}
+            onSave={saveMask}
+            onCancel={() => setEditing(null)}
+          />
+        )}
+        {frame && !editing && (
           <FrameCanvas
             src={frame.url}
             width={frame.width}
@@ -408,6 +454,7 @@ export function Validate() {
               className={`tl-mark ${f.status === "validated" ? "validated" : f.disputed ? "disputed" : ""} ${f.id === currentId ? "current" : ""}`}
               style={{ left: `calc(8px + (100% - 16px) * ${f.t / duration})` }}
               onClick={() => goFrame(f.id)}
+              disabled={!!editing}
               title={`${frameLabel(f, p.media_kind, p.video?.clips)} · ${f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting")}`}
               aria-label={s("validate.frameAria", { t: frameLabel(f, p.media_kind, p.video?.clips), st: f.status === "validated" ? s("validate.stReviewed") : f.disputed ? s("validate.stDisputed") : s("validate.stWaiting") })}
             />
@@ -421,7 +468,7 @@ export function Validate() {
         </div>
         <div className="thumbs" aria-label={s("validate.thumbs")}>
           {visibleFrames.map((f) => (
-            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} aria-label={s("validate.openFrame", { t: frameLabel(f, p.media_kind, p.video?.clips) })}>
+            <button key={f.id} className={`thumb ${f.id === currentId ? "current" : ""} ${flaggedIds.has(f.id) ? "flagged" : ""}`} onClick={() => goFrame(f.id)} disabled={!!editing} aria-label={s("validate.openFrame", { t: frameLabel(f, p.media_kind, p.video?.clips) })}>
               <img src={f.url} alt="" loading="lazy" />
               <span className="thumb-meta">
                 <span className="mono">{frameLabel(f, p.media_kind, p.video?.clips)}</span>
@@ -516,7 +563,7 @@ export function Validate() {
               {s("validate.classHint", { n: Math.min(9, classes.length) })} {s("validate.regionHint")}
             </p>
             {frame.status === "validated" && nextInQueue() && (
-              <button className="btn primary" onClick={() => goFrame(nextInQueue())}>
+              <button className="btn primary" onClick={() => goFrame(nextInQueue())} disabled={!!editing}>
                 {s("validate.nextOpen")} <span className="kbd">N</span>
               </button>
             )}
@@ -600,7 +647,7 @@ export function Validate() {
                 )}
               </dl>
               <div className="row wrap" style={{ gap: 6 }}>
-                <button className="btn sm ok" onClick={accept} disabled={obj.state === "accepted"}>
+                <button className="btn sm ok" onClick={accept} disabled={!!editing || obj.state === "accepted"}>
                   <Check size={15} aria-hidden /> {s("validate.accept")} <span className="kbd">A</span>
                 </button>
                 <button
@@ -610,27 +657,30 @@ export function Validate() {
                 >
                   <Pencil size={15} aria-hidden /> {s("validate.fix")}
                 </button>
-                <button className="btn sm danger" onClick={reject} disabled={obj.state === "rejected"}>
+                <button className="btn sm danger" onClick={reject} disabled={!!editing || obj.state === "rejected"}>
                   <X size={15} aria-hidden /> {s("validate.reject")} <span className="kbd">R</span>
                 </button>
-                <button className="btn sm" onClick={() => makeMasks([obj.id], !!obj.mask)} disabled={pending || obj.state === "rejected"} title={s("validate.maskTitle")}>
+                <button className="btn sm" onClick={() => makeMasks([obj.id], !!obj.mask)} disabled={pending || !!editing || obj.state === "rejected"} title={s("validate.maskTitle")}>
                   <Shapes size={15} aria-hidden /> {maskBusy ? s("validate.maskBusy") : obj.mask ? s("validate.maskRedo") : s("validate.maskMake")} <span className="kbd">M</span>
+                </button>
+                <button className="btn sm" onClick={() => openEditor(obj)} disabled={pending || !!editing || obj.state === "rejected"} title={s("validate.maskEditTitle")}>
+                  <Brush size={15} aria-hidden /> {s("validate.maskEdit")} <span className="kbd">E</span>
                 </button>
               </div>
             </>
           )}
           {(frame?.objects ?? []).some((o) => o.state !== "rejected" && !o.mask) && (
-            <button className="btn sm ghost" style={{ justifySelf: "start" }} onClick={() => makeMasks()} disabled={pending}>
+            <button className="btn sm ghost" style={{ justifySelf: "start" }} onClick={() => makeMasks()} disabled={pending || !!editing}>
               <Shapes size={14} aria-hidden /> {s("validate.masksFrame")}
             </button>
           )}
           {frame && openCount === 0 && frame.status !== "validated" && (
-            <button className="btn primary" onClick={markReviewed}>
+            <button className="btn primary" onClick={markReviewed} disabled={!!editing}>
               <Check size={16} aria-hidden /> {s("validate.reviewed")} <span className="kbd">Enter</span>
             </button>
           )}
           {frame?.status === "validated" && nextInQueue() && (
-            <button className="btn primary" onClick={() => goFrame(nextInQueue())}>
+            <button className="btn primary" onClick={() => goFrame(nextInQueue())} disabled={!!editing}>
               {s("validate.nextOpen")} <span className="kbd">N</span>
             </button>
           )}

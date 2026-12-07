@@ -1471,12 +1471,15 @@ def _segment_frame(fr, objs: list) -> tuple[int, float]:
     for o, rings in zip(objs, polys):
         if not rings:
             continue
-        # The model takes seconds: if the box was moved, rejected or undone meanwhile, this mask belongs to a box
-        # that no longer exists, so it is not written.
+        # The model takes seconds: if meanwhile the box was moved, rejected or undone, or its mask was edited by hand,
+        # this result is stale and is not written (it would land on another box or wipe the hand edit).
         with db.tx() as c:
-            n = c.execute("UPDATE objects SET mask_json=?, updated_at=? WHERE id=? AND box_json=? AND state!='rejected'",
-                          (_mask_json(rings), ts, o["id"], o["box_json"])).rowcount
+            n = c.execute("UPDATE objects SET mask_json=?, updated_at=? WHERE id=? AND box_json=? AND mask_json IS ? "
+                          "AND state!='rejected'",
+                          (_mask_json(rings), ts, o["id"], o["box_json"], o["mask_json"])).rowcount
         stored += n
+        if n and o["mask_json"] is not None:  # a mask made again replaces one: Ctrl+Z brings the old one back
+            _record(fr["project_id"], "object", o["id"], "remask", _object_dict(o), _snapshot(o["id"]))
     return stored, ms
 
 
@@ -1498,6 +1501,43 @@ def make_frame_masks(pid: str, fid: str, object_ids: list[str] | None = None, re
     stored, ms = _segment_frame(fr, objs) if objs else (0, 0.0)
     return {"frame": get_frame(pid, fid), "counts": _counts(pid), "masks": stored, "model_ms": round(ms, 1),
             "model": masks.MODEL_NAME}
+
+
+def save_object_mask(pid: str, obj_id: str, box: list[float], png: bytes, updated_at: float | None = None) -> dict:
+    """A mask edited by hand (brush, eraser, polygon): a PNG of the box region. `box` is the box the editor was
+    opened on and `updated_at` the object's version then; if either has changed since (a moved box, a mask made or
+    edited in another tab), the edit is refused rather than pasted over it. An empty mask removes it. Recorded as a
+    revision, so Ctrl+Z brings the previous mask back."""
+    if get_project(pid)["task"] == "classification":
+        raise Invalid("Masks are made from object boxes; a classification project has one class per frame instead.")
+    before = _snapshot(obj_id)
+    if not before or not db.one("SELECT id FROM objects WHERE id=? AND project_id=?", obj_id, pid):
+        raise NotFound(obj_id)
+    if before["state"] == "rejected":
+        raise Invalid("A rejected box has no mask; restore the box first.")
+    # `not (d <= eps)` rather than `d > eps`: a NaN coordinate must count as changed.
+    if len(box) != 4 or any(not abs(float(a) - b) <= 1e-6 for a, b in zip(box, before["box"])):
+        raise Invalid("The box changed while the mask was being edited; open the editor again.")
+    stale = "The mask was changed elsewhere (another tab or the segmenter) while you edited it; open the editor again."
+    if updated_at is not None and before["updated_at"] != updated_at:
+        raise Invalid(stale)
+    if len(png) > masks.MAX_PNG_BYTES:
+        raise Invalid("The mask image is too large.")
+    fr = db.one("SELECT width, height FROM frames WHERE id=?", before["frame_id"])
+    try:
+        full = masks.mask_from_png(png, before["box"], fr["width"], fr["height"])
+    except ValueError as exc:
+        raise Invalid(str(exc)) from exc
+    mask = _mask_json(masks.mask_to_polygons(full, hand=True))
+    with db.tx() as c:  # the same checks again, inside the write: nothing can slip in between
+        n = c.execute("UPDATE objects SET mask_json=?, updated_at=? WHERE id=? AND box_json=? AND updated_at=? "
+                      "AND state!='rejected'",
+                      (mask, db.now(), obj_id, db.dumps(before["box"]), before["updated_at"])).rowcount
+    if not n:
+        raise Invalid(stale)
+    after = _snapshot(obj_id)
+    _record(pid, "object", obj_id, "mask", before, after)
+    return {"object": after, "frame": get_frame(pid, before["frame_id"]), "counts": _counts(pid)}
 
 
 def start_masks(pid: str) -> dict:
@@ -1569,10 +1609,12 @@ def undo(pid: str) -> dict:
     else:
         exists = db.one("SELECT box_json, mask_json FROM objects WHERE id=?", before["id"])
         if exists:
-            # Making a mask is not an undoable action: if the box stays the same, a mask made after this action
-            # stays too; if the box goes back, the mask that belonged to that box comes back with it.
+            # A mask from the segmenter is not an undoable action: if the box stays the same, a mask made after this
+            # action stays too; if the box goes back, the mask that belonged to that box comes back with it.
+            # Undoing a hand edit of the mask ("mask") brings the previous mask back.
             same_box = db.loads(exists["box_json"]) == before["box"]
-            mask_json = exists["mask_json"] if same_box and exists["mask_json"] else _mask_json(before.get("mask"))
+            keep = same_box and exists["mask_json"] and rev["action"] not in ("mask", "remask")
+            mask_json = exists["mask_json"] if keep else _mask_json(before.get("mask"))
             db.execute("UPDATE objects SET cls=?, box_json=?, state=?, mask_json=?, updated_at=? WHERE id=?",
                        before["cls"], db.dumps(before["box"]), before["state"], mask_json, db.now(), before["id"])
         else:

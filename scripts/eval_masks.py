@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
-from cognitix.masks import mask_to_polygons  # noqa: E402
+from cognitix.masks import mask_to_polygons, rasterize  # noqa: E402
 
 
 def gt_mask(ann: dict, h: int, w: int) -> np.ndarray:
@@ -37,13 +37,6 @@ def gt_mask(ann: dict, h: int, w: int) -> np.ndarray:
 
 def iou(a: np.ndarray, b: np.ndarray) -> float:
     return float((a & b).sum() / max(1, (a | b).sum()))
-
-
-def rasterise(rings: list[list[float]], h: int, w: int) -> np.ndarray:
-    m = np.zeros((h, w), np.uint8)
-    for ring in rings:
-        cv2.fillPoly(m, [(np.array(ring, np.float32).reshape(-1, 2) * [w, h]).round().astype(np.int32)], 1)
-    return m.astype(bool)
 
 
 def main() -> None:
@@ -92,7 +85,7 @@ def main() -> None:
                 if m.shape != g.shape:
                     m = cv2.resize(m.astype(np.uint8), (g.shape[1], g.shape[0]), interpolation=cv2.INTER_NEAREST) > 0
                 raw.append(iou(m, g))
-                stored.append(iou(rasterise(mask_to_polygons(m), *g.shape), g))
+                stored.append(iou(rasterize(mask_to_polygons(m), *g.shape), g))
                 (medium if a["area"] < 96 * 96 else large).append(raw[-1])
         report["models"][name] = {
             "mean_iou": round(float(np.mean(raw)), 4),

@@ -8,6 +8,8 @@ import shutil
 import zipfile
 from pathlib import Path
 
+from . import masks
+
 DATASET_STATES = {"accepted", "corrected", "added"}
 
 
@@ -27,13 +29,14 @@ def split_by_time(frames: list[dict], val_ratio: float = 0.2, cuts: list[float] 
 
 
 def polygon_area(rings: list[list[float]], width: int, height: int) -> float:
-    """Pixel area of polygons normalised to 0..1 (shoelace formula)."""
+    """Pixel area of a mask's rings normalised to 0..1 (shoelace formula). Holes have the opposite orientation
+    (see masks.py), so the signed sum subtracts them."""
     total = 0.0
     for r in rings:
         xs, ys = [v * width for v in r[0::2]], [v * height for v in r[1::2]]
         n = len(xs)
-        total += 0.5 * abs(sum(xs[i] * ys[(i + 1) % n] - xs[(i + 1) % n] * ys[i] for i in range(n)))
-    return total
+        total += 0.5 * sum(xs[i] * ys[(i + 1) % n] - xs[(i + 1) % n] * ys[i] for i in range(n))
+    return abs(total)
 
 
 def yolo_line(cls_index: int, box: list[float]) -> str:
@@ -58,9 +61,10 @@ def build_dataset(
     cls_index = {c: i for i, c in enumerate(classes)}
     coco = {"images": [], "annotations": [], "categories": [{"id": i, "name": c} for i, c in enumerate(classes)]}
     provenance = []
-    counts = {"train": 0, "val": 0, "boxes": 0, "masks": 0, "empty_frames": 0, "corrected": 0, "added": 0,
-              "rejected": 0}
+    counts = {"train": 0, "val": 0, "boxes": 0, "masks": 0, "masks_rle": 0, "mask_images": 0, "empty_frames": 0,
+              "corrected": 0, "added": 0, "rejected": 0}
     ann_id = 1
+    semantic: list[tuple[Path, int, int, list[tuple[int, list]]] | None] = []  # per image, None = not fully masked
     for img_id, fr in enumerate(sorted(frames, key=lambda f: f["t"]), start=1):
         part = split[fr["id"]]
         counts[part] += 1
@@ -73,6 +77,7 @@ def build_dataset(
              "frame_no": fr["frame_no"], "t": fr["t"]}
         )
         lines = []
+        painted: list[tuple[int, list]] | None = []
         for ob in objects_by_frame.get(fr["id"], []):
             if ob["state"] == "rejected":
                 counts["rejected"] += 1
@@ -93,17 +98,29 @@ def build_dataset(
             ann = {"id": ann_id, "image_id": img_id, "category_id": cls_index[ob["cls"]],
                    "bbox": [x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h], "area": (x2 - x1) * w * (y2 - y1) * h,
                    "iscrowd": 0}
-            if ob.get("mask"):  # COCO polygons in pixels; area is the mask's, as COCO evaluation expects
-                ann["segmentation"] = [[round(v * (w if i % 2 == 0 else h), 2) for i, v in enumerate(ring)]
-                                       for ring in ob["mask"]]
+            if ob.get("mask"):  # area is the mask's, as COCO evaluation expects
+                if masks.has_holes(ob["mask"]):  # COCO polygons cannot cut a hole: uncompressed RLE instead
+                    ann["segmentation"] = masks.rle_encode(masks.rasterize(ob["mask"], h, w))
+                    counts["masks_rle"] += 1
+                else:  # polygons in pixels
+                    ann["segmentation"] = [[round(v * (w if i % 2 == 0 else h), 2) for i, v in enumerate(ring)]
+                                           for ring in ob["mask"]]
                 ann["area"] = round(polygon_area(ob["mask"], w, h), 2)
                 counts["masks"] += 1
+                if painted is not None:
+                    painted.append((cls_index[ob["cls"]] + 1, ob["mask"]))
+            else:
+                painted = None  # a box without a mask: its pixels would be labelled background in the PNG
             coco["annotations"].append(ann)
             ann_id += 1
+        semantic.append((Path("masks") / part / name.replace(".jpg", ".png"), w, h, painted)
+                        if painted is not None else None)
         if not lines:
             counts["empty_frames"] += 1
         (out_dir / "labels" / part / name.replace(".jpg", ".txt")).write_text("\n".join(lines), encoding="utf-8")
 
+    if counts["masks"]:
+        counts["mask_images"] = _write_semantic_masks(out_dir, semantic)
     if not all(re.fullmatch(r"[a-z0-9_]{1,40}", c, re.ASCII) for c in classes):
         raise ValueError("unsafe class name")
     # JSON is valid YAML: a class name cannot inject extra YAML keys.
@@ -119,10 +136,33 @@ def build_dataset(
         "classes": classes,
         "split": f"by clip boundaries {cuts} (val = whole clips at the end)" if cuts else "contiguous time block (last 20% -> val)",
         "counts": counts,
+        "masks": "masks/<split>/<image>.png: one byte per pixel, 0 = background, k = class k-1 of `classes`; only "
+                 "for images where every box has a mask (an image with a box but no mask gets no PNG)"
+        if counts["masks"] else None,
         "objects": provenance,
     }
     (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
     return counts
+
+
+def _write_semantic_masks(out_dir: Path, semantic: list) -> int:
+    """Class-index PNGs for segmentation training (U-Net). Larger objects first, so a smaller one on top stays
+    visible where they overlap."""
+    import cv2
+    import numpy as np
+
+    written = 0
+    for item in semantic:
+        if item is None:
+            continue
+        rel, w, h, painted = item
+        img = np.zeros((h, w), np.uint8)
+        for value, rings in sorted(painted, key=lambda x: -polygon_area(x[1], w, h)):
+            img[masks.rasterize(rings, h, w)] = value
+        (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out_dir / rel), img)
+        written += 1
+    return written
 
 
 CROP_MAX_SIDE = 640  # classification crops are stored no larger than this; the model reads them at 224 px

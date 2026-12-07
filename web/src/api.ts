@@ -116,6 +116,9 @@ export const api = {
   /** Masks from the boxes of one frame (local segmenter on the CPU). */
   frameMasks: (pid: string, fid: string, body: { object_ids?: string[]; redo?: boolean } = {}) =>
     request<Mutation & { masks: number; model_ms: number; model: string }>("POST", `/api/projects/${pid}/frames/${fid}/masks`, body),
+  /** A mask edited by hand: PNG (base64) of the box region; `box` is the box the editor was opened on. */
+  saveMask: (pid: string, oid: string, box: number[], pngBase64: string, updatedAt: number) =>
+    request<Mutation>("PUT", `/api/projects/${pid}/objects/${oid}/mask`, { box, png_base64: pngBase64, updated_at: updatedAt }),
   /** Background job: masks for every reviewed box without one. */
   startMasks: (pid: string) => request<Job>("POST", `/api/projects/${pid}/masks`),
   /** Classification: set the frame's one class (and mark it reviewed). */
