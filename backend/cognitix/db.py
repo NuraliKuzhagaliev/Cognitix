@@ -190,6 +190,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
     fcols = {r[1] for r in conn.execute("PRAGMA table_info(frames)")}
     if "prelabeled" not in fcols:  # 1 = the local detector already looked at this frame
         conn.execute("ALTER TABLE frames ADD COLUMN prelabeled INTEGER NOT NULL DEFAULT 0")
+    ocols = {r[1] for r in conn.execute("PRAGMA table_info(objects)")}
+    if "mask_json" not in ocols:  # polygons normalised 0..1 (masks.py); NULL = box only
+        conn.execute("ALTER TABLE objects ADD COLUMN mask_json TEXT")
 
 
 def is_initialized() -> bool:

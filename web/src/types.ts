@@ -59,6 +59,7 @@ export interface Counts {
   objects_corrected: number;
   objects_rejected: number;
   objects_added: number;
+  objects_masked: number;
   events: number;
 }
 
@@ -155,6 +156,8 @@ export interface LabelObject {
   confidence: number | null;
   note: string | null;
   provenance: Provenance | null;
+  /** Mask polygons normalised 0..1, made from the box by the local segmenter; null = box only. */
+  mask: number[][] | null;
   updated_at: number;
 }
 
@@ -188,7 +191,7 @@ export interface Frame {
 export interface Job {
   id: string;
   project_id: string;
-  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline" | "prelabel" | "photos";
+  kind: "ingest" | "label" | "track" | "train" | "package" | "keyframes" | "pipeline" | "prelabel" | "photos" | "masks";
   status: "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
   progress: {
     done?: number;

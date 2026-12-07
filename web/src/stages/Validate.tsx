@@ -1,8 +1,10 @@
-import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, SquareDashedMousePointer, Undo2, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Database, Download, Pencil, Plus, ScanSearch, Shapes, SquareDashedMousePointer, Undo2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api, frameLabel, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { FrameCanvas, STATE_STYLE, stateWord } from "../components/FrameCanvas";
+import { JobPanel } from "../components/JobPanel";
+import { isActive } from "../hooks";
 import { useLang, useT } from "../i18n";
 import { type StageKey, type StageT, useS } from "../i18n.stages";
 import type { Box, Dataset, Finding, Frame, LabelObject, Revision } from "../types";
@@ -34,8 +36,11 @@ export function Validate() {
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
+  const [maskBusy, setMaskBusy] = useState(false);
   const classes = p.spec?.objects ?? [];
   const classify = p.task === "classification";
+  const [showMasks, setShowMasks] = useState(true);
+  const masksJob = ws.latestJob("masks");
   const [drawCls, setDrawCls] = useState(classes[0]?.name ?? "");
   const labels = useMemo(() => Object.fromEntries(classes.map((c) => [c.name, c.label_ru])), [classes]);
   const duration = videoInfo(p.video)?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
@@ -172,6 +177,35 @@ export function Validate() {
     void mutate(() => api.addObject(p.id, frame.id, drawCls, box));
   };
   const markReviewed = () => frame && void mutate(() => api.markReviewed(p.id, frame.id), true);
+  // Masks from boxes: the local segmenter runs on the CPU, a few seconds per frame.
+  const makeMasks = (objectIds?: string[], redo = false) => {
+    if (!frame || pending) return;
+    let made: { masks: number; model_ms: number } | null = null;
+    setMaskBusy(true);
+    void mutate(async () => {
+      const r = await api.frameMasks(p.id, frame.id, { object_ids: objectIds, redo });
+      made = r;
+      return r;
+    }, true).then((saved) => {
+      setMaskBusy(false);
+      if (!saved || !made) return;
+      if (made.masks > 0) ws.toast(s("validate.maskDone", { n: made.masks, s: (made.model_ms / 1000).toFixed(1) }));
+      else ws.toast(s(redo ? "validate.maskKept" : "validate.maskNone"));
+    });
+  };
+  async function startProjectMasks() {
+    setError(null);
+    try {
+      await api.startMasks(p.id);
+      await ws.refreshJobs();
+    } catch (e) {
+      setError((e as ApiError).message);
+    }
+  }
+  useEffect(() => {
+    if (masksJob?.status === "done") void loadList().then(() => (currentId ? api.frame(p.id, currentId).then(setFrame) : undefined));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [masksJob?.status]);
   // Classification: one label per frame; the first decision on an open frame moves on to the next open one.
   const frameLabelObj = frame?.objects?.find((o) => o.state !== "rejected") ?? null;
   const setClass = (cls: string) => {
@@ -201,8 +235,9 @@ export function Validate() {
         if (c) setClass(c.name);
       } else if (classify && k === "a") {
         if (frameLabelObj) setClass(frameLabelObj.cls);
-      } else if (classify && (k === "b" || k === "r" || k === "delete" || k === "tab" || k === "enter")) return; // a class, not boxes, decides the frame
+      } else if (classify && (k === "b" || k === "r" || k === "m" || k === "delete" || k === "tab" || k === "enter")) return; // a class, not boxes, decides the frame
       else if (k === "a") accept();
+      else if (k === "m" && obj && obj.state !== "rejected") makeMasks([obj.id], !!obj.mask);
       else if (k === "r" || k === "delete") reject();
       else if (k === "b") setMode((m) => (m === "draw" ? "select" : "draw"));
       else if (k === "escape") setMode("select");
@@ -310,6 +345,12 @@ export function Validate() {
               ))}
             </select>
           )}
+          {!classify && p.counts.objects_masked > 0 && (
+            <label className="row" style={{ gap: 6, fontSize: 14 }}>
+              <input type="checkbox" checked={showMasks} onChange={(e) => setShowMasks(e.target.checked)} />
+              {s("validate.showMasks")}
+            </label>
+          )}
           <button className="btn sm" onClick={undo} title={s("validate.undoTitle")}>
             <Undo2 size={15} aria-hidden /> {s("validate.undo")} <span className="kbd">Ctrl+Z</span>
           </button>
@@ -339,8 +380,10 @@ export function Validate() {
               label: labels[o.cls] ?? o.cls,
               originalBox: o.original_box,
               fromDetector: o.source === "detector",
+              mask: o.mask,
             }))}
             selectedId={selected}
+            showMasks={showMasks}
             onSelect={setSelected}
             onBoxCommit={classify ? undefined : commitBox}
             onDraw={classify ? undefined : addBox}
@@ -517,6 +560,8 @@ export function Validate() {
                     ))}
                   </select>
                 </dd>
+                <dt>{s("validate.mask")}</dt>
+                <dd>{obj.mask ? s("validate.maskYes", { n: obj.mask.reduce((a, r) => a + r.length / 2, 0) }) : s("validate.maskNo")}</dd>
                 <dt>{s("validate.source")}</dt>
                 <dd>
                   {obj.source === "claude"
@@ -568,8 +613,16 @@ export function Validate() {
                 <button className="btn sm danger" onClick={reject} disabled={obj.state === "rejected"}>
                   <X size={15} aria-hidden /> {s("validate.reject")} <span className="kbd">R</span>
                 </button>
+                <button className="btn sm" onClick={() => makeMasks([obj.id], !!obj.mask)} disabled={pending || obj.state === "rejected"} title={s("validate.maskTitle")}>
+                  <Shapes size={15} aria-hidden /> {maskBusy ? s("validate.maskBusy") : obj.mask ? s("validate.maskRedo") : s("validate.maskMake")} <span className="kbd">M</span>
+                </button>
               </div>
             </>
+          )}
+          {(frame?.objects ?? []).some((o) => o.state !== "rejected" && !o.mask) && (
+            <button className="btn sm ghost" style={{ justifySelf: "start" }} onClick={() => makeMasks()} disabled={pending}>
+              <Shapes size={14} aria-hidden /> {s("validate.masksFrame")}
+            </button>
           )}
           {frame && openCount === 0 && frame.status !== "validated" && (
             <button className="btn primary" onClick={markReviewed}>
@@ -610,6 +663,22 @@ export function Validate() {
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
             {s("validate.datasetHint")}
           </p>
+          {!classify && (
+            <div className="stack" style={{ gap: 6 }}>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                {s("validate.masksHint")} {s("validate.masksCount", { m: p.counts.objects_masked, n: p.counts.objects_accepted + p.counts.objects_corrected + p.counts.objects_added })}
+              </p>
+              <button className="btn sm" style={{ justifySelf: "start" }} onClick={() => void startProjectMasks()} disabled={isActive(masksJob) || p.counts.frames_validated === 0}>
+                <Shapes size={15} aria-hidden /> {s("validate.masksProject")}
+              </button>
+              {masksJob && masksJob.status !== "done" && <JobPanel job={masksJob} onChanged={() => void ws.refreshJobs()} />}
+              {masksJob?.status === "done" && Array.isArray(masksJob.result?.skipped_frames) && masksJob.result.skipped_frames.length > 0 && (
+                <p role="status" style={{ margin: 0, fontSize: 13, color: "var(--warn)" }} title={(masksJob.result.skipped_frames as string[]).join("\n")}>
+                  {s("validate.masksSkipped", { n: masksJob.result.skipped_frames.length })}
+                </p>
+              )}
+            </div>
+          )}
           <button className="btn" onClick={() => void buildDataset()} disabled={busy || p.counts.frames_validated === 0}>
             <Database size={16} aria-hidden /> {s("validate.build")}
           </button>

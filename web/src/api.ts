@@ -113,6 +113,11 @@ export const api = {
   addObject: (pid: string, fid: string, cls: string, box: number[]) =>
     request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/objects`, { cls, box }),
   markReviewed: (pid: string, fid: string) => request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/reviewed`),
+  /** Masks from the boxes of one frame (local segmenter on the CPU). */
+  frameMasks: (pid: string, fid: string, body: { object_ids?: string[]; redo?: boolean } = {}) =>
+    request<Mutation & { masks: number; model_ms: number; model: string }>("POST", `/api/projects/${pid}/frames/${fid}/masks`, body),
+  /** Background job: masks for every reviewed box without one. */
+  startMasks: (pid: string) => request<Job>("POST", `/api/projects/${pid}/masks`),
   /** Classification: set the frame's one class (and mark it reviewed). */
   setFrameClass: (pid: string, fid: string, cls: string) => request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/class`, { cls }),
   undo: (pid: string) => request<Mutation & { undone: string }>("POST", `/api/projects/${pid}/undo`),

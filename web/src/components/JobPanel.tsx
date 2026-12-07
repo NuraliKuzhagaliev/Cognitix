@@ -14,6 +14,7 @@ const TITLE: Record<Job["kind"], PartKey> = {
   pipeline: "job.pipeline",
   prelabel: "job.prelabel",
   photos: "job.photos",
+  masks: "job.masks",
 };
 
 /** Long-operation panel: what is done, what is happening now, and whether it is safe to leave the page. */

@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-from . import agents, config, db, events, export, jobs, labeltiles, llm, media_import, tracking, video, zeroshot
+from . import agents, config, db, events, export, jobs, labeltiles, llm, masks, media_import, tracking, video, zeroshot
 
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
@@ -51,6 +51,11 @@ def _touch(pid: str, **fields: object) -> None:
     db.execute(f"UPDATE projects SET {sets}{', ' if sets else ''}updated_at=? WHERE id=?", *fields.values(), db.now(), pid)
 
 
+def _mask_json(mask: list | None) -> str | None:
+    """SQL NULL (not the JSON text "null") when there is no mask, so `mask_json IS NULL` means "box only"."""
+    return db.dumps(mask) if mask else None
+
+
 def _object_dict(row) -> dict:
     return {
         "id": row["id"],
@@ -63,6 +68,7 @@ def _object_dict(row) -> dict:
         "confidence": row["confidence"],
         "note": row["note"],
         "provenance": db.loads(row["provenance_json"]),
+        "mask": db.loads(row["mask_json"]),
         "updated_at": row["updated_at"],
     }
 
@@ -122,7 +128,8 @@ def _counts(pid: str) -> dict:
     )
     ob = db.one(
         "SELECT SUM(state='proposed') p, SUM(state='accepted') a, SUM(state='corrected') c, SUM(state='rejected') r, "
-        "SUM(state='added') ad FROM objects WHERE project_id=?",
+        "SUM(state='added') ad, SUM(state IN ('accepted','corrected','added') AND mask_json IS NOT NULL) m "
+        "FROM objects WHERE project_id=?",
         pid,
     )
     ev = db.one("SELECT COUNT(*) n FROM events WHERE project_id=?", pid)
@@ -136,6 +143,7 @@ def _counts(pid: str) -> dict:
         "objects_corrected": ob["c"] or 0,
         "objects_rejected": ob["r"] or 0,
         "objects_added": ob["ad"] or 0,
+        "objects_masked": ob["m"] or 0,
         "events": ev["n"] or 0,
     }
 
@@ -1375,8 +1383,10 @@ def object_action(pid: str, obj_id: str, action: str, box: list | None = None, c
         new_box = _validate_box(box) if box is not None else before["box"]
         new_cls = cls or before["cls"]
         state = "added" if before["source"] == "user" else "corrected"
-        db.execute("UPDATE objects SET box_json=?, cls=?, state=?, updated_at=? WHERE id=?",
-                   db.dumps(new_box), new_cls, state, ts, obj_id)
+        # A mask follows the box it was made from: a moved box drops it (make it again from the new box).
+        mask = before["mask"] if new_box == before["box"] else None
+        db.execute("UPDATE objects SET box_json=?, cls=?, state=?, mask_json=?, updated_at=? WHERE id=?",
+                   db.dumps(new_box), new_cls, state, _mask_json(mask), ts, obj_id)
     elif action == "reject":
         if before["source"] == "user":
             db.execute("DELETE FROM objects WHERE id=?", obj_id)
@@ -1440,6 +1450,88 @@ def set_frame_class(pid: str, fid: str, cls: str) -> dict:
     return {"frame": get_frame(pid, fid), "counts": _counts(pid)}
 
 
+# ---------- Masks from boxes ----------
+
+def _require_masks(pid: str) -> None:
+    if get_project(pid)["task"] == "classification":
+        raise Invalid("Masks are made from object boxes; a classification project has one class per frame instead.")
+    if not masks.available():
+        raise Invalid("The local segmenter needs ultralytics: pip install -r backend/requirements.txt")
+
+
+def _segment_frame(fr, objs: list) -> tuple[int, float]:
+    """Masks for `objs` (rows of one frame) from their boxes; returns how many were stored and the model time."""
+    import cv2
+
+    img = cv2.imread(str(fr["path"]), cv2.IMREAD_COLOR)
+    if img is None:
+        raise video.VideoError(f"Frame {Path(fr['path']).name} cannot be read.")
+    polys, ms = masks.segment_boxes(img, [db.loads(o["box_json"]) for o in objs])
+    ts, stored = db.now(), 0
+    for o, rings in zip(objs, polys):
+        if not rings:
+            continue
+        # The model takes seconds: if the box was moved, rejected or undone meanwhile, this mask belongs to a box
+        # that no longer exists, so it is not written.
+        with db.tx() as c:
+            n = c.execute("UPDATE objects SET mask_json=?, updated_at=? WHERE id=? AND box_json=? AND state!='rejected'",
+                          (_mask_json(rings), ts, o["id"], o["box_json"])).rowcount
+        stored += n
+    return stored, ms
+
+
+def make_frame_masks(pid: str, fid: str, object_ids: list[str] | None = None, redo: bool = False) -> dict:
+    """Masks for the boxes of one frame (seconds on a CPU). Without `object_ids`: every box that has none yet;
+    `redo` makes them again. Rejected boxes never get one."""
+    _require_masks(pid)
+    fr = db.one("SELECT * FROM frames WHERE id=? AND project_id=?", fid, pid)
+    if not fr:
+        raise NotFound(fid)
+    objs = db.all_rows("SELECT * FROM objects WHERE frame_id=? AND state!='rejected' ORDER BY created_at", fid)
+    if object_ids is not None:
+        unknown = set(object_ids) - {o["id"] for o in objs}
+        if unknown:
+            raise Invalid("Some objects are not on this frame or are rejected.")
+        objs = [o for o in objs if o["id"] in set(object_ids)]
+    if not redo:
+        objs = [o for o in objs if o["mask_json"] is None]
+    stored, ms = _segment_frame(fr, objs) if objs else (0, 0.0)
+    return {"frame": get_frame(pid, fid), "counts": _counts(pid), "masks": stored, "model_ms": round(ms, 1),
+            "model": masks.MODEL_NAME}
+
+
+def start_masks(pid: str) -> dict:
+    """Background job: masks for every box on reviewed frames that has none yet."""
+    _require_masks(pid)
+    return jobs.start(pid, "masks", {})
+
+
+@jobs.register("masks")
+def _job_masks(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
+    frames = db.all_rows(
+        "SELECT f.* FROM frames f WHERE f.project_id=? AND f.status='validated' AND EXISTS (SELECT 1 FROM objects o "
+        "WHERE o.frame_id=f.id AND o.state!='rejected' AND o.mask_json IS NULL) ORDER BY f.t", pid)
+    total, made, model_ms = len(frames), 0, 0.0
+    ctx.progress(0, total, f"Making masks from the reviewed boxes ({masks.MODEL_NAME}, CPU)")
+    skipped: list[str] = []
+    for i, fr in enumerate(frames):
+        objs = db.all_rows("SELECT * FROM objects WHERE frame_id=? AND state!='rejected' AND mask_json IS NULL "
+                           "ORDER BY created_at", fr["id"])
+        try:
+            n, ms = _segment_frame(fr, objs)
+        except (video.VideoError, RuntimeError) as exc:
+            if isinstance(exc, masks.SegmenterError):
+                raise  # no model at all: every frame would fail the same way
+            skipped.append(f"{Path(fr['path']).name}: {exc}")  # one broken frame must not stop the job or a resume
+            continue
+        made += n
+        model_ms += ms
+        ctx.progress(i + 1, total, f"Masks: {i + 1} of {total} frames, {made} masks")
+    done = total - len(skipped)
+    return {"frames": done, "masks": made, "skipped_frames": skipped, "model": masks.MODEL_NAME,
+            "model_ms_per_frame": round(model_ms / done, 1) if done else None}
+
+
 def mark_frame_reviewed(pid: str, fid: str) -> dict:
     """Confirm a frame as fully checked, e.g. an empty frame (negative example) or after adding missed objects."""
     row = db.one("SELECT * FROM frames WHERE id=? AND project_id=?", fid, pid)
@@ -1475,17 +1567,21 @@ def undo(pid: str) -> dict:
         frame_id = after["frame_id"]
         restore_status = after.get("frame_status_before")
     else:
-        exists = db.one("SELECT id FROM objects WHERE id=?", before["id"])
+        exists = db.one("SELECT box_json, mask_json FROM objects WHERE id=?", before["id"])
         if exists:
-            db.execute("UPDATE objects SET cls=?, box_json=?, state=?, updated_at=? WHERE id=?",
-                       before["cls"], db.dumps(before["box"]), before["state"], db.now(), before["id"])
+            # Making a mask is not an undoable action: if the box stays the same, a mask made after this action
+            # stays too; if the box goes back, the mask that belonged to that box comes back with it.
+            same_box = db.loads(exists["box_json"]) == before["box"]
+            mask_json = exists["mask_json"] if same_box and exists["mask_json"] else _mask_json(before.get("mask"))
+            db.execute("UPDATE objects SET cls=?, box_json=?, state=?, mask_json=?, updated_at=? WHERE id=?",
+                       before["cls"], db.dumps(before["box"]), before["state"], mask_json, db.now(), before["id"])
         else:
             db.execute(
                 "INSERT INTO objects(id, project_id, frame_id, cls, box_json, original_box_json, source, state, confidence, "
-                "note, provenance_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "note, provenance_json, mask_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 before["id"], pid, before["frame_id"], before["cls"], db.dumps(before["box"]),
                 db.dumps(before["original_box"]), before["source"], before["state"], before["confidence"],
-                before["note"], db.dumps(before["provenance"]), db.now(), db.now(),
+                before["note"], db.dumps(before["provenance"]), _mask_json(before.get("mask")), db.now(), db.now(),
             )
         frame_id = before["frame_id"]
     db.execute("UPDATE revisions SET undone=1 WHERE id=?", rev["id"])

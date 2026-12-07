@@ -26,6 +26,16 @@ def split_by_time(frames: list[dict], val_ratio: float = 0.2, cuts: list[float] 
     return {f["id"]: ("val" if f["id"] in val_ids else "train") for f in ordered}
 
 
+def polygon_area(rings: list[list[float]], width: int, height: int) -> float:
+    """Pixel area of polygons normalised to 0..1 (shoelace formula)."""
+    total = 0.0
+    for r in rings:
+        xs, ys = [v * width for v in r[0::2]], [v * height for v in r[1::2]]
+        n = len(xs)
+        total += 0.5 * abs(sum(xs[i] * ys[(i + 1) % n] - xs[(i + 1) % n] * ys[i] for i in range(n)))
+    return total
+
+
 def yolo_line(cls_index: int, box: list[float]) -> str:
     x1, y1, x2, y2 = (min(1.0, max(0.0, v)) for v in box)
     return f"{cls_index} {(x1 + x2) / 2:.6f} {(y1 + y2) / 2:.6f} {x2 - x1:.6f} {y2 - y1:.6f}"
@@ -48,7 +58,8 @@ def build_dataset(
     cls_index = {c: i for i, c in enumerate(classes)}
     coco = {"images": [], "annotations": [], "categories": [{"id": i, "name": c} for i, c in enumerate(classes)]}
     provenance = []
-    counts = {"train": 0, "val": 0, "boxes": 0, "empty_frames": 0, "corrected": 0, "added": 0, "rejected": 0}
+    counts = {"train": 0, "val": 0, "boxes": 0, "masks": 0, "empty_frames": 0, "corrected": 0, "added": 0,
+              "rejected": 0}
     ann_id = 1
     for img_id, fr in enumerate(sorted(frames, key=lambda f: f["t"]), start=1):
         part = split[fr["id"]]
@@ -79,11 +90,15 @@ def build_dataset(
             lines.append(yolo_line(cls_index[ob["cls"]], ob["box"]))
             x1, y1, x2, y2 = ob["box"]
             w, h = fr["width"], fr["height"]
-            coco["annotations"].append(
-                {"id": ann_id, "image_id": img_id, "category_id": cls_index[ob["cls"]],
-                 "bbox": [x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h], "area": (x2 - x1) * w * (y2 - y1) * h,
-                 "iscrowd": 0}
-            )
+            ann = {"id": ann_id, "image_id": img_id, "category_id": cls_index[ob["cls"]],
+                   "bbox": [x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h], "area": (x2 - x1) * w * (y2 - y1) * h,
+                   "iscrowd": 0}
+            if ob.get("mask"):  # COCO polygons in pixels; area is the mask's, as COCO evaluation expects
+                ann["segmentation"] = [[round(v * (w if i % 2 == 0 else h), 2) for i, v in enumerate(ring)]
+                                       for ring in ob["mask"]]
+                ann["area"] = round(polygon_area(ob["mask"], w, h), 2)
+                counts["masks"] += 1
+            coco["annotations"].append(ann)
             ann_id += 1
         if not lines:
             counts["empty_frames"] += 1

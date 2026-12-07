@@ -10,6 +10,8 @@ export interface CanvasObject {
   label: string;
   originalBox?: Box | null;
   fromDetector?: boolean;
+  /** Mask polygons normalised 0..1 ([x1, y1, x2, y2, ...] per ring), drawn filled under the box. */
+  mask?: number[][] | null;
 }
 
 type Mode = "select" | "draw" | "zone";
@@ -33,6 +35,8 @@ interface Props {
   alt: string;
   /** Read-only suggestion boxes (e.g. the label auditor's proposed fix), drawn dashed in violet. */
   suggestions?: { id: string; box: Box; label: string }[];
+  /** Draw object masks (default true). */
+  showMasks?: boolean;
 }
 
 const SUGGESTION_COLOR = "#b48cff";
@@ -223,6 +227,17 @@ export function FrameCanvas(p: Props) {
           const [x1, y1, x2, y2] = box;
           return (
             <g key={o.id} opacity={o.state === "rejected" && !sel ? 0.55 : 1}>
+              {o.mask && o.mask.length > 0 && p.showMasks !== false && draft?.id !== o.id && (
+                <path
+                  d={o.mask.map((ring) => ring.reduce((acc, v, i) => acc + (i % 2 === 0 ? `${i === 0 ? "M" : "L"}${sx(v)},` : `${sy(v)} `), "") + "Z").join(" ")}
+                  fill={st.color}
+                  fillOpacity={sel ? 0.4 : 0.28}
+                  fillRule="evenodd"
+                  stroke={st.color}
+                  strokeWidth={stroke * 0.6}
+                  pointerEvents="none"
+                />
+              )}
               {o.originalBox && (o.state === "corrected" || sel) && o.originalBox.some((v, i) => Math.abs(v - box[i]) > 0.001) && (
                 <g>
                   <rect

@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, metrics, ml_service, pipeline, service, video
+from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, masks, metrics, ml_service, pipeline, service, video
 
 
 @asynccontextmanager
@@ -69,6 +69,11 @@ async def _invalid(_: Request, exc: service.Invalid) -> JSONResponse:
 @app.exception_handler(video.VideoError)
 async def _video_error(_: Request, exc: video.VideoError) -> JSONResponse:
     return JSONResponse({"error": "corrupt_video", "message": str(exc)}, status_code=422)
+
+
+@app.exception_handler(masks.SegmenterError)
+async def _segmenter_error(_: Request, exc: masks.SegmenterError) -> JSONResponse:
+    return JSONResponse({"error": exc.code, "message": str(exc)}, status_code=503)
 
 
 @app.exception_handler(llm.LlmError)
@@ -377,6 +382,23 @@ class FrameClassIn(BaseModel):
 def frame_class(pid: str, fid: str, body: FrameClassIn) -> dict:
     """Classification projects: set the frame's class (accepts or corrects Claude's label)."""
     return service.set_frame_class(pid, fid, body.cls)
+
+
+class MasksIn(BaseModel):
+    object_ids: list[str] | None = Field(None, max_length=500)
+    redo: bool = False
+
+
+@app.post("/api/projects/{pid}/frames/{fid}/masks")
+def frame_masks(pid: str, fid: str, body: MasksIn) -> dict:
+    """Masks from the boxes of one frame (local segmenter, CPU; seconds)."""
+    return service.make_frame_masks(pid, fid, body.object_ids, body.redo)
+
+
+@app.post("/api/projects/{pid}/masks")
+def project_masks(pid: str) -> dict:
+    """Background job: masks for every reviewed box that has none yet."""
+    return service.start_masks(pid)
 
 
 @app.post("/api/projects/{pid}/frames/{fid}/reviewed")
