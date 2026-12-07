@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import subprocess
 import sys
 import time
@@ -114,7 +115,12 @@ def test_classification_project_end_to_end(client: TestClient, monkeypatch: pyte
     crop = cv2.imread(str(next((ds_dir / "images").rglob("*.jpg"))))
     assert crop.shape[:2] == (168, 160), "the dataset stores the zone crop"
     assert np.abs(crop[2, 2].astype(int) - runtime.ZONE_FILL).max() < 12, "the margin outside the zone is greyed"
+    # Boxes and frame classes are different labels: the task type is fixed once frames are labeled.
+    r = client.put(f"/api/projects/{pid}/spec", json={**SPEC, "task": "detection"})
+    assert r.status_code == 400 and "task type" in r.json()["message"]
 
+    if importlib.util.find_spec("torch") is None:  # CI installs only the server requirements (requirements.txt)
+        pytest.skip("training and packaging the classifier need torch (backend/requirements-ml.txt)")
     r = client.post(f"/api/projects/{pid}/train", json={"epochs": 8, "patience": 8})
     assert r.status_code == 200, r.text
     train = _wait(client, pid, "train")["result"]
@@ -137,9 +143,6 @@ def test_classification_project_end_to_end(client: TestClient, monkeypatch: pyte
     assert proc.returncode == 0, proc.stderr
     assert "busy.jpg:" in proc.stdout and "1 image(s)" in proc.stdout
 
-    # Boxes and frame classes are different labels: the task type is fixed once frames are labeled.
-    r = client.put(f"/api/projects/{pid}/spec", json={**SPEC, "task": "detection"})
-    assert r.status_code == 400 and "task type" in r.json()["message"]
     # Every crop depends on the zone: redrawing it makes the dataset (and so training and package) stale.
     steps = {s["id"]: s["status"] for s in client.get(f"/api/projects/{pid}/pipeline").json()["steps"]}
     assert steps["dataset"] == "done" and steps["package"] == "done"
@@ -149,23 +152,35 @@ def test_classification_project_end_to_end(client: TestClient, monkeypatch: pyte
     assert steps["dataset"] != "done" and steps["train"] != "done", steps
 
 
+def _bright_classifier(path: Path) -> None:
+    """An ONNX classifier with the package's interface (input "images" [1, 3, 224, 224], output "probs" [1, 2]) that
+    says "occupied" when the crop is bright: enough to test the timeline logic. Built with the onnx helper, so the test
+    does not need torch (CI installs only the server requirements)."""
+    onnx = pytest.importorskip("onnx")
+    from onnx import TensorProto, helper
+
+    from cognitix.ml.classify import IMGSZ
+
+    w = np.array([[10 / 3, -10 / 3]] * 3, np.float32)  # mean of the 3 channel means x 10, as logits (+, -)
+    graph = helper.make_graph(
+        [helper.make_node("GlobalAveragePool", ["images"], ["pooled"]),
+         helper.make_node("Flatten", ["pooled"], ["flat"], axis=1),
+         helper.make_node("MatMul", ["flat", "w"], ["logits"]),
+         helper.make_node("Softmax", ["logits"], ["probs"], axis=1)],
+        "bright",
+        [helper.make_tensor_value_info("images", TensorProto.FLOAT, [1, 3, IMGSZ, IMGSZ])],
+        [helper.make_tensor_value_info("probs", TensorProto.FLOAT, [1, 2])],
+        [helper.make_tensor("w", TensorProto.FLOAT, w.shape, w.flatten().tolist())],
+    )
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
+    model.ir_version = 8  # readable by any onnxruntime of the last years
+    onnx.save(model, str(path))
+
+
 def test_state_timeline_on_a_video(tmp_path: Path) -> None:
     """A constant-output classifier would never change state; a real one flips once the zone fills."""
-    from cognitix.ml import classify
-
-    classify.PRETRAINED = False
-    try:
-        import torch
-
-        class Bright(torch.nn.Module):  # "occupied" when the crop is bright: enough to test the timeline logic
-            def forward(self, x):
-                m = x.mean(dim=(1, 2, 3)).unsqueeze(1)
-                return torch.cat([m * 10, -m * 10], dim=1)
-
-        onnx = tmp_path / "m.onnx"
-        classify.export_onnx(Bright(), onnx)
-    finally:
-        classify.PRETRAINED = True
+    onnx = tmp_path / "m.onnx"
+    _bright_classifier(onnx)
     path = tmp_path / "v.mp4"
     writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10.0, (160, 120))
     for i in range(60):  # 3 s dark, one bright flash frame, then bright from 4 s

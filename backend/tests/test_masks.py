@@ -13,6 +13,12 @@ from cognitix import masks, service
 from test_classify import _wait
 from test_route import client  # noqa: F401  (fixture: temp DB, stubbed planner and labeler)
 
+@pytest.fixture(autouse=True)
+def _segmenter_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model is faked in these tests; CI installs no ultralytics, which would make masks.available() False."""
+    monkeypatch.setattr(masks, "available", lambda: True)
+
+
 SPEC = {"title": "Boxes", "event": None, "question": None,
         "objects": [{"name": "crate", "label_ru": "Ящик", "description": "a yellow crate"}]}
 
@@ -120,7 +126,15 @@ def test_classification_projects_have_no_masks(client: TestClient) -> None:  # n
 def test_segment_boxes_never_pairs_a_mask_with_the_wrong_box(monkeypatch: pytest.MonkeyPatch) -> None:
     """ultralytics drops masks whose score is not above conf (MobileSAM scores can be <= 0 even with conf=0): a
     shorter list is retried box by box, and the dropped box gets no mask instead of its neighbour's."""
-    import torch
+    class Tensor:  # the bit of a torch tensor segment_boxes uses (.cpu().numpy()); CI has no torch
+        def __init__(self, a: np.ndarray) -> None:
+            self.a = a
+
+        def cpu(self) -> "Tensor":
+            return self
+
+        def numpy(self) -> np.ndarray:
+            return self.a
 
     calls: list[dict] = []
 
@@ -131,10 +145,10 @@ def test_segment_boxes_never_pairs_a_mask_with_the_wrong_box(monkeypatch: pytest
         def predict(self, img, **kw):
             calls.append(kw)
             kept = [b for b in kw["bboxes"] if b[0] != self.drop_x1]
-            data = torch.zeros((len(kept), 20, 30))
+            data = np.zeros((len(kept), 20, 30), np.float32)
             for i, b in enumerate(kept):  # each mask fills its own box, so a shifted mask would be visible
                 data[i, int(b[1]):int(b[3]), int(b[0]):int(b[2])] = 1
-            return [type("R", (), {"masks": type("M", (), {"data": data})() if kept else None})()]
+            return [type("R", (), {"masks": type("M", (), {"data": Tensor(data)})() if kept else None})()]
 
     img = np.zeros((20, 30, 3), np.uint8)
     boxes = [[0.1, 0.1, 0.5, 0.5], [0.5, 0.5, 0.9, 0.9]]

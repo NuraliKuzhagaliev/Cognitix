@@ -11,6 +11,12 @@ from test_classify import _wait
 from test_masks import SPEC, _fake_segment, _photo
 from test_route import client  # noqa: F401  (fixture: temp DB, stubbed planner and labeler)
 
+@pytest.fixture(autouse=True)
+def _segmenter_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model is faked in these tests; CI installs no ultralytics, which would make masks.available() False."""
+    monkeypatch.setattr(masks, "available", lambda: True)
+
+
 BOX = [110 / 320, 70 / 240, 210 / 320, 170 / 240]
 
 
