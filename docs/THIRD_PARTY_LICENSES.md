@@ -12,6 +12,7 @@ client, go through the "Action before sale" column.**
 | MobileCLIP2-B text encoder (`mobileclip2_b.ts`) | turns detector words into embeddings | Apple sample-code licence (apple/ml-mobileclip) — check terms | read the licence before sale; replaceable by a CLIP encoder |
 | `clip` (ultralytics/CLIP fork), `ftfy`, `regex` | text tokenizer for YOLOE | MIT / Apache-2.0 / Apache-2.0 | none |
 | `torch`, `torchvision` | training backend | BSD-3-Clause (code); torchvision weights may carry dataset terms; the CUDA builds bundle NVIDIA CUDA libraries under NVIDIA's licence | check the terms of each pretrained weight file used; the Docker image and edge package ship no CUDA (CPU wheels / onnxruntime), the CUDA build is a local install only |
+| ResNet18 ImageNet weights (`torchvision` `ResNet18_Weights.IMAGENET1K_V1`, downloaded from download.pytorch.org on first classification training) | base weights for frame classification | torchvision code is BSD-3-Clause; torchvision states that pretrained weights may carry the training dataset's terms, and ImageNet's terms of access are for non-commercial research | before sale: get legal advice on fine-tuned ImageNet weights **or** start from weights with commercial terms (or from scratch) |
 | `onnx` | model export | Apache-2.0 | none |
 | `onnxruntime` | edge runtime (shipped in the package) | MIT | keep the notice in the package |
 | `opencv-python-headless` | video, tracking | Apache-2.0 (OpenCV), MIT (wheel packaging) | none |

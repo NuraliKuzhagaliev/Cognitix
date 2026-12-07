@@ -138,6 +138,7 @@ const en = {
   "validate.act.mark_reviewed": "frame marked reviewed",
   "validate.frame": "frame",
   "validate.datasetBuilt": "Dataset v{v} built: {n} boxes",
+  "validate.datasetBuiltCls": "Dataset v{v} built: {n} frames with a class",
   "validate.noFrames": "No frames to review",
   "validate.noFramesHint": "Get Claude proposals in Discover.",
   "validate.toKeyframes": "Go to keyframes",
@@ -242,6 +243,21 @@ const en = {
   "improve.fp": "False positive",
   "improve.clear": "Clear verdict",
   "improve.rule": "Event rule",
+  // Classification
+  "describe.taskType": "Task type",
+  "describe.taskDetection": "Find objects (boxes)",
+  "describe.taskClassification": "Classify the frame (one class per frame or zone)",
+  "describe.classes": "1 · Classes (one per frame)",
+  "describe.noEventCls": "No event rule: the result is one class per frame and, for a video, the timeline of state changes.",
+  "describe.addClass": "Add class",
+  "describe.classesHint": "At least 2 classes. With a zone only the zone is classified; without one, the whole frame.",
+  "discover.tiles.why.classification": "Classification looks at the whole zone at once; tiles are not used.",
+  "validate.classTitle": "Class of the frame",
+  "validate.classHint": "Click or press 1–{n}. Your choice saves the frame as reviewed.",
+  "validate.claudeGuess": "Claude: {cls} · {conf}",
+  "validate.noClass": "No class yet: choose one.",
+  "validate.regionHint": "Only the zone counts: Claude and the model see everything outside it greyed out.",
+  "validate.dsStatsCls": "{train}+{val} frames · {per} · ✎{corrected}",
 } as const;
 
 export type StageKey = keyof typeof en;
@@ -381,6 +397,7 @@ const ru: Record<StageKey, string> = {
   "validate.act.mark_reviewed": "кадр отмечен проверенным",
   "validate.frame": "кадр",
   "validate.datasetBuilt": "Датасет v{v} собран: {n} рамок",
+  "validate.datasetBuiltCls": "Датасет v{v} собран: {n} кадров с классом",
   "validate.noFrames": "Нет кадров для проверки",
   "validate.noFramesHint": "Получите предложения Claude на этапе Discover.",
   "validate.toKeyframes": "К ключевым кадрам",
@@ -483,7 +500,22 @@ const ru: Record<StageKey, string> = {
   "improve.correct": "Верно",
   "improve.fp": "Ложное срабатывание",
   "improve.clear": "Снять оценку",
-  "improve.rule": "Правило события",
+  "improve.rule": "Правило события",  // Classification
+  "describe.taskType": "Тип задачи",
+  "describe.taskDetection": "Найти объекты (рамки)",
+  "describe.taskClassification": "Классифицировать кадр (один класс на кадр или зону)",
+  "describe.classes": "1 · Классы (один на кадр)",
+  "describe.noEventCls": "Правило события не нужно: результат — класс каждого кадра, а для видео — лента смен состояния.",
+  "describe.addClass": "Добавить класс",
+  "describe.classesHint": "Минимум 2 класса. Если есть зона, классифицируется только она; без зоны — весь кадр.",
+  "discover.tiles.why.classification": "Классификация смотрит на всю зону сразу, плитки не нужны.",
+  "validate.classTitle": "Класс кадра",
+  "validate.classHint": "Нажмите кнопку или клавишу 1–{n}. Выбор сохраняет кадр как проверенный.",
+  "validate.claudeGuess": "Claude: {cls} · {conf}",
+  "validate.noClass": "Класса пока нет — выберите.",
+  "validate.regionHint": "Важна только зона: Claude и модель видят всё вне её закрашенным серым.",
+  "validate.dsStatsCls": "{train}+{val} кадров · {per} · ✎{corrected}",
+
 };
 
 export type StageT = (k: StageKey, vars?: Record<string, string | number>) => string;

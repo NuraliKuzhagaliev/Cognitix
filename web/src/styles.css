@@ -195,6 +195,18 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .side { display: grid; gap: 14px; align-content: start; }
 .obj-row { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--radius-s); border: 1px solid var(--border); background: var(--bg); cursor: pointer; text-align: left; width: 100%; }
 .obj-row.selected { border-color: var(--accent); }
+.class-choice { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 6px; }
+.class-choice .btn { justify-content: flex-start; }
+.state-bar { display: flex; height: 18px; border-radius: var(--radius-s); overflow: hidden; border: 1px solid var(--border); }
+.state-bar > span { min-width: 2px; }
+.state-dot { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+.cls-table { border-collapse: collapse; font-size: 14px; margin-top: 6px; }
+.cls-table th, .cls-table td { padding: 5px 10px; border-bottom: 1px solid var(--border); text-align: right; }
+.cls-table th[scope="row"] { text-align: left; font-weight: 600; }
+.cls-table thead th { color: var(--text-muted); font-weight: 600; font-size: 12px; }
+.cls-table td.diag { color: var(--ok); font-weight: 700; }
+.cls-table td.miss { color: var(--danger); font-weight: 700; }
+.class-choice .btn.guess { border-style: dashed; border-color: var(--accent); }
 .kv { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; }
 .kv dt { color: var(--text-muted); }
 .kv dd { margin: 0; }

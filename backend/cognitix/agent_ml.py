@@ -291,6 +291,8 @@ TOOLS = [
 
 @harness.register("ml_engineer")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
+    if service.task_of(service.get_project(pid)["spec"]) == "classification":
+        raise ValueError("Classification projects train ResNet18 in Train; the ML engineer writes detector scripts.")
     _latest_dataset(pid)  # raises ValueError without a dataset version
     spec = harness.AgentSpec(name="ml_engineer", system=SYSTEM, tools=TOOLS, effort="xhigh", max_steps=30,
                              budget_usd=25.0, max_tokens=64000,

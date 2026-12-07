@@ -5,7 +5,7 @@ import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
 import { ZoneEditor } from "../components/ZoneRule";
 import { useS } from "../i18n.stages";
-import type { Frame, Spec } from "../types";
+import type { Frame, Spec, Task } from "../types";
 
 const planning = new Set<string>();
 
@@ -94,7 +94,10 @@ export function Describe() {
 
   const ingest = ws.latestJob(isPhotos ? "photos" : "ingest");
   const specDirty = JSON.stringify(spec) !== JSON.stringify(p.spec);
-  const needsZone = !isPhotos && p.spec?.event?.type === "zone_entry";
+  const classify = spec?.task === "classification";
+  // Detection: a zone for the entry rule (video). Classification: the planner asks for a zone when only part of the frame matters.
+  const needsZone =
+    p.spec?.task === "classification" ? p.spec.question?.answer_by_action === "draw_zone" : !isPhotos && p.spec?.event?.type === "zone_entry";
   const vInfo = videoInfo(p.video);
   const clips = p.video?.clips ?? [];
   const pInfo = photosInfo(p.video);
@@ -270,9 +273,26 @@ export function Describe() {
               {s("describe.specVersion", { n: p.spec_version })}
             </span>
           </div>
+          <label className="row wrap" style={{ gap: 8 }}>
+            <span className="muted">{s("describe.taskType")}</span>
+            <select
+              className="select"
+              style={{ width: "auto" }}
+              value={spec.task ?? "detection"}
+              onChange={(e) => setSpec({ ...spec, task: e.target.value as Task })}
+            >
+              <option value="detection">{s("describe.taskDetection")}</option>
+              <option value="classification">{s("describe.taskClassification")}</option>
+            </select>
+          </label>
           <div className="grid-2">
             <div className="stack">
-              <div className="section-title">{s("describe.what")}</div>
+              <div className="section-title">{classify ? s("describe.classes") : s("describe.what")}</div>
+              {classify && (
+                <p className="faint" style={{ margin: 0, fontSize: 13 }}>
+                  {s("describe.classesHint")}
+                </p>
+              )}
               {spec.objects.map((o, i) => (
                 <div key={i} className="card card-pad stack" style={{ background: "var(--bg)", gap: 8 }}>
                   <div className="row">
@@ -296,6 +316,7 @@ export function Describe() {
                     aria-label={s("describe.objDesc")}
                     onChange={(e) => setSpec({ ...spec, objects: spec.objects.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)) })}
                   />
+                  {!classify && (
                   <label className="field" style={{ gap: 4 }}>
                     <span className="faint" style={{ fontSize: 12 }}>{s("describe.words")}</span>
                     <input
@@ -313,6 +334,7 @@ export function Describe() {
                       }
                     />
                   </label>
+                  )}
                 </div>
               ))}
               <button
@@ -320,7 +342,7 @@ export function Describe() {
                 style={{ justifySelf: "start" }}
                 onClick={() => setSpec({ ...spec, objects: [...spec.objects, { name: "object", label_ru: s("describe.newObj"), description: "" }] })}
               >
-                <Plus size={15} aria-hidden /> {s("describe.addObj")}
+                <Plus size={15} aria-hidden /> {classify ? s("describe.addClass") : s("describe.addObj")}
               </button>
             </div>
             <div className="stack">
@@ -343,7 +365,7 @@ export function Describe() {
                   </div>
                 </>
               ) : (
-                <p className="muted">{s("describe.noEvent")}</p>
+                <p className="muted">{classify ? s("describe.noEventCls") : s("describe.noEvent")}</p>
               )}
               <div className="section-title" style={{ marginTop: 8 }}>
                 {s("describe.result")}

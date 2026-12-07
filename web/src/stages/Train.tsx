@@ -30,14 +30,39 @@ interface FrameEval {
   tiny_objects: number;
 }
 
+interface ClsMeta {
+  task: "classification";
+  arch: string;
+  metrics: {
+    accuracy: number;
+    balanced_accuracy: number;
+    val_loss: number;
+    per_class: Record<string, { precision: number | null; recall: number | null; support: number }>;
+    confusion: number[][];
+  };
+  classes: string[];
+  epochs: number;
+  imgsz: number;
+  device: string;
+  duration_s: number;
+  dataset_version: number;
+  best_epoch: number;
+  stop_reason: "converged" | "time_cap" | "epochs";
+  base_weights: string;
+  train_images: number;
+  val_images: number;
+}
+
 type TilingMode = "auto" | "on" | "off";
 
 export function Train() {
   const ws = useWs();
   const p = ws.project;
   const [status, setStatus] = useState<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] } | null>(null);
-  const [epochs, setEpochs] = useState(300);
-  const [patience, setPatience] = useState(25);
+  const classify = p.task === "classification";
+  const labels = Object.fromEntries((p.spec?.objects ?? []).map((o) => [o.name, o.label_ru]));
+  const [epochs, setEpochs] = useState(classify ? 100 : 300);
+  const [patience, setPatience] = useState(classify ? 15 : 25);
   const [tiling, setTiling] = useState<TilingMode>("auto");
   const [engineer, setEngineer] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -53,7 +78,7 @@ export function Train() {
   async function start() {
     setError(null);
     try {
-      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer, tiling });
+      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer && !classify, tiling });
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -66,12 +91,12 @@ export function Train() {
     <div className="stack" style={{ gap: 18, maxWidth: 1100 }}>
       <section className="card card-pad stack">
         <div className="row">
-          <h2 style={{ fontSize: 20 }}>{t("train.title")}</h2>
+          <h2 style={{ fontSize: 20 }}>{classify ? t("train.titleCls") : t("train.title")}</h2>
           <div className="spacer" />
           {status && (status.ultralytics_available ? <span className="pill ok">{t("train.localOk")}</span> : <span className="pill danger">{t("train.noUltralytics")}</span>)}
         </div>
         <p className="muted" style={{ margin: 0 }}>
-          {t("train.about")}
+          {classify ? t("train.aboutCls") : t("train.about")}
         </p>
         {!ds ? (
           <div className="notice warn">
@@ -83,10 +108,19 @@ export function Train() {
         ) : (
           <div className="row wrap">
             <span>
-              {t("train.dataset")} <b className="mono">v{ds.version}</b>: {t("train.datasetStats", { train: ds.stats.train, val: ds.stats.val, boxes: ds.stats.boxes })}
+              {t("train.dataset")} <b className="mono">v{ds.version}</b>:{" "}
+              {ds.stats.per_class
+                ? t("train.datasetStatsCls", {
+                    train: ds.stats.train,
+                    val: ds.stats.val,
+                    per: Object.entries(ds.stats.per_class)
+                      .map(([c, n]) => `${labels[c] ?? c} ${n.train}+${n.val}`)
+                      .join(", "),
+                  })
+                : t("train.datasetStats", { train: ds.stats.train, val: ds.stats.val, boxes: ds.stats.boxes ?? 0 })}
             </span>
             <a className="btn sm ghost" href={ds.download_url} download>
-              <Download size={15} aria-hidden /> YOLO + COCO
+              <Download size={15} aria-hidden /> {ds.stats.per_class ? t("train.datasetFormat") : "YOLO + COCO"}
             </a>
           </div>
         )}
@@ -107,6 +141,7 @@ export function Train() {
             <span>{t("train.patience")}</span>
             <input className="input mono" type="number" min={1} max={100} value={patience} onChange={(e) => setPatience(Number(e.target.value))} />
           </label>
+          {!classify && (
           <label className="field" style={{ width: 230 }}>
             <span>{t("train.tiling")}</span>
             <select className="input" value={tiling} onChange={(e) => setTiling(e.target.value as TilingMode)}>
@@ -115,10 +150,13 @@ export function Train() {
               <option value="off">{t("train.tilingOff")}</option>
             </select>
           </label>
+          )}
+          {!classify && (
           <label className="row" style={{ gap: 6, marginTop: 20 }}>
             <input type="checkbox" checked={engineer} onChange={(e) => setEngineer(e.target.checked)} />
             {t("train.askEngineer")}
           </label>
+          )}
           <div className="spacer" />
           <button className="btn primary lg" disabled={!ds || !status?.ultralytics_available || isActive(job)} onClick={() => void start()} style={{ marginTop: 18 }}>
             <Play size={18} aria-hidden /> {t("train.start")}
@@ -132,6 +170,7 @@ export function Train() {
         <h2 className="section-title">{t("train.runs")}</h2>
         {runs.length === 0 && <p className="muted" style={{ margin: 0 }}>{t("train.noRuns")}</p>}
         {runs.map((r) => {
+          if ((r.meta as { task?: string }).task === "classification") return <ClsRun key={r.id} m={r.meta as unknown as ClsMeta} at={r.created_at} labels={labels} />;
           const m = r.meta as unknown as TrainMeta;
           return (
             <div key={r.id} className="card card-pad stack" style={{ background: "var(--bg)" }}>
@@ -216,6 +255,110 @@ function EvalLine({ label, e }: { label: string; e: FrameEval }) {
     <div className="mono" style={{ fontSize: 13 }}>
       {label}: {t("train.evalLine", { p: e.precision.toFixed(3), r: e.recall.toFixed(3) })}
       {e.tiny_recall !== null && e.tiny_objects > 0 && t("train.evalTiny", { r: Math.round(e.tiny_recall * e.tiny_objects), n: e.tiny_objects })}
+    </div>
+  );
+}
+
+function ClsRun({ m, at, labels }: { m: ClsMeta; at: number; labels: Record<string, string> }) {
+  const t = useP();
+  const locale = useLocale();
+  const name = (c: string) => labels[c] ?? c;
+  const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(1)}%`);
+  return (
+    <div className="card card-pad stack" style={{ background: "var(--bg)" }}>
+      <div className="row wrap">
+        <Cpu size={16} aria-hidden />
+        <b>{new Date(at * 1000).toLocaleString(locale)}</b>
+        <span className="pill mono">{t("train.runDataset", { v: m.dataset_version })}</span>
+        <span className="pill mono">{m.base_weights}</span>
+        <span className="pill mono">
+          {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device === "cpu" ? "CPU" : "GPU"}
+        </span>
+        <span className="pill mono">
+          {m.duration_s < 600 ? `${m.duration_s.toFixed(0)} ${t("train.seconds")}` : `${(m.duration_s / 60).toFixed(0)} ${t("train.minutes")}`}
+        </span>
+        <span className="faint" style={{ fontSize: 13 }}>
+          {m.stop_reason === "converged"
+            ? t("train.stopConverged", { n: m.best_epoch })
+            : m.stop_reason === "time_cap"
+              ? t("train.stopCap", { n: m.best_epoch })
+              : t("train.stopEpochs")}
+        </span>
+      </div>
+      <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
+        <div className="stat">
+          <b>{pct(m.metrics.accuracy)}</b>
+          <span>{t("train.accuracy")}</span>
+        </div>
+        <div className="stat">
+          <b>{pct(m.metrics.balanced_accuracy)}</b>
+          <span>{t("train.balanced")}</span>
+        </div>
+        <div className="stat">
+          <b>
+            {m.train_images} / {m.val_images}
+          </b>
+          <span>{t("train.trainVal")}</span>
+        </div>
+      </div>
+      <div className="grid-2" style={{ gap: 14 }}>
+        <div>
+          <div className="section-title">{t("train.perClass")}</div>
+          <table className="cls-table">
+            <thead>
+              <tr>
+                <th scope="col" />
+                <th scope="col">precision</th>
+                <th scope="col">recall</th>
+                <th scope="col">{t("train.support")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {m.classes.map((c) => {
+                const pc = m.metrics.per_class[c];
+                return (
+                  <tr key={c}>
+                    <th scope="row">{name(c)}</th>
+                    <td className="mono">{pct(pc?.precision ?? null)}</td>
+                    <td className="mono">{pct(pc?.recall ?? null)}</td>
+                    <td className="mono">{pc?.support ?? 0}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <div className="section-title">{t("train.confusion")}</div>
+          <table className="cls-table">
+            <thead>
+              <tr>
+                <th scope="col" />
+                {m.classes.map((c) => (
+                  <th key={c} scope="col">
+                    {name(c)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {m.metrics.confusion.map((row, i) => (
+                <tr key={m.classes[i]}>
+                  <th scope="row">{name(m.classes[i])}</th>
+                  {row.map((n, j) => (
+                    <td key={j} className={`mono ${i === j ? "diag" : n > 0 ? "miss" : ""}`}>
+                      {n}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div className="faint mono" style={{ fontSize: 12 }}>
+        {m.arch} · torchvision · ONNX
+      </div>
     </div>
   );
 }

@@ -187,6 +187,8 @@ def _annotation_dump(pid: str) -> str:
 
 @harness.register("label_auditor")
 def make(pid: str, params: dict) -> tuple[harness.AgentSpec, str]:
+    if service.task_of(service.get_project(pid)["spec"]) == "classification":
+        raise ValueError("The auditor checks boxes; a classification project is reviewed frame by frame in Validate.")
     if not db.one("SELECT id FROM objects WHERE project_id=? LIMIT 1", pid):
         raise ValueError("Nothing to audit yet: get Claude proposals in Discover first.")
     spec = harness.AgentSpec(name="label_auditor", system=SYSTEM, tools=TOOLS, effort="high", max_steps=25,

@@ -110,6 +110,87 @@ def build_dataset(
     return counts
 
 
+CROP_MAX_SIDE = 640  # classification crops are stored no larger than this; the model reads them at 224 px
+
+
+def build_classification_dataset(
+    out_dir: Path,
+    *,
+    version: int,
+    project: dict,
+    classes: list[str],
+    frames: list[dict],
+    objects_by_frame: dict[str, list[dict]],
+    region: list[float],
+    cuts: list[float] | None = None,
+    polygon: list[list[float]] | None = None,
+) -> dict:
+    """One class per reviewed frame: crops of `region` (outside the zone `polygon` greyed, as at runtime) in
+    images/<split>/<class>/, labels.csv (path, class index),
+    manifest with provenance. Split as for detection (whole clips / time blocks, never neighbours in both)."""
+    import cv2
+
+    from .ml.runtime import zone_crop
+
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    if not all(re.fullmatch(r"[a-z0-9_]{1,40}", c, re.ASCII) for c in classes):
+        raise ValueError("unsafe class name")
+    cls_index = {c: i for i, c in enumerate(classes)}
+    # Split only the frames that have a class, so unlabeled frames at the end cannot empty the validation block.
+    labeled = [f for f in frames if any(o["state"] in DATASET_STATES and o["cls"] in cls_index
+                                        for o in objects_by_frame.get(f["id"], []))]
+    split = split_by_time(labeled, cuts=cuts)
+    counts: dict = {"train": 0, "val": 0, "images": 0, "unlabeled": 0, "corrected": 0, "added": 0, "rejected": 0,
+                    "per_class": {c: {"train": 0, "val": 0} for c in classes}}
+    rows, provenance = ["path,class_index,class,split,frame_no,t"], []
+    for fr in sorted(frames, key=lambda f: f["t"]):
+        objs = objects_by_frame.get(fr["id"], [])
+        for ob in objs:
+            counts["rejected"] += ob["state"] == "rejected"
+            provenance.append({"object_id": ob["id"], "frame_no": fr["frame_no"], "t": fr["t"], "class": ob["cls"],
+                               "state": ob["state"], "source": ob["source"], "confidence": ob.get("confidence"),
+                               "provenance": ob.get("provenance")})
+        kept = [o for o in objs if o["state"] in DATASET_STATES and o["cls"] in cls_index]
+        if not kept:
+            counts["unlabeled"] += 1
+            continue
+        ob = max(kept, key=lambda o: o.get("updated_at") or 0)  # the latest human decision wins
+        img = cv2.imread(str(fr["path"]), cv2.IMREAD_COLOR)
+        if img is None:
+            counts["unlabeled"] += 1
+            continue
+        crop = zone_crop(img, region, polygon)
+        ch, cw = crop.shape[:2]
+        scale = min(1.0, CROP_MAX_SIDE / max(ch, cw))
+        if scale < 1.0:
+            crop = cv2.resize(crop, (int(cw * scale), int(ch * scale)), interpolation=cv2.INTER_AREA)
+        part = split[fr["id"]]
+        rel = f"images/{part}/{ob['cls']}/f{fr['frame_no']:06d}.jpg"
+        (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        cv2.imwrite(str(out_dir / rel), crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        rows.append(f"{rel},{cls_index[ob['cls']]},{ob['cls']},{part},{fr['frame_no']},{fr['t']}")
+        counts[part] += 1
+        counts["images"] += 1
+        counts["per_class"][ob["cls"]][part] += 1
+        counts["corrected"] += ob["state"] == "corrected"
+        counts["added"] += ob["state"] == "added"
+    (out_dir / "labels.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    manifest = {
+        "dataset_version": version,
+        "task": "classification",
+        "project": {"id": project["id"], "name": project["name"], "prompt": project["prompt"]},
+        "classes": classes,
+        "region": region,
+        "polygon": polygon,
+        "split": f"by clip boundaries {cuts} (val = whole clips at the end)" if cuts else "contiguous time block (last 20% -> val)",
+        "counts": counts,
+        "labels": provenance,
+    }
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1), encoding="utf-8")
+    return counts
+
+
 def zip_dir(src: Path, dst: Path) -> Path:
     dst.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zf:

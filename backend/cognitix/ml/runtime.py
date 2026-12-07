@@ -210,6 +210,152 @@ class Detector:
         return decode_output(output, lb, self.classes, self.conf, self.iou)
 
 
+CLS_MEAN = np.array([0.485, 0.456, 0.406], np.float32)  # ImageNet statistics (classification models)
+CLS_STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+ZONE_FILL = 114  # grey painted over the part of the crop outside the zone polygon
+
+
+def zone_crop(frame_bgr: np.ndarray, region: list[float] | None,
+              polygon: list[list[float]] | None = None) -> np.ndarray:
+    """The classified part of a frame: the `region` crop (normalised x1, y1, x2, y2; whole frame if None) with every
+    pixel outside the zone `polygon` (normalised points of the full frame) painted flat grey, so a forklift next to the
+    zone looks different from one inside it. Used for Claude's view, the dataset crops and the runtime alike."""
+    h, w = frame_bgr.shape[:2]
+    x1, y1, x2, y2 = region or [0.0, 0.0, 1.0, 1.0]
+    x0, y0 = int(x1 * w), int(y1 * h)
+    crop = frame_bgr[y0:max(y0 + 1, int(y2 * h)), x0:max(x0 + 1, int(x2 * w))].copy()
+    if polygon and len(polygon) >= 3:
+        pts = np.array([[px * w - x0, py * h - y0] for px, py in polygon], np.float32).round().astype(np.int32)
+        mask = np.zeros(crop.shape[:2], np.uint8)
+        cv2.fillPoly(mask, [pts], 255)
+        crop[mask == 0] = ZONE_FILL
+    return crop
+
+
+class Classifier:
+    """ONNX Runtime (CPU) image classifier: crops `region` (normalised x1, y1, x2, y2; whole frame if None), greys out
+    everything outside `polygon` (the zone), resizes to imgsz x imgsz, RGB, ImageNet-normalised; the model outputs class
+    probabilities."""
+
+    def __init__(self, onnx_path: str | Path, classes: list[str], imgsz: int = 224,
+                 region: list[float] | None = None, polygon: list[list[float]] | None = None) -> None:
+        path = Path(onnx_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"ONNX model not found: {path}")
+        if len(classes) < 2:
+            raise ValueError("a classifier needs at least 2 classes")
+        self.classes = list(classes)
+        self.imgsz = imgsz
+        self.region = [float(v) for v in region] if region else [0.0, 0.0, 1.0, 1.0]
+        self.polygon = [[float(x), float(y)] for x, y in polygon] if polygon else None
+        self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
+        self.input_name = self.session.get_inputs()[0].name
+
+    def predict(self, frame_bgr: np.ndarray) -> dict[str, Any]:
+        crop = zone_crop(frame_bgr, self.region, self.polygon)
+        img = cv2.resize(crop, (self.imgsz, self.imgsz), interpolation=cv2.INTER_AREA)
+        x = (cv2.cvtColor(img, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0 - CLS_MEAN) / CLS_STD
+        probs = self.session.run(None, {self.input_name: x.transpose(2, 0, 1)[None]})[0][0]
+        k = int(np.argmax(probs))
+        return {"cls": self.classes[k], "conf": round(float(probs[k]), 4),
+                "probs": {c: round(float(p), 4) for c, p in zip(self.classes, probs)}}
+
+    detect = predict  # benchmark() measures any model through .detect(frame)
+
+
+def run_classifier_video(
+    onnx_path: str | Path,
+    classes: list[str],
+    video_path: str | Path,
+    *,
+    region: list[float] | None = None,
+    polygon: list[list[float]] | None = None,
+    imgsz: int = 224,
+    per_second: float = 10.0,
+    confirm: int = 3,
+    max_frames: int | None = None,
+) -> dict[str, Any]:
+    """State timeline of a video: `per_second` samples per second; a new state counts only after `confirm` samples in
+    a row (a single misread frame does not flip it). Returns segments and the moments the state changed."""
+    model = Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon)
+    cap = _open_video(video_path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    step = max(1, int(round(fps / per_second)))
+    segments: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+    latencies: list[float] = []
+    state: str | None = None
+    pending: tuple[str, int, float] | None = None  # candidate class, its first frame, its confidence
+    run = 0
+    frame_idx = 0
+    try:
+        while max_frames is None or frame_idx < max_frames:
+            ok = cap.grab()
+            if not ok:
+                break
+            if frame_idx % step == 0:
+                ok, frame = cap.retrieve()
+                if ok and frame is not None:
+                    start = time.perf_counter()
+                    pred = model.predict(frame)
+                    latencies.append((time.perf_counter() - start) * 1000.0)
+                    cls = pred["cls"]
+                    if state is None:
+                        state = cls
+                        segments.append({"cls": cls, "start_frame": frame_idx, "start_t": 0.0})
+                    elif cls == state:
+                        pending, run = None, 0
+                    else:
+                        if pending is None or pending[0] != cls:
+                            pending, run = (cls, frame_idx, pred["conf"]), 0
+                        run += 1
+                        if run >= confirm:
+                            at = pending[1]
+                            segments[-1]["end_t"] = round(at / fps, 3)
+                            changes.append({"frame": at, "t": round(at / fps, 3), "from": state, "to": cls})
+                            segments.append({"cls": cls, "start_frame": at, "start_t": round(at / fps, 3)})
+                            state, pending, run = cls, None, 0
+            frame_idx += 1
+    finally:
+        cap.release()
+    if segments:
+        segments[-1]["end_t"] = round(frame_idx / fps, 3)
+    totals: dict[str, float] = {}
+    for seg in segments:
+        totals[seg["cls"]] = round(totals.get(seg["cls"], 0.0) + seg["end_t"] - seg["start_t"], 3)
+    return {
+        "task": "classification",
+        "frames": frame_idx,
+        "video_fps": round(float(fps), 3),
+        "samples": len(latencies),
+        "segments": segments,
+        "changes": changes,
+        "seconds_per_class": totals,
+        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+    }
+
+
+def run_classifier_images(onnx_path: str | Path, classes: list[str], images: list[Path], *, imgsz: int = 224,
+                          region: list[float] | None = None,
+                          polygon: list[list[float]] | None = None) -> dict[str, Any]:
+    """One class per image and counts per class."""
+    model = Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon)
+    results, counts, latencies = [], {c: 0 for c in classes}, []
+    for p in images:
+        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        start = time.perf_counter()
+        pred = model.predict(img)
+        latencies.append((time.perf_counter() - start) * 1000.0)
+        counts[pred["cls"]] += 1
+        results.append({"image": p.name, **pred})
+    return {"task": "classification", "images": len(results), "counts": counts, "results": results,
+            "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
+
+
 def box_iou(a: list[float], b: list[float]) -> float:
     ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
     ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
@@ -400,6 +546,14 @@ def run_package_dir(
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
     model = root / manifest.get("model_file", "model.onnx")
+    if rules.get("task") == "classification":
+        region = rules.get("region")
+        polygon = (rules.get("zone") or {}).get("points")  # greyed outside, as in training
+        if images_dir is not None:
+            return run_classifier_images(model, manifest["classes"], list_images(images_dir),
+                                         imgsz=int(manifest["imgsz"]), region=region, polygon=polygon)
+        return run_classifier_video(model, manifest["classes"], video_path, region=region, polygon=polygon,
+                                    imgsz=int(manifest["imgsz"]), max_frames=max_frames)
     tiling = infer.get("tiling")
     if images_dir is not None:
         return run_images(model, manifest["classes"], list_images(images_dir), imgsz=int(manifest["imgsz"]),
@@ -468,10 +622,14 @@ def benchmark(
     max_frames: int = 150,
     images: list[Path] | None = None,
     tiling: dict[str, Any] | None = None,
+    task: str = "detection",
+    region: list[float] | None = None,
+    polygon: list[list[float]] | None = None,
 ) -> dict[str, Any]:
-    """Measure end-to-end per-frame detector latency (preprocess + inference + decode/NMS, all tiles included) on
-    CPU, on the first frames of a video or on a list of images."""
-    detector = Detector(onnx_path, classes, imgsz=imgsz, tiling=tiling)
+    """Measure end-to-end per-frame latency (preprocess + inference + decode/NMS, all tiles included; for a
+    classifier crop + resize + inference) on CPU, on the first frames of a video or on a list of images."""
+    detector: Any = (Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon) if task == "classification"
+                     else Detector(onnx_path, classes, imgsz=imgsz, tiling=tiling))
     frames: list[np.ndarray] = []
     if images is not None:
         frames = _read_images(images, max_frames)
@@ -501,6 +659,7 @@ def benchmark(
         "frames": len(samples),
         **_latency_summary(samples),
         "imgsz": imgsz,
-        "tiling": detector.tiling,
+        "tiling": getattr(detector, "tiling", None),
+        "task": task,
         "measured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }

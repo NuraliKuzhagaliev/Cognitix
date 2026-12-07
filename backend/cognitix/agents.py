@@ -46,6 +46,9 @@ class SpecQuestion(BaseModel):
 
 class ProjectSpec(BaseModel):
     title: str = Field(description="Short project title in the user's language")
+    task: Literal["detection", "classification"] = Field(
+        description="detection: find and box objects. classification: decide which ONE state the whole frame (or the "
+                    "drawn zone) is in, e.g. zone occupied / free, spill / no spill, door open / closed")
     objects: list[SpecObject]
     event: Optional[SpecEvent]
     expected_output: str = Field(description="What the user gets, in the user's language")
@@ -63,6 +66,10 @@ Rules:
   The frame is context for the scene only. Use short snake_case English ids.
 - If the request implies a region (zone, area, line) that is not in the image yet, ask exactly one question and set
   answer_by_action=draw_zone so the user answers by drawing on the frame. Otherwise question=null.
+- task=classification when the request asks for the state of the scene or of an area rather than for objects:
+  then objects are 2-6 mutually exclusive states (e.g. occupied, free) with clear descriptions, event=null, and if
+  the state is about an area ask to draw it (answer_by_action=draw_zone): the classifier then looks only at that
+  area. detector_prompts for states: a few words describing the state.
 - interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
   from outside to inside the zone; staying inside is not a new event).
 - detector_prompts: words a generic detector knows; add a broader everyday word when the class is specialised.
@@ -158,6 +165,53 @@ def label_frame(
         objects.append(o)
     result.data = {**result.data, "objects": objects}
     return result
+
+
+class FrameClass(BaseModel):
+    label: str = Field(description="exactly one class id from the list")
+    confidence: float = Field(description="0..1")
+    uncertain: bool = Field(description="true if the image is ambiguous between classes or hard to see")
+    note: str = Field(description="Short note in the user's language on why, empty if obvious")
+
+
+CLASSIFIER_SYSTEM = """You label images for an image-classification dataset. Choose exactly ONE class from the list
+for the whole image, by the class descriptions. Confidence must reflect real doubt; mark uncertain when the image
+is between two classes, blurred, dark or mostly hidden."""
+
+CLASSIFIER_ESTIMATE_USD = 0.008  # per image: a crop at most 768 px, one short answer
+
+
+def _class_lines(classes: list[dict]) -> str:
+    return "\n".join(f"- {c['name']}: {c.get('description', '')}" for c in classes)
+
+
+def classifier_cache_key(image_sha: str, spec_version: int, classes: list[dict]) -> str:
+    return llm.cache_key("classifier", image_sha, config.MODEL, config.PROMPT_VERSION, str(spec_version),
+                         _class_lines(classes))
+
+
+ZONE_NOTE = ("Flat grey pixels are outside the zone and must be ignored. Judge only the non-grey area: an object "
+             "counts as soon as any part of it is visible there, even if most of it is in the grey part.")
+
+
+def classify_frame(project_id: str, jpeg: bytes, image_sha: str, classes: list[dict], spec_version: int,
+                   request_text: str = "", zoned: bool = False) -> llm.CallResult:
+    """One class for the image (a frame or its zone crop; `zoned`: the outside of the zone is greyed out)."""
+    return llm.call_structured(
+        role="labeler",
+        project_id=project_id,
+        system=CLASSIFIER_SYSTEM,
+        content=[
+            llm.image_block(jpeg),
+            {"type": "text", "text": (ZONE_NOTE + "\n" if zoned else "") + f"Classes:\n{_class_lines(classes)}\n"
+             f"Write `note` in the language of this user request: {request_text[:300]!r}"},
+        ],
+        schema=FrameClass,
+        effort="low",
+        max_tokens=2000,
+        estimate_usd=CLASSIFIER_ESTIMATE_USD,
+        key=classifier_cache_key(image_sha, spec_version, classes),
+    )
 
 
 # ---------- engineer ----------

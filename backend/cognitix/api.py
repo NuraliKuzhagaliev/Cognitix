@@ -369,6 +369,16 @@ def add_object(pid: str, fid: str, body: ObjectIn) -> dict:
     return service.add_object(pid, fid, body.cls, body.box)
 
 
+class FrameClassIn(BaseModel):
+    cls: str = Field(..., max_length=60)
+
+
+@app.post("/api/projects/{pid}/frames/{fid}/class")
+def frame_class(pid: str, fid: str, body: FrameClassIn) -> dict:
+    """Classification projects: set the frame's class (accepts or corrects Claude's label)."""
+    return service.set_frame_class(pid, fid, body.cls)
+
+
 @app.post("/api/projects/{pid}/frames/{fid}/reviewed")
 def reviewed(pid: str, fid: str) -> dict:
     return service.mark_frame_reviewed(pid, fid)

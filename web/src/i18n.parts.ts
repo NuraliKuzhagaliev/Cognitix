@@ -7,7 +7,7 @@ const en = {
   "train.localOk": "✓ Local training available",
   "train.noUltralytics": "✕ ultralytics is not installed",
   "train.about":
-    "The architecture follows the task: YOLO for detection, U-Net for segmentation, ResNet for classification. In this version only YOLO detection (yolo11n) is actually trained, on this computer (on its NVIDIA GPU if there is one, otherwise on the CPU). For a video, validation uses a continuous chunk from the end so neighbouring frames do not inflate the score.",
+    "The architecture follows the task: YOLO (yolo11n) for detection, ResNet18 for frame classification (set the task type in Describe); segmentation (U-Net) is planned. Training runs on this computer (on its NVIDIA GPU if there is one, otherwise on the CPU). For a video, validation uses a continuous chunk from the end so neighbouring frames do not inflate the score.",
   "train.noDataset": "No dataset version yet. Build one in Validate.",
   "train.toValidate": "Go to Validate",
   "train.dataset": "Dataset",
@@ -172,6 +172,24 @@ const en = {
   "toast.pipeline": "Pipeline paused: your step is next",
   "toast.prelabel": "Local detector finished: sure frames are labeled for free",
   "toast.pipelineDone": "Pipeline finished: the package is ready",
+  // Classification
+  "train.titleCls": "Train the classifier",
+  "train.aboutCls":
+    "A ResNet18 pretrained on ImageNet (torchvision) is fine-tuned on the reviewed crops, on this computer's NVIDIA GPU if there is one. Early stopping follows balanced accuracy on validation, so a rare class counts as much as a frequent one.",
+  "train.datasetStatsCls": "{train} training frames, {val} validation; {per}",
+  "train.accuracy": "accuracy (validation)",
+  "train.balanced": "balanced accuracy",
+  "train.perClass": "By class (validation)",
+  "train.confusion": "Rows: true class, columns: predicted",
+  "train.support": "frames",
+  "train.trainVal": "frames: training / validation",
+  "train.datasetFormat": "folders + labels.csv",
+  "deploy.aboutCls1": "The package contains the ONNX classifier, preprocessing, classes, the classified area of the frame, a runtime and the CLI",
+  "deploy.aboutCls2": "On the device a video becomes a state timeline (every change of class, time in each state), offline, with no connection to Claude.",
+  "deploy.edgeRunCls": "Offline package run on the project video: state timeline",
+  "deploy.edgeChanges": "{n} state changes in {frames} frames (10 checks per second; a new state counts after 3 in a row):",
+  "deploy.timePerState": "Time per state:",
+  "deploy.edgeClasses": "{n} images, one class each:",
 } as const;
 
 const ru: Record<keyof typeof en, string> = {
@@ -179,7 +197,7 @@ const ru: Record<keyof typeof en, string> = {
   "train.localOk": "✓ локальное обучение доступно",
   "train.noUltralytics": "✕ ultralytics не установлен",
   "train.about":
-    "Архитектура выбирается по задаче: YOLO — детекция, U-Net — сегментация, ResNet — классификация. В этой версии реально обучается только детекция YOLO (yolo11n) на этом компьютере (на видеокарте NVIDIA, если она есть, иначе на CPU). Для видео валидация берёт непрерывный кусок конца ролика, чтобы соседние кадры не завышали оценку.",
+    "Архитектура выбирается по задаче: YOLO (yolo11n) — детекция, ResNet18 — классификация кадра (тип задачи меняется в Describe); сегментация (U-Net) — в планах. Обучение идёт на этом компьютере (на видеокарте NVIDIA, если она есть, иначе на CPU). Для видео валидация берёт непрерывный кусок конца ролика, чтобы соседние кадры не завышали оценку.",
   "train.noDataset": "Нет версии датасета. Соберите её на этапе Validate.",
   "train.toValidate": "К проверке",
   "train.dataset": "Датасет",
@@ -336,7 +354,25 @@ const ru: Record<keyof typeof en, string> = {
   "toast.keyframes": "Ключевые кадры выбраны",
   "toast.pipeline": "Конвейер остановился: следующий шаг ваш",
   "toast.prelabel": "Локальный детектор закончил: уверенные кадры размечены бесплатно",
-  "toast.pipelineDone": "Конвейер завершён: пакет готов",
+  "toast.pipelineDone": "Конвейер завершён: пакет готов",  // Classification
+  "train.titleCls": "Обучение классификатора",
+  "train.aboutCls":
+    "ResNet18, предобученная на ImageNet (torchvision), дообучается на проверенных вырезках — на видеокарте NVIDIA этого компьютера, если она есть. Ранняя остановка по сбалансированной точности на проверке: редкий класс весит столько же, сколько частый.",
+  "train.datasetStatsCls": "{train} кадров обучение, {val} проверка; {per}",
+  "train.accuracy": "точность (проверка)",
+  "train.balanced": "сбалансированная точность",
+  "train.perClass": "По классам (проверка)",
+  "train.confusion": "Строки — истинный класс, столбцы — предсказанный",
+  "train.support": "кадров",
+  "train.trainVal": "кадров: обучение / проверка",
+  "train.datasetFormat": "папки + labels.csv",
+  "deploy.aboutCls1": "Пакет содержит классификатор ONNX, предобработку, классы, область кадра для классификации, runtime и CLI",
+  "deploy.aboutCls2": "На устройстве видео превращается в ленту состояний (каждая смена класса, время в каждом состоянии) офлайн, без связи с Claude.",
+  "deploy.edgeRunCls": "Автономный прогон пакета по видео проекта: лента состояний",
+  "deploy.edgeChanges": "{n} смен состояния на {frames} кадрах (10 проверок в секунду; новое состояние засчитывается после 3 подряд):",
+  "deploy.timePerState": "Время в каждом состоянии:",
+  "deploy.edgeClasses": "{n} изображений, по одному классу на каждое:",
+
 };
 
 export type PartKey = keyof typeof en;

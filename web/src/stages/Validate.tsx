@@ -35,6 +35,7 @@ export function Validate() {
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(false);
   const classes = p.spec?.objects ?? [];
+  const classify = p.task === "classification";
   const [drawCls, setDrawCls] = useState(classes[0]?.name ?? "");
   const labels = useMemo(() => Object.fromEntries(classes.map((c) => [c.name, c.label_ru])), [classes]);
   const duration = videoInfo(p.video)?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
@@ -136,8 +137,9 @@ export function Validate() {
     goFrame(next?.id);
   }
 
-  async function mutate(fn: () => Promise<{ frame: Frame; counts: typeof p.counts; object?: LabelObject | null }>, keepSelection = false) {
-    if (pending) return;
+  /** Runs one label change; resolves true when it was saved. */
+  async function mutate(fn: () => Promise<{ frame: Frame; counts: typeof p.counts; object?: LabelObject | null }>, keepSelection = false): Promise<boolean> {
+    if (pending) return false;
     setPending(true);
     setError(null);
     try {
@@ -150,8 +152,10 @@ export function Validate() {
       }
       const l = await loadList();
       void l;
+      return true;
     } catch (e) {
       setError((e as ApiError).message);
+      return false;
     } finally {
       setPending(false);
     }
@@ -168,6 +172,13 @@ export function Validate() {
     void mutate(() => api.addObject(p.id, frame.id, drawCls, box));
   };
   const markReviewed = () => frame && void mutate(() => api.markReviewed(p.id, frame.id), true);
+  // Classification: one label per frame; the first decision on an open frame moves on to the next open one.
+  const frameLabelObj = frame?.objects?.find((o) => o.state !== "rejected") ?? null;
+  const setClass = (cls: string) => {
+    if (!frame || pending) return;
+    const advance = frame.status !== "validated" ? nextInQueue() : null;
+    void mutate(() => api.setFrameClass(p.id, frame.id, cls), true).then((saved) => saved && goFrame(advance));
+  };
   const openCount = frame?.objects?.filter((o) => o.state === "proposed").length ?? 0;
 
   useEffect(() => {
@@ -185,6 +196,12 @@ export function Validate() {
       if (k === "n" || k === "j") goFrame(nextInQueue());
       else if (k === "arrowright") step(1);
       else if (k === "arrowleft" || k === "k") step(-1);
+      else if (classify && /^[1-9]$/.test(k)) {
+        const c = classes[Number(k) - 1];
+        if (c) setClass(c.name);
+      } else if (classify && k === "a") {
+        if (frameLabelObj) setClass(frameLabelObj.cls);
+      } else if (classify && (k === "b" || k === "r" || k === "delete" || k === "tab" || k === "enter")) return; // a class, not boxes, decides the frame
       else if (k === "a") accept();
       else if (k === "r" || k === "delete") reject();
       else if (k === "b") setMode((m) => (m === "draw" ? "select" : "draw"));
@@ -225,7 +242,7 @@ export function Validate() {
     try {
       const d = await api.createDataset(p.id);
       setDatasets([d, ...datasets]);
-      ws.toast(s("validate.datasetBuilt", { v: d.version, n: d.stats.boxes }));
+      ws.toast(s(classify ? "validate.datasetBuiltCls" : "validate.datasetBuilt", { v: d.version, n: (classify ? d.stats.images : d.stats.boxes) ?? 0 }));
     } catch (e) {
       setError((e as ApiError).message);
     } finally {
@@ -279,9 +296,11 @@ export function Validate() {
             </label>
           )}
           <div className="spacer" />
+          {!classify && (
           <button className={`btn sm ${mode === "draw" ? "primary" : ""}`} onClick={() => setMode(mode === "draw" ? "select" : "draw")} aria-pressed={mode === "draw"}>
             <SquareDashedMousePointer size={15} aria-hidden /> {s("validate.addMissed")} <span className="kbd">B</span>
           </button>
+          )}
           {mode === "draw" && classes.length > 1 && (
             <select className="select" style={{ width: "auto" }} value={drawCls} onChange={(e) => setDrawCls(e.target.value)} aria-label={s("validate.newCls")}>
               {classes.map((c) => (
@@ -323,8 +342,8 @@ export function Validate() {
             }))}
             selectedId={selected}
             onSelect={setSelected}
-            onBoxCommit={commitBox}
-            onDraw={addBox}
+            onBoxCommit={classify ? undefined : commitBox}
+            onDraw={classify ? undefined : addBox}
             zone={p.zone?.points ?? null}
             suggestions={frameFindings
               .filter((f) => f.kind === "box_fix" && f.proposed_box)
@@ -418,6 +437,49 @@ export function Validate() {
           </div>
         </section>
 
+        {classify && frame && (
+          <section className="card card-pad stack" aria-label={s("validate.classTitle")}>
+            <div className="section-title">{s("validate.classTitle")}</div>
+            <div className="class-choice" role="group" aria-label={s("validate.classTitle")}>
+              {classes.map((c, i) => {
+                const current = frameLabelObj?.cls === c.name;
+                const decided = current && frameLabelObj?.state !== "proposed";
+                return (
+                  <button
+                    key={c.name}
+                    className={`btn ${decided ? "primary" : ""} ${current && !decided ? "guess" : ""}`}
+                    aria-pressed={decided}
+                    disabled={pending}
+                    onClick={() => setClass(c.name)}
+                  >
+                    {i < 9 && <span className="kbd">{i + 1}</span>} {c.label_ru}
+                  </button>
+                );
+              })}
+            </div>
+            {!frameLabelObj && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{s("validate.noClass")}</p>}
+            {frameLabelObj?.source === "claude" && frameLabelObj.state !== "corrected" && (
+              <div style={{ fontSize: 13 }}>
+                <span className="mono">
+                  {s("validate.claudeGuess", {
+                    cls: labels[frameLabelObj.cls] ?? frameLabelObj.cls,
+                    conf: frameLabelObj.confidence !== null ? frameLabelObj.confidence.toFixed(2) : "—",
+                  })}
+                </span>
+                {frameLabelObj.note && <div className="muted">{frameLabelObj.note}</div>}
+              </div>
+            )}
+            <p className="faint" style={{ margin: 0, fontSize: 12 }}>
+              {s("validate.classHint", { n: Math.min(9, classes.length) })} {s("validate.regionHint")}
+            </p>
+            {frame.status === "validated" && nextInQueue() && (
+              <button className="btn primary" onClick={() => goFrame(nextInQueue())}>
+                {s("validate.nextOpen")} <span className="kbd">N</span>
+              </button>
+            )}
+          </section>
+        )}
+        {!classify && (
         <section className="card card-pad stack" aria-label={s("validate.selected")}>
           <div className="section-title">{s("validate.objects")}</div>
           {(frame?.objects ?? []).length === 0 && <p className="muted" style={{ margin: 0 }}>{s("validate.nothing")}</p>}
@@ -520,6 +582,7 @@ export function Validate() {
             </button>
           )}
         </section>
+        )}
 
         <section className="card card-pad stack" aria-label={s("validate.history")}>
           <div className="section-title">{s("validate.saved")}</div>
@@ -554,7 +617,16 @@ export function Validate() {
             <div key={d.id} className="row" style={{ fontSize: 13 }}>
               <span className="pill accent mono">v{d.version}</span>
               <span className="muted">
-                {s("validate.dsStats", { train: d.stats.train, val: d.stats.val, boxes: d.stats.boxes, corrected: d.stats.corrected })}
+                {d.stats.per_class
+                  ? s("validate.dsStatsCls", {
+                      train: d.stats.train,
+                      val: d.stats.val,
+                      per: Object.entries(d.stats.per_class)
+                        .map(([c, n]) => `${labels[c] ?? c} ${n.train + n.val}`)
+                        .join(", "),
+                      corrected: d.stats.corrected,
+                    })
+                  : s("validate.dsStats", { train: d.stats.train, val: d.stats.val, boxes: d.stats.boxes ?? 0, corrected: d.stats.corrected })}
               </span>
               <div className="spacer" />
               <a className="btn sm ghost" href={d.download_url} download aria-label={s("validate.download", { v: d.version })}>

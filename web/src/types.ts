@@ -22,8 +22,12 @@ export interface SpecEvent {
   cooldown_s: number;
 }
 
+export type Task = "detection" | "classification";
+
 export interface Spec {
   title: string;
+  /** detection: boxes around objects; classification: one class per frame (or per zone). */
+  task?: Task;
   objects: SpecObject[];
   event: SpecEvent | null;
   expected_output: string;
@@ -113,6 +117,9 @@ export interface Project {
   rule_version: number;
   video: VideoState | null;
   media_kind: MediaKind;
+  task: Task;
+  /** Classification: the part of the frame that is classified (zone bbox with a margin, or the whole frame). */
+  class_region: Box;
   cuts: number[];
   budget_limit_usd: number | null;
   spent_usd: number;
@@ -222,7 +229,7 @@ export type LabelTilesMode = "auto" | "on" | "off";
 export interface LabelTilesPlan {
   mode: LabelTilesMode;
   active: boolean;
-  reason: "small_frames" | "on" | "off" | "no_boxes_yet" | "tiny_objects" | "large_objects";
+  reason: "small_frames" | "on" | "off" | "no_boxes_yet" | "tiny_objects" | "large_objects" | "classification";
   large_frames: number;
   tiles_per_frame: number;
   tiny_share: number | null;
@@ -235,8 +242,13 @@ export interface Dataset {
   stats: {
     train: number;
     val: number;
-    boxes: number;
-    empty_frames: number;
+    /** Detection datasets. */
+    boxes?: number;
+    empty_frames?: number;
+    /** Classification datasets: crops per class and split; frames without a class are left out. */
+    images?: number;
+    unlabeled?: number;
+    per_class?: Record<string, { train: number; val: number }>;
     corrected: number;
     added: number;
     rejected: number;

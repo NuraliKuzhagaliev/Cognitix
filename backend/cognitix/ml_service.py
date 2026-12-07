@@ -34,6 +34,8 @@ def training_status(pid: str) -> dict:
 TRAIN_EPOCHS_MAX = 300
 TRAIN_PATIENCE = 25
 TRAIN_MAX_HOURS = 12.0
+CLS_EPOCHS_MAX = 100  # classifiers on a few hundred crops converge in tens of epochs
+CLS_PATIENCE = 15
 
 
 TILING_MODES = ("auto", "on", "off")
@@ -44,14 +46,57 @@ def start_training(pid: str, epochs: int | None = None, use_engineer: bool = Fal
     if tiling not in TILING_MODES:
         raise service.Invalid("tiling must be auto, on or off.")
     ds = _latest_dataset(pid)
-    if ds["stats"].get("boxes", 0) < 1:
+    classify = service.get_project(pid)["task"] == "classification"
+    if classify:
+        st = ds["stats"]
+        if st.get("train", 0) < 1 or st.get("val", 0) < 1:
+            raise service.Invalid("The dataset needs reviewed frames in both train and val.")
+        if sum(1 for c in (st.get("per_class") or {}).values() if c["train"]) < 2:
+            raise service.Invalid("Training needs examples of at least two classes.")
+        # A one-class validation block scores a constant model at 100%: early stopping would pick it.
+        if sum(1 for c in (st.get("per_class") or {}).values() if c["val"]) < 2:
+            raise service.Invalid("Validation (the end of the video) has frames of only one class, so the score would "
+                                  "mean nothing. Review frames of the other class near the end, or add a clip with it.")
+    elif ds["stats"].get("boxes", 0) < 1:
         raise service.Invalid("The dataset has no boxes.")
+    ceiling = CLS_EPOCHS_MAX if classify else TRAIN_EPOCHS_MAX
     return jobs.start(pid, "train", {"dataset_version": ds["version"],
-                                     "epochs": max(1, min(1000, int(epochs or TRAIN_EPOCHS_MAX))),
-                                     "patience": max(1, min(100, int(patience or TRAIN_PATIENCE))),
-                                     "use_engineer": bool(use_engineer),
+                                     "epochs": max(1, min(1000, int(epochs or ceiling))),
+                                     "patience": max(1, min(100, int(patience or (CLS_PATIENCE if classify
+                                                                                    else TRAIN_PATIENCE)))),
+                                     "use_engineer": bool(use_engineer) and not classify,  # ResNet18 is fixed
                                      "max_hours": float(max_hours or TRAIN_MAX_HOURS),
-                                     "tiling": tiling})
+                                     "tiling": "off" if classify else tiling})
+
+
+def _train_classifier(pid: str, params: dict, ctx: jobs.JobContext, version: int, ds_dir: Path) -> dict:
+    from .ml import classify, train
+
+    epochs, patience = int(params["epochs"]), int(params.get("patience") or CLS_PATIENCE)
+    max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
+    device = train.default_device()
+    run_dir = service.project_dir(pid) / "train" / f"ds{version}-{ctx.job_id}"
+    ctx.progress(0, epochs, f"Training the classifier (ResNet18) on {'GPU' if device != 'cpu' else 'CPU'} "
+                            "until validation stops improving")
+
+    def on_epoch(p: dict) -> None:
+        m = p["metrics"]
+        ctx.progress(int(p["epoch"]), int(p["epochs"]),
+                     f"Epoch {p['epoch']} (up to {p['epochs']}; stops after {patience} epochs without improvement)",
+                     accuracy=m["accuracy"], balanced_accuracy=m["balanced_accuracy"])
+
+    result = classify.train_classifier(ds_dir, run_dir, epochs=epochs, patience=patience, device=device,
+                                       progress=on_epoch, max_hours=max_hours)
+    manifest = json.loads((ds_dir / "manifest.json").read_text(encoding="utf-8"))
+    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": None,
+            "region": manifest["region"], "polygon": manifest.get("polygon"), "tiling": None,
+            "full_frame_eval": None}
+    rid = db.new_id("run")
+    db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
+               rid, pid, "train", db.dumps(meta), db.now())
+    service.update_project(pid, stage="deploy")
+    return {"run_id": rid, **{k: meta[k] for k in ("metrics", "epochs", "best_epoch", "stop_reason", "duration_s", "device",
+                                                  "dataset_version", "task")}}
 
 
 @jobs.register("train")
@@ -60,6 +105,8 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
 
     version = int(params["dataset_version"])
     ds_dir = service.dataset_dir(pid, version)
+    if json.loads((ds_dir / "manifest.json").read_text(encoding="utf-8")).get("task") == "classification":
+        return _train_classifier(pid, params, ctx, version, ds_dir)
     epochs, imgsz, plan = int(params["epochs"]), 640, None
     if params.get("use_engineer"):
         ctx.progress(0, epochs, "Claude ML engineer is choosing the architecture and settings")
@@ -139,7 +186,7 @@ def _latest_train(pid: str) -> tuple[str, dict]:
 def start_package(pid: str) -> dict:
     _latest_train(pid)
     project = service.get_project(pid)
-    if not project["zone"] and project["media_kind"] == "video":
+    if not project["zone"] and project["media_kind"] == "video" and project["task"] != "classification":
         raise service.Invalid("Draw the zone on a frame first: it is part of the rules package.")
     return jobs.start(pid, "package", {})
 
@@ -159,6 +206,8 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     out = service.project_dir(pid) / "packages" / f"cognitix-{pid}-{version}.zip"
     train_meta = {k: meta.get(k) for k in ("metrics", "epochs", "imgsz", "ultralytics_version", "duration_s")}
     train_meta["base_weights"] = Path(str(meta.get("base_weights", ""))).name  # no local paths in the package
+    if meta.get("task") == "classification":
+        return _package_classifier(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta)
     pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
                                 imgsz=int(meta["imgsz"]), zone=None if photos else project["zone"],
                                 rule=None if photos else project["rule"],
@@ -180,6 +229,40 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
               "benchmark": bench, "edge_run": edge_run,
+              "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
+    db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
+               rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
+    ctx.progress(3, 3, "Done")
+    return result
+
+
+def _package_classifier(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str, project: dict, photos: bool,
+                        src: Path | None, images: list[Path], out: Path, version: str, train_meta: dict) -> dict:
+    from .ml import package, runtime
+
+    train_meta["base_weights"] = str(meta.get("base_weights", ""))  # a description, not a path
+    region, onnx, classes, imgsz = meta["region"], Path(meta["onnx"]), meta["classes"], int(meta["imgsz"])
+    polygon = meta.get("polygon")  # the zone the model was trained with, even if it was redrawn since
+    zone = {"points": polygon, "name": (project["zone"] or {}).get("name", "zone")} if polygon else None
+    pkg = package.build_package(out, version=version, onnx_path=onnx, classes=classes, imgsz=imgsz,
+                                zone=zone, rule=None, dataset_version=str(meta["dataset_version"]),
+                                train_meta=train_meta, task="classification", region=region)
+    ctx.progress(1, 3, f"Measuring latency on this CPU (150 {'photos' if photos else 'frames of the project video'})")
+    bench = runtime.benchmark(onnx, classes, src, imgsz=imgsz, max_frames=150, images=images if photos else None,
+                              task="classification", region=region, polygon=polygon)
+    if photos:
+        ctx.progress(2, 3, "Running the package on the project photos: one class per image")
+        run = runtime.run_classifier_images(onnx, classes, images, imgsz=imgsz, region=region, polygon=polygon)
+        edge_run = {"task": "classification", "events": [], "frames": run["images"], "counts": run["counts"],
+                    "latency": run["latency"]}
+    else:
+        ctx.progress(2, 3, "Running the package on the project video: state timeline")
+        run = runtime.run_classifier_video(onnx, classes, src, region=region, polygon=polygon, imgsz=imgsz)
+        edge_run = {"task": "classification", "events": [], "frames": run["frames"], "changes": run["changes"],
+                    "seconds_per_class": run["seconds_per_class"], "latency": run["latency"]}
+    rid = db.new_id("run")
+    result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
+              "benchmark": bench, "edge_run": edge_run, "task": "classification",
               "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())

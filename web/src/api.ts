@@ -113,6 +113,8 @@ export const api = {
   addObject: (pid: string, fid: string, cls: string, box: number[]) =>
     request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/objects`, { cls, box }),
   markReviewed: (pid: string, fid: string) => request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/reviewed`),
+  /** Classification: set the frame's one class (and mark it reviewed). */
+  setFrameClass: (pid: string, fid: string, cls: string) => request<Mutation>("POST", `/api/projects/${pid}/frames/${fid}/class`, { cls }),
   undo: (pid: string) => request<Mutation & { undone: string }>("POST", `/api/projects/${pid}/undo`),
   datasets: (pid: string) => request<Dataset[]>("GET", `/api/projects/${pid}/datasets`),
   createDataset: (pid: string) => request<Dataset>("POST", `/api/projects/${pid}/datasets`),

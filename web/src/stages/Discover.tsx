@@ -147,7 +147,7 @@ export function Discover() {
           {!p.spec && <p className="muted">{s("discover.needSpec")}</p>}
           {est && (
             <>
-              <FreeDetector est={est} running={isActive(pre)} words={words} onRun={() => void prelabel()} />
+              {p.task !== "classification" && <FreeDetector est={est} running={isActive(pre)} words={words} onRun={() => void prelabel()} />}
               {pre && pre.status !== "done" && <JobPanel job={pre} onChanged={() => void ws.refreshJobs()} />}
               <div className="grid-2" style={{ gap: 10 }}>
                 <div className="stat">
@@ -172,7 +172,7 @@ export function Discover() {
                   })}
                 </div>
               )}
-              {est.label_tiles.large_frames > 0 && (
+              {est.label_tiles.large_frames > 0 && p.task !== "classification" && (
                 <div className="stack" style={{ gap: 6 }}>
                   <label className="field">
                     <span>{s("discover.tiles")}</span>

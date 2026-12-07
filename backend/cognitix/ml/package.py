@@ -30,6 +30,19 @@ POSTPROCESSING = {
     "boxes": "x1, y1, x2, y2 normalised 0..1 in the original frame",
 }
 
+CLS_PREPROCESSING = {
+    "crop": "rules.json region (normalised x1, y1, x2, y2) of the frame",
+    "mask": "pixels outside the rules.json zone polygon painted grey (114, 114, 114) before resizing",
+    "resize": "imgsz x imgsz (no letterbox)",
+    "color": "BGR frame -> RGB",
+    "scale": "(pixel / 255 - mean) / std, ImageNet mean 0.485 0.456 0.406, std 0.229 0.224 0.225",
+    "layout": "NCHW float32, batch 1",
+}
+CLS_POSTPROCESSING = {
+    "output": "[1, num_classes] probabilities (softmax inside the model)",
+    "video": "10 samples per second; a new state counts after 3 samples in a row",
+}
+
 RUN_PY = '''"""Offline CPU runner: detector -> tracker -> zone-entry events on a video, or detections on a folder of images.
 
 Usage: python run.py --video in.mp4 [--out events.json] [--max-frames N]
@@ -64,6 +77,9 @@ def main() -> int:
             return 2
         result = run_package_dir(HERE, images_dir=args.images)
         for r in result["results"]:
+            if result.get("task") == "classification":
+                print(f"{r['image']}: {r['cls']} {r['conf']:.2f}")
+                continue
             found = ", ".join(f"{d['cls']} {d['conf']:.2f}" for d in r["detections"]) or "nothing"
             print(f"{r['image']}: {found}")
         lat = result["latency"]
@@ -75,6 +91,15 @@ def main() -> int:
         print(f"error: video not found: {args.video}", file=sys.stderr)
         return 2
     result = run_package_dir(HERE, args.video, max_frames=args.max_frames)
+    if result.get("task") == "classification":
+        for ch in result["changes"]:
+            print(f"[{ch['t']:8.2f}s] frame {ch['frame']:>6}  {ch['from']} -> {ch['to']}")
+        lat = result["latency"]
+        print(f"{len(result['changes'])} change(s), {result['frames']} frames; time per state {result['seconds_per_class']}; "
+              f"latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['cpu_name']}")
+        if args.out:
+            Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return 0
     for ev in result["events"]:
         print(f"[{ev['t']:8.2f}s] frame {ev['frame']:>6}  {ev['type']}  {ev['object_class']}  track {ev['track_id']}")
     lat = result["latency"]
@@ -107,6 +132,22 @@ Run (Python 3.10+, CPU only)
   python run.py --images photos/ --out detections.json (detections per image)
 
 The runner prints every zone-entry event and the measured per-frame latency on this machine.
+"""
+
+
+CLS_README_TXT = """Cognitix model package {version}
+
+Contents
+  model.onnx                 image classifier ({classes}), input {imgsz}x{imgsz}
+  manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
+  rules.json                 the classified area of the frame (normalised 0..1) and the video smoothing
+  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV)
+  run.py                     offline runner
+
+Run (Python 3.10+, CPU only)
+  pip install -r requirements.txt
+  python run.py --video in.mp4 --out states.json      (state timeline: every change and time per state)
+  python run.py --images photos/ --out classes.json   (one class per image)
 """
 
 
@@ -149,9 +190,12 @@ def build_package(
     dataset_version: str,
     train_meta: dict[str, Any],
     tiling: dict[str, Any] | None = None,
+    task: str = "detection",
+    region: list[float] | None = None,
 ) -> dict[str, Any]:
     """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
-    `tiling` (the model was trained on tiles) makes the package run tiled inference too."""
+    `tiling` (the model was trained on tiles) makes the package run tiled inference too. task="classification":
+    the model is an image classifier applied to `region` (normalised crop of the frame); no zone rule."""
     onnx_path, out_zip = Path(onnx_path), Path(out_zip)
     if not onnx_path.is_file():
         raise FileNotFoundError(f"ONNX model not found: {onnx_path}")
@@ -159,20 +203,30 @@ def build_package(
         raise ValueError("version must not be empty")
     if not classes:
         raise ValueError("classes must not be empty")
-    if zone:  # photo projects ship detection only, without a zone rule
+    classify = task == "classification"
+    if zone and not classify:  # photo projects ship detection only, without a zone rule
         zone_from_dict(zone)  # validate before shipping
         rule_from_dict(rule or {})
 
     manifest = _manifest(version, onnx_path, list(classes), imgsz, dataset_version, train_meta)
-    inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
-    if tiling:
-        inference["tiling"] = {"tile": int(tiling["tile"]), "overlap": float(tiling["overlap"])}
-    rules = {"zone": zone or None, "rule": rule if zone else None, "inference": inference}
+    if classify:
+        r = [float(v) for v in (region or [0.0, 0.0, 1.0, 1.0])]
+        if len(r) != 4 or not (0 <= r[0] < r[2] <= 1 and 0 <= r[1] < r[3] <= 1):
+            raise ValueError("region must be [x1, y1, x2, y2] inside 0..1")
+        manifest.update(task="classification", preprocessing=CLS_PREPROCESSING, postprocessing=CLS_POSTPROCESSING)
+        rules: dict[str, Any] = {"task": "classification", "region": r, "zone": zone or None,
+                                 "inference": {"per_second": 10, "confirm": 3}}
+    else:
+        inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
+        if tiling:
+            inference["tiling"] = {"tile": int(tiling["tile"]), "overlap": float(tiling["overlap"])}
+        rules = {"zone": zone or None, "rule": rule if zone else None, "inference": inference}
     text_files = {
         "manifest.json": json.dumps(manifest, indent=2),
         "rules.json": json.dumps(rules, indent=2),
         "run.py": RUN_PY,
-        "README.txt": README_TXT.format(version=version, classes=", ".join(classes), imgsz=imgsz),
+        "README.txt": (CLS_README_TXT if classify else README_TXT).format(version=version, classes=", ".join(classes),
+                                                                        imgsz=imgsz),
         "requirements.txt": RUNTIME_REQUIREMENTS,
         "cognitix_runtime/__init__.py": '"""Cognitix edge runtime."""\n',
         "cognitix_runtime/runtime.py": _RUNTIME_SRC.read_text(encoding="utf-8"),

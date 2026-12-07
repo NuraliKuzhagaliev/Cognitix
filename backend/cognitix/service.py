@@ -168,6 +168,8 @@ def get_project(pid: str) -> dict:
         "spec": spec,
         "spec_version": row["spec_version"],
         "zone": db.loads(row["zone_json"]),
+        "task": task_of(spec),
+        "class_region": class_region(db.loads(row["zone_json"])) if task_of(spec) == "classification" else None,
         "zone_version": row["zone_version"],
         "rule": db.loads(row["rule_json"]) or default_rule(spec),
         "rule_version": row["rule_version"],
@@ -225,6 +227,24 @@ def delete_project(pid: str) -> None:
 CLASS_NAME = re.compile(r"[a-z0-9_]{1,40}", re.ASCII)
 PROMPT_WORDS = re.compile(r"[a-z0-9][a-z0-9 \-]{0,39}", re.ASCII)
 MAX_SPEC_BYTES = 16_000
+TASKS = ("detection", "classification")
+REGION_PAD = 0.05  # the classified area: the zone's bounding box plus this margin (share of the frame)
+
+
+def task_of(spec: dict | None) -> str:
+    """detection (boxes) or classification (one class per frame or per zone crop)."""
+    task = (spec or {}).get("task")
+    return task if task in TASKS else "detection"
+
+
+def class_region(zone: dict | None) -> list[float]:
+    """What a classification project looks at: the zone's bounding box (padded) or the whole frame."""
+    if not zone or not zone.get("points"):
+        return [0.0, 0.0, 1.0, 1.0]
+    xs = [float(p[0]) for p in zone["points"]]
+    ys = [float(p[1]) for p in zone["points"]]
+    return [round(max(0.0, min(xs) - REGION_PAD), 4), round(max(0.0, min(ys) - REGION_PAD), 4),
+            round(min(1.0, max(xs) + REGION_PAD), 4), round(min(1.0, max(ys) + REGION_PAD), 4)]
 
 
 def _clean_prompts(raw: object, name: str) -> list[str]:
@@ -255,7 +275,10 @@ def clean_spec(spec: dict) -> dict:
                         "prompts": _clean_prompts(o.get("prompts") or o.get("detector_prompts"), name)})
     if len({o["name"] for o in cleaned}) != len(cleaned):
         raise Invalid("Class ids must be unique.")
-    spec = {**spec, "objects": cleaned}
+    task = task_of(spec)
+    if task == "classification" and len(cleaned) < 2:
+        raise Invalid("Classification needs at least 2 classes (e.g. occupied and free).")
+    spec = {**spec, "objects": cleaned, "task": task}
     if len(db.dumps(spec).encode()) > MAX_SPEC_BYTES:
         raise Invalid("The spec is too large.")
     return spec
@@ -292,6 +315,11 @@ def _keep_imported_classes(pid: str, row, spec: dict) -> dict:
 def update_spec(pid: str, spec: dict) -> dict:
     row = _project_row(pid)
     spec = clean_spec(spec)
+    if task_of(spec) != task_of(db.loads(row["spec_json"])) and (
+            db.one("SELECT id FROM objects WHERE project_id=? AND state!='rejected' LIMIT 1", pid)
+            or db.one("SELECT id FROM datasets WHERE project_id=? LIMIT 1", pid)):
+        raise Invalid("The task type cannot change once frames are labeled: boxes and frame classes are different "
+                      "labels. Start a new project from the same video for the other task type.")
     old = [o["name"] for o in (db.loads(row["spec_json"]) or {}).get("objects", [])]
     new = [o["name"] for o in spec["objects"]]
     if len(old) == len(new):  # same list, edited in place: carry existing boxes over to the renamed class
@@ -851,7 +879,8 @@ def labeling_estimate(pid: str) -> dict:
     tiles = label_tiles_plan(pid)
     # A tiled frame costs one call for the whole frame plus one per tile.
     calls = 1 + (tiles["tiles_per_frame"] if tiles["active"] else 0)
-    per = agents.LABELER_ESTIMATE_USD * calls
+    classify = task_of(db.loads(row["spec_json"])) == "classification"
+    per = agents.CLASSIFIER_ESTIMATE_USD if classify else agents.LABELER_ESTIMATE_USD * calls
     return {
         "frames_selected": len(frames),
         "frames_cached": cached,
@@ -884,6 +913,8 @@ def start_prelabel(pid: str) -> dict:
     spec = _project_row(pid)["spec_json"]
     if not db.loads(spec):
         raise Invalid("Describe the task first: the detector needs the object names.")
+    if task_of(db.loads(spec)) == "classification":
+        raise Invalid("The free detector draws boxes; a classification project is labeled by Claude.")
     _require_media(pid)
     if not zeroshot.available():
         raise Invalid("The local detector needs the ML extras (pip install -r backend/requirements-ml.txt).")
@@ -956,6 +987,9 @@ def label_tiles_plan(pid: str) -> dict:
     """Whether pending frames are labeled in tiles. auto: only large frames, and only when the boxes known so far
     (free detector, imports, reviewed frames) are mostly tiny in the image Claude gets."""
     mode = label_tiles_mode(pid)
+    if task_of(db.loads(_project_row(pid)["spec_json"])) == "classification":
+        return {"mode": mode, "active": False, "reason": "classification", "large_frames": 0, "tiles_per_frame": 0,
+                "tiny_share": None, "tile_px": labeltiles.TILE}
     sizes = [(f["width"], f["height"]) for f in
              db.all_rows("SELECT width, height FROM frames WHERE project_id=? AND status='pending'", pid)]
     large = [wh for wh in sizes if labeltiles.windows(*wh)]
@@ -1016,10 +1050,69 @@ def start_labeling(pid: str) -> dict:
     return jobs.start(pid, "label", {})
 
 
+def _region_jpeg(path: str, region: list[float], polygon: list[list[float]] | None = None,
+                 max_side: int = 768) -> tuple[bytes, str]:
+    """JPEG of the classified area of a frame (outside the zone greyed, exactly what the model will see) and a hash
+    that identifies it (frame + area + zone)."""
+    import hashlib
+
+    import cv2
+
+    from .ml.runtime import zone_crop
+
+    img = cv2.imread(str(path), cv2.IMREAD_COLOR)
+    if img is None:
+        raise video.VideoError(f"Frame {Path(path).name} cannot be read.")
+    crop = zone_crop(img, region, polygon)
+    jpeg, _ = labeltiles.crop_jpeg(crop, (0, 0, crop.shape[1], crop.shape[0]), max_side)
+    return jpeg, hashlib.sha256(jpeg).hexdigest()
+
+
+def _job_classify(pid: str, row, classes: list[dict], ctx: jobs.JobContext) -> dict:
+    """Classification projects: Claude picks one class per frame (or per zone crop); stored as one whole-area box."""
+    names = {c["name"] for c in classes}
+    zone = db.loads(row["zone_json"])
+    region, polygon = class_region(zone), (zone or {}).get("points")
+    box = [round(v * 1000) for v in region]
+    frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='pending' ORDER BY t", pid)
+    total, cost, cached, done = len(frames), 0.0, 0, 0
+
+    def classify(fr) -> llm.CallResult:
+        jpeg, sha = _region_jpeg(fr["path"], region, polygon)
+        r = agents.classify_frame(pid, jpeg, sha, classes, row["spec_version"], row["prompt"], zoned=bool(polygon))
+        obj = {"label": r.data.get("label"), "box": box, "confidence": r.data.get("confidence", 0.5),
+               "uncertain": bool(r.data.get("uncertain")), "note": r.data.get("note", "")}
+        return llm.CallResult(data={"objects": [obj], "frame_note": ""}, cached=r.cached, cost_usd=r.cost_usd,
+                              key_slot=r.key_slot, model=r.model)
+
+    ctx.progress(0, total, f"Claude is classifying frames ({LABEL_WORKERS} in parallel)", cost_usd=0.0, cached=0)
+    with ThreadPoolExecutor(max_workers=LABEL_WORKERS) as pool:
+        futures = {pool.submit(classify, fr): fr for fr in frames}
+        try:
+            for fut in as_completed(futures):
+                result = fut.result()
+                _store_proposals(pid, futures[fut], result, names, row["spec_version"])
+                cost += result.cost_usd
+                cached += result.cached
+                done += 1
+                ctx.progress(done, total, f"Claude is classifying frames: {done} of {total} done",
+                             cost_usd=round(cost, 4), cached=cached)
+        except BaseException:
+            for f in futures:
+                f.cancel()
+            raise
+    flag_disputes(pid)
+    _touch(pid, stage="validate")
+    ctx.progress(total, total, "Done", cost_usd=round(cost, 4), cached=cached)
+    return {"frames": total, "cost_usd": round(cost, 4), "cached": cached, "detector_check": None}
+
+
 @jobs.register("label")
 def _job_label(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     row = _project_row(pid)
     classes = _classes(pid)
+    if task_of(db.loads(row["spec_json"])) == "classification":
+        return _job_classify(pid, row, classes, ctx)
     names = {c["name"] for c in classes}
     cost, cached, done = 0.0, 0, 0
 
@@ -1122,6 +1215,23 @@ def _store_proposals(pid: str, fr, result: llm.CallResult, names: set[str], spec
     )
 
 
+def _flag_class_disputes(pid: str) -> None:
+    """Classification: besides Claude's doubt, a frame is disputed when both neighbours agree on another class
+    (a one-frame flip is more often a labeling slip than a real change)."""
+    frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='proposed' ORDER BY t", pid)
+    cls = {}
+    for f in frames:
+        o = db.one("SELECT cls FROM objects WHERE frame_id=? AND state!='rejected' LIMIT 1", f["id"])
+        cls[f["id"]] = o["cls"] if o else None
+    for i, fr in enumerate(frames):
+        if not (0 < i < len(frames) - 1):
+            continue
+        prev, nxt, mine = cls[frames[i - 1]["id"]], cls[frames[i + 1]["id"]], cls[fr["id"]]
+        if prev is not None and prev == nxt and mine != prev:
+            reasons = [r for r in [fr["dispute_reason"], f"{mine} here, {prev} on both neighbouring frames"] if r]
+            db.execute("UPDATE frames SET disputed=1, dispute_reason=? WHERE id=?", "; ".join(reasons)[:500], fr["id"])
+
+
 def _segment_distance(p: tuple[float, float], a: list[float], b: list[float]) -> float:
     (px, py), (ax, ay), (bx, by) = p, a, b
     dx, dy = bx - ax, by - ay
@@ -1133,6 +1243,8 @@ def flag_disputes(pid: str) -> None:
     """Besides Claude's own doubt, a frame is disputed when its proposals disagree with neighbouring frames,
     an object is cut by the frame edge, or an object stands on the zone boundary (where the box decides the event)."""
     row = _project_row(pid)
+    if task_of(db.loads(row["spec_json"])) == "classification":
+        return _flag_class_disputes(pid)
     zone = db.loads(row["zone_json"])
     rule = db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"]))
     frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='proposed' ORDER BY t", pid)
@@ -1300,6 +1412,34 @@ def add_object(pid: str, fid: str, cls: str, box: list) -> dict:
     return {"object": _snapshot(oid), "frame": get_frame(pid, fid), "counts": _counts(pid)}
 
 
+def set_frame_class(pid: str, fid: str, cls: str) -> dict:
+    """Classification: the frame's class as decided by a human. Claude's label is accepted (same class) or corrected,
+    any extra labels are rejected, a frame without a label gets one; the frame counts as reviewed."""
+    row = db.one("SELECT * FROM frames WHERE id=? AND project_id=?", fid, pid)
+    if not row:
+        raise NotFound(fid)
+    project = get_project(pid)
+    if project["task"] != "classification":
+        raise Invalid("Frame classes are for classification projects; draw boxes instead.")
+    if cls not in {c["name"] for c in _classes(pid)}:
+        raise Invalid("The class is not in the project spec.")
+    labels = db.all_rows("SELECT * FROM objects WHERE frame_id=? AND state!='rejected' ORDER BY created_at", fid)
+    if not labels:
+        add_object(pid, fid, cls, project["class_region"])
+    else:
+        first, *extra = labels
+        if first["cls"] != cls:
+            object_action(pid, first["id"], "correct", cls=cls)
+        elif first["state"] == "proposed":  # the same class again keeps an earlier human decision as it was
+            object_action(pid, first["id"], "accept")
+        for o in extra:
+            object_action(pid, o["id"], "reject")
+    _refresh_frame_status(fid)
+    if db.one("SELECT status FROM frames WHERE id=?", fid)["status"] != "validated":
+        db.execute("UPDATE frames SET status='validated' WHERE id=?", fid)
+    return {"frame": get_frame(pid, fid), "counts": _counts(pid)}
+
+
 def mark_frame_reviewed(pid: str, fid: str) -> dict:
     """Confirm a frame as fully checked, e.g. an empty frame (negative example) or after adding missed objects."""
     row = db.one("SELECT * FROM frames WHERE id=? AND project_id=?", fid, pid)
@@ -1391,8 +1531,17 @@ def create_dataset_version(pid: str) -> dict:
     last = db.one("SELECT MAX(version) v FROM datasets WHERE project_id=?", pid)
     version = (last["v"] or 0) + 1
     out_dir = project_dir(pid) / "datasets" / f"v{version}"
-    counts = export.build_dataset(out_dir, version=version, project=project, classes=classes, frames=frames,
-                                  objects_by_frame=objs, cuts=project["cuts"])
+    if project["task"] == "classification":
+        counts = export.build_classification_dataset(out_dir, version=version, project=project, classes=classes,
+                                                     frames=frames, objects_by_frame=objs,
+                                                     region=project["class_region"], cuts=project["cuts"],
+                                                     polygon=(project["zone"] or {}).get("points"))
+        if counts["images"] == 0:
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise Invalid("No reviewed frame has a class yet.")
+    else:
+        counts = export.build_dataset(out_dir, version=version, project=project, classes=classes, frames=frames,
+                                      objects_by_frame=objs, cuts=project["cuts"])
     zip_path = export.zip_dir(out_dir, project_dir(pid) / "datasets" / f"cognitix-{pid}-v{version}.zip")
     did = db.new_id("ds")
     db.execute("INSERT INTO datasets(id, project_id, version, stats_json, path, created_at) VALUES(?,?,?,?,?,?)",

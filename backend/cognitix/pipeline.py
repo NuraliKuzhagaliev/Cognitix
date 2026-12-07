@@ -36,9 +36,12 @@ def _latest_done_job_at(pid: str, kind: str) -> float | None:
     return row["updated_at"] if row else None
 
 
-def _labels_changed_at(pid: str) -> float:
+def _labels_changed_at(pid: str, classify: bool = False) -> float:
+    """Last change that makes the dataset stale. For classification the zone is part of every crop, so a redrawn
+    zone counts as a label change (dataset, training and package are rebuilt with it)."""
+    targets = "('object','frame','zone')" if classify else "('object','frame')"
     obj = db.one("SELECT MAX(updated_at) t FROM objects WHERE project_id=?", pid)["t"] or 0.0
-    rev = db.one("SELECT MAX(at) t FROM revisions WHERE project_id=? AND target IN ('object','frame')", pid)["t"] or 0.0
+    rev = db.one(f"SELECT MAX(at) t FROM revisions WHERE project_id=? AND target IN {targets}", pid)["t"] or 0.0
     return max(obj, rev)
 
 
@@ -47,6 +50,9 @@ def steps(pid: str) -> list[Step]:
     counts = project["counts"]
     video = project["video"] or {}
     photos = project["media_kind"] == "images"  # no zone, tracks or events for photo projects
+    classify = project["task"] == "classification"  # no detector boxes, tracks or events; a zone only if asked for
+    wants_zone = ((project["spec"] or {}).get("question") or {}).get("answer_by_action") == "draw_zone"
+    no_zone = photos or (classify and not wants_zone)
     out: list[Step] = []
 
     def add(sid: str, kind: str, done: bool, stage: str, running: bool = False, **detail: object) -> None:
@@ -61,12 +67,12 @@ def steps(pid: str) -> list[Step]:
     add("spec", "auto", bool(project["spec"]), "describe")
     add("video", "human", video.get("status") == "ready", "describe",
         running=_active(pid, "ingest") or _active(pid, "keyframes") or _active(pid, "photos"))
-    add("zone", "human", bool(project["zone"]) or photos, "describe", skipped=photos)
+    add("zone", "human", bool(project["zone"]) or no_zone, "describe", skipped=no_zone)
 
     todo = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending' AND prelabeled=0", pid)["n"]
     # Free local detector first: confident frames get proposals, only the rest cost Claude money.
-    add("prelabel", "auto", counts["frames"] > 0 and (todo == 0 or not zeroshot.available()), "discover",
-        running=_active(pid, "prelabel"), frames_todo=todo)
+    add("prelabel", "auto", classify or (counts["frames"] > 0 and (todo == 0 or not zeroshot.available())), "discover",
+        running=_active(pid, "prelabel"), frames_todo=todo, skipped=classify)
 
     pending = db.one("SELECT COUNT(*) n FROM frames WHERE project_id=? AND status='pending'", pid)["n"]
     # Labeled = nothing pending and, if the free detector labeled frames, Claude has checked it.
@@ -89,13 +95,13 @@ def steps(pid: str) -> list[Step]:
 
     datasets = service.list_datasets(pid)
     fresh_dataset = bool(datasets) and db.one(
-        "SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] >= _labels_changed_at(pid)
+        "SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] >= _labels_changed_at(pid, classify)
     add("dataset", "auto", fresh_dataset, "validate", version=datasets[0]["version"] if datasets else None)
 
     tracked_at = _latest_done_job_at(pid, "track")
     ds_at = db.one("SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] if datasets else None
-    add("events", "auto", photos or bool(fresh_dataset and tracked_at and ds_at and tracked_at >= ds_at), "improve",
-        skipped=photos,
+    add("events", "auto", photos or classify or bool(fresh_dataset and tracked_at and ds_at and tracked_at >= ds_at),
+        "improve", skipped=photos or classify,
         running=_active(pid, "track"), events=counts["events"])
 
     train_row = db.one("SELECT id, meta_json FROM runs WHERE project_id=? AND kind='train' "

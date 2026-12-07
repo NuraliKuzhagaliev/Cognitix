@@ -11,7 +11,17 @@ interface PackageMeta {
   version: string;
   package: { size_bytes: number; sha256: string; files: string[] };
   benchmark: { device: string; cpu_name: string; provider: string; frames: number; mean_ms: number; p95_ms: number; fps: number; imgsz: number; measured_at: string };
-  edge_run: { events: { t: number; frame: number; track_id: string }[]; frames: number; detections?: Record<string, number>; latency: { mean_ms: number; p95_ms: number; fps: number } };
+  edge_run: {
+    events: { t: number; frame: number; track_id: string }[];
+    frames: number;
+    detections?: Record<string, number>;
+    latency: { mean_ms: number; p95_ms: number; fps: number };
+    /** Classification: photos get one class each, a video gets a state timeline. */
+    task?: "classification";
+    counts?: Record<string, number>;
+    changes?: { t: number; frame: number; from: string | null; to: string }[];
+    seconds_per_class?: Record<string, number>;
+  };
   zone_version: number;
   rule_version: number;
 }
@@ -46,6 +56,9 @@ export function Deploy() {
     }
   }
 
+  const classify = p.task === "classification";
+  const labels: Record<string, string> = Object.fromEntries((p.spec?.objects ?? []).map((o) => [o.name, o.label_ru]));
+  const name = (c: string | null) => (c === null ? "—" : (labels[c] ?? c));
   const trained = runs.some((r) => r.kind === "train");
   const packages = runs.filter((r) => r.kind === "package");
   return (
@@ -62,8 +75,8 @@ export function Deploy() {
           ))}
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
-          {p.media_kind === "images" ? t("deploy.aboutPhotos1") : t("deploy.about1")} <span className="mono">run.py</span>.{" "}
-          {p.media_kind === "images" ? t("deploy.aboutPhotos2") : t("deploy.about2")}
+          {classify ? t("deploy.aboutCls1") : p.media_kind === "images" ? t("deploy.aboutPhotos1") : t("deploy.about1")} <span className="mono">run.py</span>.{" "}
+          {classify && p.media_kind !== "images" ? t("deploy.aboutCls2") : p.media_kind === "images" ? t("deploy.aboutPhotos2") : t("deploy.about2")}
         </p>
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
         <div>
@@ -108,8 +121,37 @@ export function Deploy() {
               {m.benchmark.cpu_name} · {m.benchmark.provider} · {t("deploy.benchFrames", { n: m.benchmark.frames, px: m.benchmark.imgsz })} ·{" "}
               {new Date(m.benchmark.measured_at).toLocaleString(locale)}
             </div>
-            <div className="section-title">{m.edge_run.detections ? t("deploy.edgeRunPhotos") : t("deploy.edgeRun")}</div>
-            {m.edge_run.detections ? (
+            <div className="section-title">
+              {m.edge_run.changes ? t("deploy.edgeRunCls") : m.edge_run.detections || m.edge_run.counts ? t("deploy.edgeRunPhotos") : t("deploy.edgeRun")}
+            </div>
+            {m.edge_run.changes ? (
+              <div className="stack" style={{ gap: 6, fontSize: 14 }}>
+                <StateBar changes={m.edge_run.changes} perClass={m.edge_run.seconds_per_class ?? {}} classes={(p.spec?.objects ?? []).map((o) => o.name)} name={name} />
+                <div>
+                  {t("deploy.edgeChanges", { n: m.edge_run.changes.length, frames: m.edge_run.frames })}{" "}
+                  <span className="mono">
+                    {m.edge_run.changes.map((c) => `${timecode(c.t)} ${name(c.from)} → ${name(c.to)}`).join(", ") || "—"}
+                  </span>
+                </div>
+                <div>
+                  {t("deploy.timePerState")}{" "}
+                  <span className="mono">
+                    {Object.entries(m.edge_run.seconds_per_class ?? {})
+                      .map(([c, sec]) => `${name(c)} ${timecode(sec)}`)
+                      .join(", ")}
+                  </span>
+                </div>
+              </div>
+            ) : m.edge_run.counts ? (
+              <div style={{ fontSize: 14 }}>
+                {t("deploy.edgeClasses", { n: m.edge_run.frames })}{" "}
+                <span className="mono">
+                  {Object.entries(m.edge_run.counts)
+                    .map(([c, n]) => `${name(c)} ${n}`)
+                    .join(", ") || "—"}
+                </span>
+              </div>
+            ) : m.edge_run.detections ? (
               <div style={{ fontSize: 14 }}>
                 {t("deploy.edgeDetections", { n: m.edge_run.frames })}{" "}
                 <span className="mono">
@@ -127,6 +169,42 @@ export function Deploy() {
           </section>
         );
       })}
+    </div>
+  );
+}
+
+const STATE_COLORS = ["var(--accent)", "var(--info)", "var(--ok)", "var(--warn)", "var(--danger)"];
+
+/** The video's state timeline as one bar: a coloured segment per state, proportional to its time. */
+function StateBar({ changes, perClass, classes, name }: {
+  changes: { t: number; from: string | null; to: string }[];
+  perClass: Record<string, number>;
+  classes: string[];
+  name: (c: string | null) => string;
+}) {
+  const total = Object.values(perClass).reduce((a, b) => a + b, 0);
+  if (total <= 0) return null;
+  const first = changes[0]?.from ?? Object.keys(perClass)[0];
+  const cuts = [{ t: 0, cls: first }, ...changes.map((c) => ({ t: c.t, cls: c.to }))];
+  const color = (c: string | null) => STATE_COLORS[Math.max(0, classes.indexOf(c ?? "")) % STATE_COLORS.length];
+  return (
+    <div className="stack" style={{ gap: 4 }}>
+      <div className="state-bar" role="img" aria-label={cuts.map((c) => `${timecode(c.t)} ${name(c.cls)}`).join(", ")}>
+        {cuts.map((c, i) => {
+          const end = i + 1 < cuts.length ? cuts[i + 1].t : total;
+          return <span key={i} style={{ flexGrow: Math.max(0, end - c.t), background: color(c.cls) }} title={`${timecode(c.t)}–${timecode(end)} ${name(c.cls)}`} />;
+        })}
+      </div>
+      <div className="row wrap" style={{ gap: 12, fontSize: 12 }}>
+        <span className="mono faint">00:00</span>
+        {classes.map((c) => (
+          <span key={c} className="row" style={{ gap: 5 }}>
+            <i className="state-dot" style={{ background: color(c) }} aria-hidden /> {name(c)}
+          </span>
+        ))}
+        <span className="spacer" />
+        <span className="mono faint">{timecode(total)}</span>
+      </div>
     </div>
   );
 }
