@@ -3,12 +3,14 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
+import { formatScore, runLabel } from "../components/RunsCompare";
 import { isActive } from "../hooks";
 import { useLocale, useP, type PartKey } from "../i18n.parts";
-import type { TrainRun } from "../types";
+import type { RunsCompare, TrainRun } from "../types";
 
 interface PackageMeta {
   version: string;
+  train_run?: string;
   package: { size_bytes: number; sha256: string; files: string[] };
   benchmark: { device: string; cpu_name: string; provider: string; frames: number; mean_ms: number; p95_ms: number; fps: number; imgsz: number; measured_at: string };
   edge_run: {
@@ -68,12 +70,24 @@ export function Deploy() {
   const ws = useWs();
   const p = ws.project;
   const [runs, setRuns] = useState<TrainRun[]>([]);
+  const [compare, setCompare] = useState<RunsCompare | null>(null);
+  const [chosen, setChosen] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const job = ws.latestJob("package");
   const t = useP();
   const locale = useLocale();
 
-  const load = useCallback(() => api.trainStatus(p.id).then((s) => setRuns(s.runs)).catch((e: ApiError) => setError(e.message)), [p.id]);
+  const load = useCallback(
+    () =>
+      api
+        .trainStatus(p.id)
+        .then((s) => {
+          setRuns(s.runs);
+          setCompare(s.compare);
+        })
+        .catch((e: ApiError) => setError(e.message)),
+    [p.id],
+  );
   useEffect(() => {
     void load();
   }, [load, job?.status]);
@@ -81,7 +95,7 @@ export function Deploy() {
   async function build() {
     setError(null);
     try {
-      await api.startPackage(p.id);
+      await api.startPackage(p.id, pick?.id);
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -94,6 +108,10 @@ export function Deploy() {
   const name = (c: string | null) => (c === null ? "—" : (labels[c] ?? c));
   const trained = runs.some((r) => r.kind === "train");
   const packages = runs.filter((r) => r.kind === "package");
+  // Models of the project's task; the default pick is the best of the current dataset, else the newest.
+  const choices = (compare?.runs ?? []).filter((r) => r.same_task);
+  const pick = choices.find((r) => r.id === chosen && r.buildable) ?? choices.find((r) => r.best) ?? choices.find((r) => r.buildable);
+  const byId = Object.fromEntries((compare?.runs ?? []).map((r) => [r.id, r]));
   return (
     <div className="stack" style={{ gap: 18, maxWidth: 1100 }}>
       <section className="card card-pad stack">
@@ -119,6 +137,23 @@ export function Deploy() {
                 : t("deploy.about2")}
         </p>
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
+        {choices.length > 1 && compare && pick && (
+          <label className="field deploy-model">
+            <span>{t("deploy.model")}</span>
+            <select className="input mono" value={pick.id} onChange={(e) => setChosen(e.target.value)}>
+              {choices.map((r) => (
+                <option key={r.id} value={r.id} disabled={!r.buildable}>
+                  {runLabel(r)} · {formatScore(compare.metric, r.score)} · v{r.dataset_version ?? "?"} · {new Date(r.created_at * 1000).toLocaleDateString(locale)}
+                  {r.best ? ` · ${t("deploy.modelBest")}` : ""}
+                  {!r.buildable ? ` · ${t("deploy.modelMissing")}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {pick && compare && !pick.current_dataset && compare.dataset_version !== null && (
+          <div className="notice warn">{t("deploy.modelOlder", { v: pick.dataset_version ?? "?", cur: compare.dataset_version })}</div>
+        )}
         <div>
           <button className="btn primary lg" disabled={!trained || isActive(job)} onClick={() => void build()}>
             <Package size={18} aria-hidden /> {t("deploy.build")}
@@ -137,13 +172,21 @@ export function Deploy() {
               <span className="muted mono" style={{ fontSize: 12 }}>
                 {(m.package.size_bytes / 1e6).toFixed(1)} {t("deploy.mb")} · sha256 {m.package.sha256.slice(0, 12)}…
               </span>
+              {m.train_run && byId[m.train_run] && (
+                <span className="muted" style={{ fontSize: 13 }}>
+                  {t("deploy.builtFrom", {
+                    arch: runLabel(byId[m.train_run]),
+                    date: new Date(byId[m.train_run].created_at * 1000).toLocaleString(locale),
+                  })}
+                </span>
+              )}
               <div className="spacer" />
               <a className="btn sm" href={`/api/projects/${p.id}/packages/${r.id}/download`} download>
                 <Download size={15} aria-hidden /> {t("deploy.download")}
               </a>
             </div>
             <div className="section-title">{t("deploy.measured")}</div>
-            <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
+            <div className="stat-grid">
               <div className="stat">
                 <b className="mono">{m.benchmark.mean_ms.toFixed(1)} {t("deploy.ms")}</b>
                 <span>{t("deploy.meanLatency")}</span>

@@ -340,12 +340,42 @@ export interface PlanSummary {
   risks: string[];
 }
 
+export interface CompareRun {
+  id: string;
+  created_at: number;
+  task: Task;
+  arch: string | null;
+  imgsz: number | null;
+  dataset_version: number | null;
+  current_dataset: boolean;
+  same_task: boolean;
+  metric: string;
+  score: number | null;
+  metrics: Record<string, unknown>;
+  epochs: number | null;
+  duration_s: number | null;
+  device: string | null;
+  source: "plan" | "default" | "agent";
+  package: { version: string; mean_ms: number | null; size_bytes: number | null } | null;
+  packaged_latest: boolean;
+  best: boolean;
+  buildable: boolean;
+}
+
+export interface RunsCompare {
+  metric: "map50_95" | "balanced_accuracy" | "miou";
+  dataset_version: number | null;
+  runs: CompareRun[];
+  best: string | null;
+}
+
 export interface TrainStatus {
   ultralytics_available: boolean;
   can_train: boolean;
   runs: TrainRun[];
   datasets: Dataset[];
   plan: TrainPlan | null;
+  compare: RunsCompare;
   catalog: PlanCatalog;
   plan_estimate_usd: number;
 }

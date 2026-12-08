@@ -150,7 +150,8 @@ export const api = {
   proposeTrainPlan: (pid: string) => request<TrainPlan>("POST", `/api/projects/${pid}/train/plan`),
   decideTrainPlan: (pid: string, planId: string, body: { approved: boolean } & Partial<PlanSettings>) =>
     request<{ plan: TrainPlan; job: Job | null }>("POST", `/api/projects/${pid}/train/plan/${planId}/decision`, body),
-  startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
+  startPackage: (pid: string, trainRun?: string) =>
+    request<Job>("POST", `/api/projects/${pid}/package`, trainRun ? { train_run: trainRun } : undefined),
   pipeline: (pid: string) => request<PipelineStatus>("GET", `/api/projects/${pid}/pipeline`),
   runPipeline: (pid: string, body: { approved_usd?: number; max_train_hours?: number }) =>
     request<Job>("POST", `/api/projects/${pid}/pipeline`, body),

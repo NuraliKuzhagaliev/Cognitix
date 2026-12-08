@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def training_status(pid: str) -> dict:
         # Classification and segmentation train with torchvision alone; detection needs ultralytics.
         "can_train": train.ultralytics_available() if task == "detection" else _torch_available(),
         "plan": train_plan.latest(pid),
+        "compare": compare_runs(pid),
         "catalog": train_plan.catalog(task),
         "plan_estimate_usd": train_plan.PLAN_ESTIMATE_USD,
         "runs": [{"id": r["id"], "kind": r["kind"], "meta": db.loads(r["meta_json"]), "created_at": r["created_at"]}
@@ -267,19 +269,119 @@ def _latest_train(pid: str) -> tuple[str, dict]:
     return row["id"], db.loads(row["meta_json"])
 
 
-def start_package(pid: str) -> dict:
-    _latest_train(pid)
+# The validation score each task ranks its runs by: detection mAP50-95 (stricter than mAP50, what Ultralytics' fitness
+# mostly weighs), classification balanced accuracy (a rare class counts as much as a frequent one), segmentation mean
+# IoU. Runs are only ranked against runs scored on the same validation frames, i.e. the same dataset version.
+RANK_METRIC = {"detection": "map50_95", "classification": "balanced_accuracy", "segmentation": "miou"}
+
+
+def _run_task(meta: dict) -> str:
+    return str(meta.get("task") or "detection")  # older detection runs did not record the task
+
+
+def _score(value: object) -> float | None:
+    """A finite number, or None: a run row may hold NaN, a bool or a string (agent scripts write their own
+    result.json), and none of those may rank a model or reach the UI as a score."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _buildable(meta: dict) -> bool:
+    return bool(meta.get("onnx")) and Path(str(meta["onnx"])).is_file()
+
+
+def _rank_key(run: dict) -> tuple[float, float, float]:
+    ms = (run["package"] or {}).get("mean_ms")
+    return round(float(run["score"]), 4), -float(ms) if ms is not None else -1e9, float(run["created_at"])
+
+
+def compare_runs(pid: str) -> dict:
+    """The project's trained models side by side: the score they are ranked by, what they were trained on, and the
+    latency and size of their latest package. `best` is the top run of the current dataset version and task, and the
+    model a package is built from unless the user picks another."""
+    project = service.get_project(pid)
+    task = project["task"]
+    ds = service.list_datasets(pid)
+    current = ds[0]["version"] if ds else None
+    metric = RANK_METRIC.get(task, "map50_95")
+    packages: dict[str, dict] = {}
+    for r in db.all_rows("SELECT meta_json, created_at FROM runs WHERE project_id=? AND kind='package' "
+                         "ORDER BY created_at", pid):
+        m = db.loads(r["meta_json"])
+        packages[m.get("train_run")] = {"version": m.get("version"), "mean_ms": (m.get("benchmark") or {}).get("mean_ms"),
+                                        "size_bytes": (m.get("package") or {}).get("size_bytes")}
+    latest_pkg = db.one("SELECT meta_json FROM runs WHERE project_id=? AND kind='package' ORDER BY created_at DESC "
+                        "LIMIT 1", pid)
+    packaged_run = db.loads(latest_pkg["meta_json"]).get("train_run") if latest_pkg else None
+    rows = []
+    for r in db.all_rows("SELECT id, meta_json, created_at FROM runs WHERE project_id=? AND kind='train' "
+                         "ORDER BY created_at DESC", pid):
+        m = db.loads(r["meta_json"])
+        metrics = m.get("metrics") if isinstance(m.get("metrics"), dict) else {}
+        score = _score(metrics.get(metric)) if _run_task(m) == task else None
+        plan = m.get("plan") or {}
+        rows.append({
+            "id": r["id"], "created_at": r["created_at"], "task": _run_task(m),
+            "arch": m.get("arch") or Path(str(m.get("base_weights") or "")).stem or None,
+            "imgsz": m.get("imgsz"), "dataset_version": m.get("dataset_version"),
+            "current_dataset": m.get("dataset_version") == current, "same_task": _run_task(m) == task,
+            "metric": metric, "score": score, "metrics": metrics, "epochs": m.get("epochs"),
+            "duration_s": m.get("duration_s"), "device": m.get("device"),
+            "source": ("agent" if m.get("trained_by") else "plan" if plan.get("final") else "default"),
+            "package": packages.get(r["id"]), "packaged_latest": r["id"] == packaged_run, "best": False,
+            "buildable": _buildable(m),
+        })
+    # Only a model that can still be packaged (its ONNX file is there) can be the best, i.e. the default package.
+    ranked = [x for x in rows if x["same_task"] and x["current_dataset"] and x["score"] is not None and x["buildable"]]
+    if ranked:
+        # Highest score; a tie goes to the faster measured package, then to the newer run.
+        top = max(ranked, key=_rank_key)
+        top["best"] = True
+    return {"metric": metric, "dataset_version": current, "runs": rows,
+            "best": next((x["id"] for x in rows if x["best"]), None)}
+
+
+def _package_run(pid: str, train_run: str | None) -> tuple[str, dict]:
+    """The run to package: the one asked for, else the best of the current dataset, else the newest model of the
+    project's task that can still be packaged."""
+    if not train_run:
+        cmp = compare_runs(pid)
+        train_run = cmp["best"] or next((r["id"] for r in cmp["runs"] if r["same_task"] and r["buildable"]), None)
+    if not train_run:
+        raise service.Invalid("No trained model of this task to package yet. Run training in Train.")
+    row = db.one("SELECT * FROM runs WHERE id=? AND project_id=? AND kind='train'", train_run, pid)
+    if not row:
+        raise service.NotFound(train_run)
+    meta = db.loads(row["meta_json"])
+    if _run_task(meta) != service.get_project(pid)["task"]:
+        raise service.Invalid("This model was trained for another task type: pick a model of the project's task.")
+    if not meta.get("onnx") or not Path(str(meta["onnx"])).is_file():
+        raise service.Invalid("This model's ONNX file is missing: train it again or pick another model.")
+    return row["id"], meta
+
+
+def start_package(pid: str, train_run: str | None = None) -> dict:
+    """Package `train_run`, or the best model of the current dataset version (see compare_runs)."""
+    if jobs.active_job(pid, "package"):
+        raise service.Invalid("A package is being built: wait for it to finish.")
+    if jobs.active_job(pid, "train") or jobs.active_job(pid, "train_agent"):
+        raise service.Invalid("A training is running: package once it has finished, so you can compare the models.")
+    train_id, _ = _package_run(pid, train_run)
     project = service.get_project(pid)
     if not project["zone"] and project["media_kind"] == "video" and project["task"] == "detection":
         raise service.Invalid("Draw the zone on a frame first: it is part of the rules package.")
-    return jobs.start(pid, "package", {})
+    newest = db.one("SELECT id FROM runs WHERE project_id=? AND kind='train' ORDER BY created_at DESC LIMIT 1", pid)
+    # The newest training when the build started: the pipeline counts the package as current only against it.
+    return jobs.start(pid, "package", {"train_run": train_id, "newest_train": newest["id"] if newest else None})
 
 
 @jobs.register("package")
 def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     from .ml import package, runtime
 
-    train_id, meta = _latest_train(pid)
+    # Older jobs (before the choice) have no train_run: they packaged the newest model.
+    train_id, meta = _package_run(pid, params.get("train_run")) if params.get("train_run") else _latest_train(pid)
     project = service.get_project(pid)
     photos = project["media_kind"] == "images"
     src = None if photos else service._video_info(pid)[0]
@@ -291,9 +393,11 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     train_meta = {k: meta.get(k) for k in ("metrics", "epochs", "imgsz", "ultralytics_version", "duration_s")}
     train_meta["base_weights"] = Path(str(meta.get("base_weights", ""))).name  # no local paths in the package
     if meta.get("task") == "classification":
-        return _package_classifier(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta)
+        return _package_classifier(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta,
+                                   params.get("newest_train"))
     if meta.get("task") == "segmentation":
-        return _package_segmenter(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta)
+        return _package_segmenter(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta,
+                                  params.get("newest_train"))
     pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
                                 imgsz=int(meta["imgsz"]), zone=None if photos else project["zone"],
                                 rule=None if photos else project["rule"],
@@ -315,7 +419,9 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
               "benchmark": bench, "edge_run": edge_run,
-              "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
+              "train_run": train_id, "newest_train": params.get("newest_train"),
+              "zone_version": project["zone_version"],
+              "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
     ctx.progress(3, 3, "Done")
@@ -323,7 +429,8 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
 
 
 def _package_classifier(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str, project: dict, photos: bool,
-                        src: Path | None, images: list[Path], out: Path, version: str, train_meta: dict) -> dict:
+                        src: Path | None, images: list[Path], out: Path, version: str, train_meta: dict,
+                        newest_train: str | None = None) -> dict:
     from .ml import package, runtime
 
     train_meta["base_weights"] = str(meta.get("base_weights", ""))  # a description, not a path
@@ -349,7 +456,8 @@ def _package_classifier(pid: str, ctx: jobs.JobContext, meta: dict, train_id: st
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
               "benchmark": bench, "edge_run": edge_run, "task": "classification",
-              "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
+              "train_run": train_id, "newest_train": newest_train, "zone_version": project["zone_version"],
+              "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
     ctx.progress(3, 3, "Done")
@@ -360,7 +468,8 @@ SEG_TOP_IMAGES = 8  # images with the largest measured area kept in the run, out
 
 
 def _package_segmenter(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str, project: dict, photos: bool,
-                       src: Path | None, images: list[Path], out: Path, version: str, train_meta: dict) -> dict:
+                       src: Path | None, images: list[Path], out: Path, version: str, train_meta: dict,
+                       newest_train: str | None = None) -> dict:
     from .ml import package, runtime
 
     train_meta["base_weights"] = str(meta.get("base_weights", ""))  # a description, not a path
@@ -399,7 +508,8 @@ def _package_segmenter(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
               "benchmark": bench, "edge_run": edge_run, "task": "segmentation",
-              "train_run": train_id, "zone_version": project["zone_version"], "rule_version": project["rule_version"]}
+              "train_run": train_id, "newest_train": newest_train, "zone_version": project["zone_version"],
+              "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
     ctx.progress(3, 3, "Done")

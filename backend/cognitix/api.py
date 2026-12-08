@@ -160,6 +160,10 @@ class TrainIn(BaseModel):
     tiling: Literal["auto", "on", "off"] = "auto"  # small objects on large frames: train and run on tiles
 
 
+class PackageIn(BaseModel):
+    train_run: Optional[str] = Field(None, max_length=40)  # the model to package; default: the best of the dataset
+
+
 class PlanDecisionIn(BaseModel):
     approved: bool
     # The human's edits to the proposed plan; checked against what the task can train (train_plan.validate).
@@ -541,8 +545,8 @@ def pipeline_run(pid: str, body: PipelineIn) -> dict:
 
 
 @app.post("/api/projects/{pid}/package")
-def package(pid: str) -> dict:
-    return ml_service.start_package(pid)
+def package(pid: str, body: Optional[PackageIn] = None) -> dict:
+    return ml_service.start_package(pid, body.train_run if body else None)
 
 
 @app.get("/api/projects/{pid}/packages/{rid}/download")

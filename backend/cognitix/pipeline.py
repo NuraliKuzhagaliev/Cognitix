@@ -116,7 +116,7 @@ def steps(pid: str) -> list[Step]:
         "improve", skipped=photos or classify or segment,
         running=_active(pid, "track"), events=counts["events"])
 
-    train_row = db.one("SELECT id, meta_json FROM runs WHERE project_id=? AND kind='train' "
+    train_row = db.one("SELECT id, meta_json, created_at FROM runs WHERE project_id=? AND kind='train' "
                        "ORDER BY created_at DESC LIMIT 1", pid)
     train_meta = db.loads(train_row["meta_json"]) if train_row else {}
     trained = bool(fresh_dataset and train_row and train_meta.get("dataset_version") == datasets[0]["version"])
@@ -131,10 +131,18 @@ def steps(pid: str) -> list[Step]:
         rejected=bool(plan_waits and plan and plan["status"] == "rejected"))
     add("train", "auto", trained, "train", running=_active(pid, "train") or _active(pid, "train_agent"))
 
-    pkg_row = db.one("SELECT meta_json FROM runs WHERE project_id=? AND kind='package' "
+    pkg_row = db.one("SELECT meta_json, created_at FROM runs WHERE project_id=? AND kind='package' "
                      "ORDER BY created_at DESC LIMIT 1", pid)
     pkg = db.loads(pkg_row["meta_json"]) if pkg_row else {}
-    packaged = bool(trained and pkg and pkg.get("train_run") == train_row["id"]
+    # A package built after the newest training, from any model of the current dataset, counts: Deploy packages the
+    # best model (or the one the user picked), not always the newest. A newer training makes it stale again.
+    pkg_train = db.one("SELECT meta_json FROM runs WHERE id=? AND project_id=? AND kind='train'", pkg.get("train_run"),
+                       pid) if pkg else None
+    pkg_version = db.loads(pkg_train["meta_json"]).get("dataset_version") if pkg_train else None
+    packaged = bool(trained and pkg and pkg_version == datasets[0]["version"]
+                    # built knowing the newest training (older packages: built after it finished)
+                    and (pkg["newest_train"] == train_row["id"] if pkg.get("newest_train")
+                         else pkg_row["created_at"] >= train_row["created_at"])
                     and (photos or (pkg.get("zone_version") == project["zone_version"]
                                     and pkg.get("rule_version") == project["rule_version"])))
     add("package", "auto", packaged, "deploy", running=_active(pid, "package"), version=pkg.get("version"))

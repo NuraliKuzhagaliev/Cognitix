@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
+import { RunsCompareTable } from "../components/RunsCompare";
 import { PlanLine, TrainPlanCard } from "../components/TrainPlan";
 import { isActive } from "../hooks";
 import { useLocale, useP } from "../i18n.parts";
@@ -219,6 +220,7 @@ export function Train() {
       <section className="card card-pad stack">
         <h2 className="section-title">{t("train.runs")}</h2>
         {runs.length === 0 && <p className="muted" style={{ margin: 0 }}>{t("train.noRuns")}</p>}
+        {status && <RunsCompareTable compare={status.compare} />}
         {runs.map((r) => {
           if ((r.meta as { task?: string }).task === "classification") return <ClsRun key={r.id} m={r.meta as unknown as ClsMeta} at={r.created_at} labels={labels} />;
           if ((r.meta as { task?: string }).task === "segmentation") return <SegRun key={r.id} m={r.meta as unknown as SegMeta} at={r.created_at} labels={labels} />;
@@ -246,7 +248,7 @@ export function Train() {
                   </span>
                 )}
               </div>
-              <div className="grid-3" style={{ gridTemplateColumns: "repeat(4, minmax(0,1fr))" }}>
+              <div className="stat-grid four">
                 <div className="stat">
                   <b>{m.metrics.map50.toFixed(3)}</b>
                   <span>{t("train.map50")}</span>
@@ -337,7 +339,7 @@ function SegRun({ m, at, labels }: { m: SegMeta; at: number; labels: Record<stri
         </span>
       </div>
       <PlanLine plan={m.plan} />
-      <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
+      <div className="stat-grid">
         <div className="stat">
           <b>{pct(m.metrics.miou)}</b>
           <span>{t("train.miou")}</span>
@@ -423,7 +425,7 @@ function ClsRun({ m, at, labels }: { m: ClsMeta; at: number; labels: Record<stri
         </span>
       </div>
       <PlanLine plan={m.plan} />
-      <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
+      <div className="stat-grid">
         <div className="stat">
           <b>{pct(m.metrics.accuracy)}</b>
           <span>{t("train.accuracy")}</span>
