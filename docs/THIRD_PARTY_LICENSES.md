@@ -7,13 +7,14 @@ client, go through the "Action before sale" column.**
 | Component | Used for | Licence | Action before sale |
 |---|---|---|---|
 | `ultralytics` 8.4 (YOLO11 code) | training, ONNX export, the ML engineer's scripts | AGPL-3.0; per ultralytics.com/license it also covers models trained with it | buy Ultralytics Enterprise **or** replace with an Apache-2.0 detector (RF-DETR N–L, D-FINE, RT-DETR) |
-| YOLO11n weights (`yolo11n.pt`) | base weights for fine-tuning | AGPL-3.0 | same as above |
+| YOLO11n / YOLO11s weights (`yolo11n.pt`, `yolo11s.pt`; Ultralytics downloads them on first use, the second only when a training plan picks it) | base weights for fine-tuning | AGPL-3.0 | same as above |
 | YOLOE-26L weights (`yoloe-26l-seg.pt`) | free local pre-labeling | AGPL-3.0 (Ultralytics) | same as ultralytics |
 | SAM 2.1 tiny weights (`sam2.1_t.pt`, default) / MobileSAM (`mobile_sam.pt`, option) | masks from boxes (`masks.py`), run through `ultralytics` | SAM 2 / 2.1: code and checkpoints Apache-2.0 (facebookresearch/sam2 README); MobileSAM: repository Apache-2.0, no separate weights licence stated (ChaoningZhang/MobileSAM). Files fetched from the ultralytics assets release on first use | Apache-2.0 permits commercial use with the notice kept; the `ultralytics` wrapper that runs them is AGPL (row above): replace with the sam2 / MobileSAM reference code if ultralytics goes |
 | MobileCLIP2-B text encoder (`mobileclip2_b.ts`) | turns detector words into embeddings | Apple sample-code licence (apple/ml-mobileclip) — check terms | read the licence before sale; replaceable by a CLIP encoder |
 | `clip` (ultralytics/CLIP fork), `ftfy`, `regex` | text tokenizer for YOLOE | MIT / Apache-2.0 / Apache-2.0 | none |
 | `torch`, `torchvision` | training backend | BSD-3-Clause (code); torchvision weights may carry dataset terms; the CUDA builds bundle NVIDIA CUDA libraries under NVIDIA's licence | check the terms of each pretrained weight file used; the Docker image and edge package ship no CUDA (CPU wheels / onnxruntime), the CUDA build is a local install only |
 | ResNet18 ImageNet weights (`torchvision` `ResNet18_Weights.IMAGENET1K_V1`, downloaded from download.pytorch.org on first classification or segmentation training) | base weights for frame classification and the encoder of the segmentation U-Net (`ml/segment.py`, our own code) | torchvision code is BSD-3-Clause; torchvision states that pretrained weights may carry the training dataset's terms, and ImageNet's terms of access are for non-commercial research | before sale: get legal advice on fine-tuned ImageNet weights **or** start from weights with commercial terms (or from scratch) |
+| MobileNetV3 small and ResNet34 ImageNet weights (`torchvision` `MobileNet_V3_Small_Weights.IMAGENET1K_V1`, `ResNet34_Weights.IMAGENET1K_V1`, downloaded from download.pytorch.org only when an approved training plan picks them) | classifier option; deeper encoder option of the segmentation U-Net | same terms as the ResNet18 weights above | same as above |
 | `onnx` | model export | Apache-2.0 | none |
 | `onnxruntime` | edge runtime (shipped in the package) | MIT | keep the notice in the package |
 | `opencv-python-headless` | video, tracking | Apache-2.0 (OpenCV), MIT (wheel packaging) | none |
@@ -28,8 +29,8 @@ client, go through the "Action before sale" column.**
 Planned (roadmap stages 1–2), add a row when the dependency lands: SAM 3 (weights under Meta's SAM License),
 Grounding DINO / OWLv2 (Apache-2.0), `timm` (Apache-2.0 code, per-model weight terms).
 `segmentation_models_pytorch` (MIT) was considered for the U-Net and not taken: it pulls in `timm` and
-`huggingface_hub` and downloads its encoder weights from the Hugging Face Hub, while our ~150-line U-Net reuses the
-torchvision ResNet18 weights already in use.
+`huggingface_hub` and downloads its encoder weights from the Hugging Face Hub, while our U-Net (a decoder of ~45 lines) reuses
+the torchvision ResNet weights already in use.
 
 ## Datasets used for examples and measurements
 

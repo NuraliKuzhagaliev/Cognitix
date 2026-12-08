@@ -3,9 +3,10 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
+import { PlanLine, TrainPlanCard } from "../components/TrainPlan";
 import { isActive } from "../hooks";
 import { useLocale, useP } from "../i18n.parts";
-import type { Dataset, TrainRun } from "../types";
+import type { PlanSummary, TrainStatus } from "../types";
 
 interface TrainMeta {
   metrics: { map50: number; map50_95: number; precision: number; recall: number };
@@ -21,6 +22,7 @@ interface TrainMeta {
   base_weights: string;
   ultralytics_version: string;
   engineer_plan: { architecture?: string; reason?: string; model_variant?: string; split?: string; risks?: string[]; error?: string } | null;
+  plan?: PlanSummary | null;
 }
 
 interface FrameEval {
@@ -51,6 +53,7 @@ interface ClsMeta {
   base_weights: string;
   train_images: number;
   val_images: number;
+  plan?: PlanSummary | null;
 }
 
 interface SegMeta {
@@ -74,6 +77,7 @@ interface SegMeta {
   base_weights: string;
   train_images: number;
   val_images: number;
+  plan?: PlanSummary | null;
 }
 
 type TilingMode = "auto" | "on" | "off";
@@ -81,15 +85,14 @@ type TilingMode = "auto" | "on" | "off";
 export function Train() {
   const ws = useWs();
   const p = ws.project;
-  const [status, setStatus] = useState<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] } | null>(null);
+  const [status, setStatus] = useState<TrainStatus | null>(null);
   const classify = p.task === "classification";
   const segment = p.task === "segmentation";
-  const fixedArch = classify || segment; // ResNet18 / U-Net: no tiling, no architecture choice
+  const noTiling = classify || segment; // tiles are for small boxes, so detection only
   const labels = Object.fromEntries((p.spec?.objects ?? []).map((o) => [o.name, o.label_ru]));
   const [epochs, setEpochs] = useState(classify ? 100 : 300);
   const [patience, setPatience] = useState(classify ? 15 : 25);
   const [tiling, setTiling] = useState<TilingMode>("auto");
-  const [engineer, setEngineer] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const job = ws.latestJob("train");
   const t = useP();
@@ -103,7 +106,7 @@ export function Train() {
   async function start() {
     setError(null);
     try {
-      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer && !fixedArch, tiling });
+      await api.startTrain(p.id, { epochs, patience, tiling });
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -115,10 +118,15 @@ export function Train() {
   return (
     <div className="stack" style={{ gap: 18, maxWidth: 1100 }}>
       <section className="card card-pad stack">
-        <div className="row">
+        <div className="row wrap">
           <h2 style={{ fontSize: 20 }}>{classify ? t("train.titleCls") : segment ? t("train.titleSeg") : t("train.title")}</h2>
           <div className="spacer" />
-          {status && (status.ultralytics_available ? <span className="pill ok">{t("train.localOk")}</span> : <span className="pill danger">{t("train.noUltralytics")}</span>)}
+          {status &&
+            (status.can_train ? (
+              <span className="pill ok">{t("train.localOk")}</span>
+            ) : (
+              <span className="pill danger">{t("plan.noTrainer", { pkg: p.task === "detection" ? "ultralytics" : "torch + torchvision" })}</span>
+            ))}
         </div>
         <p className="muted" style={{ margin: 0 }}>
           {classify ? t("train.aboutCls") : segment ? t("train.aboutSeg") : t("train.about")}
@@ -160,7 +168,26 @@ export function Train() {
         <p className="faint" style={{ margin: 0, fontSize: 14 }}>
           {t("train.converge")}
         </p>
-        <div className="row wrap">
+      </section>
+      {ds && status && (
+        <TrainPlanCard
+          pid={p.id}
+          task={p.task}
+          plan={status.plan}
+          catalog={status.catalog}
+          estimateUsd={status.plan_estimate_usd}
+          canTrain={status.can_train}
+          busy={isActive(job)}
+          onChanged={async () => {
+            await load();
+            await ws.refreshJobs();
+          }}
+        />
+      )}
+      <section className="card card-pad stack">
+        <details className="plan-defaults">
+          <summary>{t("plan.defaults", { arch: status?.catalog.default.architecture ?? "—", size: status?.catalog.default.imgsz ?? "—" })}</summary>
+        <div className="row wrap" style={{ marginTop: 12 }}>
           <label className="field" style={{ width: 200 }}>
             <span>{t("train.epochs")}</span>
             <input className="input mono" type="number" min={1} max={1000} value={epochs} onChange={(e) => setEpochs(Number(e.target.value))} />
@@ -169,7 +196,7 @@ export function Train() {
             <span>{t("train.patience")}</span>
             <input className="input mono" type="number" min={1} max={100} value={patience} onChange={(e) => setPatience(Number(e.target.value))} />
           </label>
-          {!fixedArch && (
+          {!noTiling && (
           <label className="field" style={{ width: 230 }}>
             <span>{t("train.tiling")}</span>
             <select className="input" value={tiling} onChange={(e) => setTiling(e.target.value as TilingMode)}>
@@ -179,17 +206,12 @@ export function Train() {
             </select>
           </label>
           )}
-          {!fixedArch && (
-          <label className="row" style={{ gap: 6, marginTop: 20 }}>
-            <input type="checkbox" checked={engineer} onChange={(e) => setEngineer(e.target.checked)} />
-            {t("train.askEngineer")}
-          </label>
-          )}
           <div className="spacer" />
-          <button className="btn primary lg" disabled={!ds || !status?.ultralytics_available || isActive(job)} onClick={() => void start()} style={{ marginTop: 18 }}>
+          <button className="btn lg" disabled={!ds || !status?.can_train || isActive(job)} onClick={() => void start()} style={{ marginTop: 18 }}>
             <Play size={18} aria-hidden /> {t("train.start")}
           </button>
         </div>
+        </details>
       </section>
       {job && job.status !== "done" && <JobPanel job={job} onChanged={() => void ws.refreshJobs()} />}
       {error && <div className="notice error">{error}</div>}
@@ -207,7 +229,7 @@ export function Train() {
                 <Cpu size={16} aria-hidden />
                 <b>{new Date(r.created_at * 1000).toLocaleString(locale)}</b>
                 <span className="pill mono">{t("train.runDataset", { v: m.dataset_version })}</span>
-                <span className="pill mono">{m.base_weights.split(/[\\/]/).pop()}</span>
+                <span className="pill mono pill-wrap">{m.base_weights.split(/[\\/]/).pop()}</span>
                 <span className="pill mono">
                   {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device}
                 </span>
@@ -254,6 +276,7 @@ export function Train() {
                   {m.full_frame_eval.tiled && <EvalLine label={t("train.evalTiled")} e={m.full_frame_eval.tiled} />}
                 </div>
               )}
+              <PlanLine plan={m.plan} />
               {m.engineer_plan && !m.engineer_plan.error && (
                 <div style={{ fontSize: 14 }}>
                   <b>{t("train.engineer")}</b> {m.engineer_plan.architecture?.toUpperCase()} ({m.engineer_plan.model_variant}) — {m.engineer_plan.reason}
@@ -298,7 +321,7 @@ function SegRun({ m, at, labels }: { m: SegMeta; at: number; labels: Record<stri
         <Cpu size={16} aria-hidden />
         <b>{new Date(at * 1000).toLocaleString(locale)}</b>
         <span className="pill mono">{t("train.runDataset", { v: m.dataset_version })}</span>
-        <span className="pill mono">{m.base_weights}</span>
+        <span className="pill mono pill-wrap">{m.base_weights}</span>
         <span className="pill mono">
           {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device === "cpu" ? "CPU" : "GPU"}
         </span>
@@ -313,6 +336,7 @@ function SegRun({ m, at, labels }: { m: SegMeta; at: number; labels: Record<stri
               : t("train.stopEpochs")}
         </span>
       </div>
+      <PlanLine plan={m.plan} />
       <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
         <div className="stat">
           <b>{pct(m.metrics.miou)}</b>
@@ -383,7 +407,7 @@ function ClsRun({ m, at, labels }: { m: ClsMeta; at: number; labels: Record<stri
         <Cpu size={16} aria-hidden />
         <b>{new Date(at * 1000).toLocaleString(locale)}</b>
         <span className="pill mono">{t("train.runDataset", { v: m.dataset_version })}</span>
-        <span className="pill mono">{m.base_weights}</span>
+        <span className="pill mono pill-wrap">{m.base_weights}</span>
         <span className="pill mono">
           {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device === "cpu" ? "CPU" : "GPU"}
         </span>
@@ -398,6 +422,7 @@ function ClsRun({ m, at, labels }: { m: ClsMeta; at: number; labels: Record<stri
               : t("train.stopEpochs")}
         </span>
       </div>
+      <PlanLine plan={m.plan} />
       <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
         <div className="stat">
           <b>{pct(m.metrics.accuracy)}</b>

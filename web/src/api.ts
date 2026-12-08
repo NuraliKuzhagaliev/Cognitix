@@ -16,10 +16,12 @@ import type {
   MediaKind,
   PhotosInfo,
   PipelineStatus,
+  PlanSettings,
   Project,
   Rule,
   Spec,
-  TrainRun,
+  TrainPlan,
+  TrainStatus,
   ValueMetrics,
   VideoClip,
   VideoInfo,
@@ -142,10 +144,12 @@ export const api = {
       frame_id,
       object_id,
     }),
-  trainStatus: (pid: string) =>
-    request<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] }>("GET", `/api/projects/${pid}/train`),
-  startTrain: (pid: string, body: { epochs?: number; patience?: number; use_engineer: boolean; max_hours?: number; tiling?: "auto" | "on" | "off" }) =>
+  trainStatus: (pid: string) => request<TrainStatus>("GET", `/api/projects/${pid}/train`),
+  startTrain: (pid: string, body: { epochs?: number; patience?: number; max_hours?: number; tiling?: "auto" | "on" | "off" }) =>
     request<Job>("POST", `/api/projects/${pid}/train`, body),
+  proposeTrainPlan: (pid: string) => request<TrainPlan>("POST", `/api/projects/${pid}/train/plan`),
+  decideTrainPlan: (pid: string, planId: string, body: { approved: boolean } & Partial<PlanSettings>) =>
+    request<{ plan: TrainPlan; job: Job | null }>("POST", `/api/projects/${pid}/train/plan/${planId}/decision`, body),
   startPackage: (pid: string) => request<Job>("POST", `/api/projects/${pid}/package`),
   pipeline: (pid: string) => request<PipelineStatus>("GET", `/api/projects/${pid}/pipeline`),
   runPipeline: (pid: string, body: { approved_usd?: number; max_train_hours?: number }) =>

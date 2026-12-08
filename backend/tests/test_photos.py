@@ -88,7 +88,7 @@ def test_yolo_dataset_is_imported_as_reviewed_labels(client: TestClient, tmp_pat
     st = client.get(f"/api/projects/{pid}/pipeline").json()
     steps = {s["id"]: s for s in st["steps"]}
     assert steps["zone"]["detail"].get("skipped") and steps["events"]["detail"].get("skipped")
-    assert st["next"]["id"] == "train"
+    assert st["next"]["id"] == "plan"  # the ML engineer plans the training next, then a human approves it
     r = client.post(f"/api/projects/{pid}/tracks")
     assert r.status_code == 400 and "photos" in r.json()["message"]
 

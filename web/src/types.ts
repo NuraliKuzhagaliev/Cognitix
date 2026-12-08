@@ -296,6 +296,60 @@ export interface TrainRun {
   meta: Record<string, unknown>;
 }
 
+export type PlanField = "architecture" | "imgsz" | "tiling" | "epochs_max" | "patience";
+
+export interface PlanSettings {
+  architecture: string;
+  imgsz: number;
+  tiling: "auto" | "on" | "off";
+  epochs_max: number;
+  patience: number;
+}
+
+export interface TrainPlan {
+  id: string;
+  created_at: number;
+  status: "proposed" | "approved" | "rejected";
+  current: boolean;
+  task: Task;
+  dataset_version: number;
+  source: "claude" | "default";
+  proposed: PlanSettings;
+  final?: PlanSettings;
+  edited?: PlanField[];
+  reason: string;
+  risks: string[];
+  error?: string;
+  cost_usd: number;
+}
+
+export interface PlanCatalog {
+  archs: { id: string; params_m: number; licence: string; about: string }[];
+  imgsz: number[];
+  tiling: ("auto" | "on" | "off")[];
+  default: PlanSettings;
+}
+
+export interface PlanSummary {
+  id: string;
+  source: "claude" | "default";
+  proposed: PlanSettings;
+  final: PlanSettings | null;
+  edited: PlanField[];
+  reason: string;
+  risks: string[];
+}
+
+export interface TrainStatus {
+  ultralytics_available: boolean;
+  can_train: boolean;
+  runs: TrainRun[];
+  datasets: Dataset[];
+  plan: TrainPlan | null;
+  catalog: PlanCatalog;
+  plan_estimate_usd: number;
+}
+
 export interface CopilotAction {
   label: string;
   action: "show_disputed" | "goto_frame" | "open_stage" | "edit_zone" | "edit_rule" | "start_labeling" | "export_dataset";
@@ -387,14 +441,14 @@ export interface ValueMetrics {
   review_seconds_per_frame: number | null;
 }
 
-export type PipelineStepId = "spec" | "video" | "zone" | "prelabel" | "label" | "review" | "masks" | "dataset" | "events" | "train" | "package";
+export type PipelineStepId = "spec" | "video" | "zone" | "prelabel" | "label" | "review" | "masks" | "dataset" | "events" | "plan" | "train" | "package";
 
 export interface PipelineStep {
   id: PipelineStepId;
   kind: "auto" | "human";
   status: "done" | "running" | "todo" | "waiting_human";
   stage: Stage;
-  detail: { estimate_usd?: number; max_usd?: number; frames_check?: number; frames_to_pay?: number; queue?: number; frames_validated?: number; version?: number | string | null };
+  detail: { estimate_usd?: number; max_usd?: number; frames_check?: number; frames_to_pay?: number; queue?: number; frames_validated?: number; version?: number | string | null; architecture?: string | null; rejected?: boolean };
 }
 
 export interface PipelineStatus {

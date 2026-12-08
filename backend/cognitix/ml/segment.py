@@ -111,8 +111,12 @@ def _augment(img: np.ndarray, mask: np.ndarray) -> tuple[np.ndarray, np.ndarray]
     return np.ascontiguousarray(img), np.ascontiguousarray(mask)
 
 
-def build_unet(n_out: int, pretrained: bool) -> Any:
-    """U-Net: ResNet18 encoder (strides 2..32) and a decoder that upsamples x2 and concatenates the skip at each step."""
+ENCODERS = {"unet_resnet18": "resnet18", "unet_resnet34": "resnet34"}  # same channels (64..512), different depth
+
+
+def build_unet(n_out: int, pretrained: bool, arch: str = "unet_resnet18") -> Any:
+    """U-Net: a ResNet18/34 encoder (strides 2..32) and a decoder that upsamples x2 and concatenates the skip at each
+    step."""
     import torch
     import torch.nn as nn
     import torch.nn.functional as F
@@ -125,7 +129,10 @@ def build_unet(n_out: int, pretrained: bool) -> Any:
     class UNet(nn.Module):
         def __init__(self) -> None:
             super().__init__()
-            r = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
+            if arch == "unet_resnet34":
+                r = models.resnet34(weights=models.ResNet34_Weights.IMAGENET1K_V1 if pretrained else None)
+            else:
+                r = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1 if pretrained else None)
             self.stem = nn.Sequential(r.conv1, r.bn1, r.relu)  # /2, 64
             self.pool = r.maxpool  # /4
             self.enc1, self.enc2, self.enc3, self.enc4 = r.layer1, r.layer2, r.layer3, r.layer4  # /4 64 ... /32 512
@@ -187,6 +194,7 @@ def train_segmenter(
     progress: ProgressFn | None = None,
     max_hours: float | None = None,
     pretrained: bool | None = None,
+    arch: str = "unet_resnet18",
 ) -> dict[str, Any]:
     """Train until val mIoU has not improved for `patience` epochs (ceiling `epochs`). A run interrupted mid-way
     continues from run_dir/last.pt when called again with the same run_dir."""
@@ -200,6 +208,8 @@ def train_segmenter(
         raise ValueError("epochs and patience must be >= 1")
     if imgsz % 32:
         raise ValueError("imgsz must be a multiple of 32")
+    if arch not in ENCODERS:
+        raise ValueError(f"arch must be one of {tuple(ENCODERS)}")
     pretrained = PRETRAINED if pretrained is None else pretrained
     dataset_dir, run_dir = Path(dataset_dir).resolve(), Path(run_dir).resolve()
     manifest = json.loads((dataset_dir / "manifest.json").read_text(encoding="utf-8"))
@@ -222,7 +232,7 @@ def train_segmenter(
     train_dl = DataLoader(train_ds, batch_size=batch, shuffle=True, num_workers=0, drop_last=len(train_ds) > batch)
     val_dl = DataLoader(val_ds, batch_size=batch, shuffle=False, num_workers=0)
 
-    model = build_unet(n_out, pretrained).to(dev)
+    model = build_unet(n_out, pretrained, arch).to(dev)
     opt = torch.optim.AdamW(model.parameters(), lr=3e-4, weight_decay=1e-4)
     scaler = torch.amp.GradScaler("cuda", enabled=cuda)
 
@@ -304,7 +314,7 @@ def train_segmenter(
     export_onnx(model.cpu().eval(), onnx_path, imgsz)
     return {
         "task": "segmentation",
-        "arch": ARCH,
+        "arch": arch,
         "weights": str(best),
         "onnx": str(onnx_path),
         "metrics": metrics,
@@ -320,7 +330,7 @@ def train_segmenter(
         "train_images": len(train_ds),
         "val_images": len(val_ds),
         "duration_s": round(time.perf_counter() - started, 2),
-        "base_weights": "torchvision resnet18 IMAGENET1K_V1 (encoder)" if pretrained else "none",
+        "base_weights": f"torchvision {ENCODERS[arch]} IMAGENET1K_V1 (encoder)" if pretrained else "none",
     }
 
 

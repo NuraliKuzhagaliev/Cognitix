@@ -222,34 +222,18 @@ def classify_frame(project_id: str, jpeg: bytes, image_sha: str, classes: list[d
 # ---------- engineer ----------
 
 
-class TrainPlan(BaseModel):
-    architecture: Literal["yolo", "unet", "resnet"]
-    reason: str = Field(description="the user's language, one or two sentences")
-    model_variant: str = Field(description="e.g. yolo11n")
-    epochs: int
-    imgsz: int
-    split: str = Field(description="How train/val are split, the user's language")
-    risks: list[str] = Field(description="the user's language, data risks to watch")
-
-
-ENGINEER_SYSTEM = """You are the ML engineer of Cognitix. Choose the architecture by task type:
-YOLO for object detection, U-Net for semantic segmentation, ResNet for frame/crop classification.
-The target is a local CPU runtime, so prefer the smallest variant (yolo11n) and imgsz 640 unless the data says otherwise.
-Small datasets need more epochs (30-60) and augmentation; never split neighbouring frames of the same clip between
-train and val - split by video/session. Answer in the user's language for user-facing fields."""
-
-
-def plan_training(project_id: str, spec: dict, stats: dict) -> llm.CallResult:
-    text = f"Project spec:\n{spec}\n\nDataset stats:\n{stats}"
+def plan_training(project_id: str, system: str, text: str, schema: type[BaseModel],
+                  estimate_usd: float = 0.03) -> llm.CallResult:
+    """Training plan for the confirmed dataset. The schema (train_plan._schema) only allows what the task can train."""
     return llm.call_structured(
         role="engineer",
         project_id=project_id,
-        system=ENGINEER_SYSTEM,
+        system=system,
         content=[{"type": "text", "text": text}],
-        schema=TrainPlan,
-        effort="low",
-        max_tokens=4000,
-        estimate_usd=0.03,
+        schema=schema,
+        effort="medium",
+        max_tokens=6000,
+        estimate_usd=estimate_usd,
     )
 
 

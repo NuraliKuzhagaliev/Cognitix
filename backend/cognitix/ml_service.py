@@ -6,7 +6,7 @@ import json
 import time
 from pathlib import Path
 
-from . import agents, config, db, jobs, llm, service, tiling
+from . import config, db, jobs, service, tiling, train_plan
 
 
 def _latest_dataset(pid: str) -> dict:
@@ -16,12 +16,24 @@ def _latest_dataset(pid: str) -> dict:
     return ds[0]
 
 
+def _torch_available() -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec("torch") is not None and importlib.util.find_spec("torchvision") is not None
+
+
 def training_status(pid: str) -> dict:
     from .ml import train
 
     runs = db.all_rows("SELECT * FROM runs WHERE project_id=? AND kind IN ('train','package') ORDER BY created_at DESC", pid)
+    task = service.get_project(pid)["task"]
     return {
         "ultralytics_available": train.ultralytics_available(),
+        # Classification and segmentation train with torchvision alone; detection needs ultralytics.
+        "can_train": train.ultralytics_available() if task == "detection" else _torch_available(),
+        "plan": train_plan.latest(pid),
+        "catalog": train_plan.catalog(task),
+        "plan_estimate_usd": train_plan.PLAN_ESTIMATE_USD,
         "runs": [{"id": r["id"], "kind": r["kind"], "meta": db.loads(r["meta_json"]), "created_at": r["created_at"]}
                  for r in runs],
         "datasets": service.list_datasets(pid),
@@ -49,12 +61,20 @@ def _dataset_task(stats: dict) -> str:
     return str(stats.get("task") or ("classification" if "per_class" in stats else "detection"))
 
 
-def start_training(pid: str, epochs: int | None = None, use_engineer: bool = False, max_hours: float | None = None,
-                   patience: int | None = None, tiling: str = "auto") -> dict:
+def start_training(pid: str, epochs: int | None = None, max_hours: float | None = None, patience: int | None = None,
+                   tiling: str = "auto", arch: str | None = None, imgsz: int | None = None,
+                   plan_id: str | None = None) -> dict:
+    """Without a plan: the task's default model and size (the user's epochs, patience and tiling). With an approved
+    plan (`plan_id`, see train_plan.decide): its model, size and settings."""
     if tiling not in TILING_MODES:
         raise service.Invalid("tiling must be auto, on or off.")
     ds = _latest_dataset(pid)
     task = service.get_project(pid)["task"]
+    default = train_plan.catalog(task)["default"]
+    model = train_plan.validate(task, {"architecture": arch or default["architecture"],
+                                       "imgsz": imgsz or default["imgsz"],
+                                       "tiling": tiling if task == "detection" else "off"})
+    chosen = {"arch": model["architecture"], "imgsz": model["imgsz"], "plan_id": plan_id}
     ds_task = _dataset_task(ds["stats"])
     if ds_task != task:
         raise service.Invalid(f"The latest dataset version was built for {ds_task}, the project is now {task}: build "
@@ -69,8 +89,8 @@ def start_training(pid: str, epochs: int | None = None, use_engineer: bool = Fal
         return jobs.start(pid, "train", {"dataset_version": ds["version"],
                                          "epochs": max(1, min(1000, int(epochs or SEG_EPOCHS_MAX))),
                                          "patience": max(1, min(100, int(patience or SEG_PATIENCE))),
-                                         "use_engineer": False, "max_hours": float(max_hours or TRAIN_MAX_HOURS),
-                                         "tiling": "off"})
+                                         "max_hours": float(max_hours or TRAIN_MAX_HOURS), "tiling": "off",
+                                         **chosen})
     if classify:
         st = ds["stats"]
         if st.get("train", 0) < 1 or st.get("val", 0) < 1:
@@ -88,9 +108,8 @@ def start_training(pid: str, epochs: int | None = None, use_engineer: bool = Fal
                                      "epochs": max(1, min(1000, int(epochs or ceiling))),
                                      "patience": max(1, min(100, int(patience or (CLS_PATIENCE if classify
                                                                                     else TRAIN_PATIENCE)))),
-                                     "use_engineer": bool(use_engineer) and not classify,  # ResNet18 is fixed
                                      "max_hours": float(max_hours or TRAIN_MAX_HOURS),
-                                     "tiling": "off" if classify else tiling})
+                                     "tiling": "off" if classify else tiling, **chosen})
 
 
 def _train_classifier(pid: str, params: dict, ctx: jobs.JobContext, version: int, ds_dir: Path) -> dict:
@@ -98,9 +117,10 @@ def _train_classifier(pid: str, params: dict, ctx: jobs.JobContext, version: int
 
     epochs, patience = int(params["epochs"]), int(params.get("patience") or CLS_PATIENCE)
     max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
+    arch = str(params.get("arch") or "resnet18")
     device = train.default_device()
     run_dir = service.project_dir(pid) / "train" / f"ds{version}-{ctx.job_id}"
-    ctx.progress(0, epochs, f"Training the classifier (ResNet18) on {'GPU' if device != 'cpu' else 'CPU'} "
+    ctx.progress(0, epochs, f"Training the classifier ({arch}) on {'GPU' if device != 'cpu' else 'CPU'} "
                             "until validation stops improving")
 
     def on_epoch(p: dict) -> None:
@@ -110,10 +130,10 @@ def _train_classifier(pid: str, params: dict, ctx: jobs.JobContext, version: int
                      accuracy=m["accuracy"], balanced_accuracy=m["balanced_accuracy"])
 
     result = classify.train_classifier(ds_dir, run_dir, epochs=epochs, patience=patience, device=device,
-                                       progress=on_epoch, max_hours=max_hours)
+                                       progress=on_epoch, max_hours=max_hours, arch=arch)
     manifest = json.loads((ds_dir / "manifest.json").read_text(encoding="utf-8"))
     meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": None,
-            "region": manifest["region"], "polygon": manifest.get("polygon"), "tiling": None,
+            "plan": train_plan.summary(pid, params.get("plan_id")), "region": manifest["region"], "polygon": manifest.get("polygon"), "tiling": None,
             "full_frame_eval": None}
     rid = db.new_id("run")
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
@@ -128,9 +148,10 @@ def _train_segmenter(pid: str, params: dict, ctx: jobs.JobContext, version: int,
 
     epochs, patience = int(params["epochs"]), int(params.get("patience") or SEG_PATIENCE)
     max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
+    arch, imgsz = str(params.get("arch") or segment.ARCH), int(params.get("imgsz") or segment.IMGSZ)
     device = train.default_device()
     run_dir = service.project_dir(pid) / "train" / f"ds{version}-{ctx.job_id}"
-    ctx.progress(0, epochs, f"Training the segmenter (U-Net, ResNet18 encoder) on {'GPU' if device != 'cpu' else 'CPU'} "
+    ctx.progress(0, epochs, f"Training the segmenter ({arch}, {imgsz} px) on {'GPU' if device != 'cpu' else 'CPU'} "
                             "until validation mean IoU stops improving")
     clock: dict[str, float] = {}
 
@@ -144,10 +165,12 @@ def _train_segmenter(pid: str, params: dict, ctx: jobs.JobContext, version: int,
                      f"Epoch {n} (up to {p['epochs']}; stops after {patience} epochs without improvement)",
                      miou=m["miou"], pixel_accuracy=m["pixel_accuracy"], epoch_s=round(per_epoch, 1))
 
+    # 8 images per step fit the default U-Net at 512 in 3.3 GB (measured); a deeper encoder or larger input halves it.
+    batch = 8 if arch == segment.ARCH and imgsz <= segment.IMGSZ else 4
     result = segment.train_segmenter(ds_dir, run_dir, epochs=epochs, patience=patience, device=device,
-                                     progress=on_epoch, max_hours=max_hours)
-    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": None, "tiling": None,
-            "full_frame_eval": None}
+                                     progress=on_epoch, max_hours=max_hours, arch=arch, imgsz=imgsz, batch=batch)
+    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": None,
+            "plan": train_plan.summary(pid, params.get("plan_id")), "tiling": None, "full_frame_eval": None}
     rid = db.new_id("run")
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "train", db.dumps(meta), db.now())
@@ -167,17 +190,8 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         return _train_classifier(pid, params, ctx, version, ds_dir)
     if ds_task == "segmentation":
         return _train_segmenter(pid, params, ctx, version, ds_dir)
-    epochs, imgsz, plan = int(params["epochs"]), 640, None
-    if params.get("use_engineer"):
-        ctx.progress(0, epochs, "Claude ML engineer is choosing the architecture and settings")
-        ds = _latest_dataset(pid)
-        project = service.get_project(pid)
-        try:
-            plan = agents.plan_training(pid, project["spec"], ds["stats"]).data
-        except llm.LlmError as e:
-            plan = {"error": str(e)}
-        if plan and plan.get("architecture") not in (None, "yolo"):
-            raise service.Invalid("This version supports detection (YOLO) only.")
+    epochs, imgsz = int(params["epochs"]), int(params.get("imgsz") or 640)
+    arch = str(params.get("arch") or "yolo11n")
     # Small objects on large frames: train on tiles (plus the full frames) and run the package on tiles too.
     tplan = tiling.plan(ds_dir, imgsz, str(params.get("tiling") or "auto"))
     train_dir = ds_dir
@@ -193,7 +207,7 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     patience = int(params.get("patience") or TRAIN_PATIENCE)
     max_hours = float(params.get("max_hours") or TRAIN_MAX_HOURS)
     where = "GPU" if device != "cpu" else "CPU"
-    ctx.progress(0, epochs, f"Training YOLO on {where} until validation stops improving")
+    ctx.progress(0, epochs, f"Training {arch} ({imgsz} px) on {where} until validation stops improving")
     clock: dict[str, float] = {}
 
     def on_epoch(p: dict) -> None:
@@ -211,17 +225,18 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
 
     weights_dir = config.DATA_DIR / "weights"
     weights_dir.mkdir(parents=True, exist_ok=True)
-    base = weights_dir / "yolo11n.pt"
+    base = weights_dir / f"{arch}.pt"  # Ultralytics fetches the official weights on first use
     result = train.train_yolo(train_dir, run_dir, epochs=epochs, patience=patience, imgsz=imgsz, device=device,
-                              base_weights=str(base) if base.exists() else "yolo11n.pt", progress=on_epoch,
-                              max_hours=max_hours)
-    downloaded = Path("yolo11n.pt")
+                              base_weights=str(base) if base.exists() else f"{arch}.pt", progress=on_epoch,
+                              max_hours=max_hours, batch=yolo_batch(arch, imgsz, device))
+    downloaded = Path(f"{arch}.pt")
     if not base.exists() and downloaded.exists():
         downloaded.replace(base)
     ds_classes = json.loads((ds_dir / "manifest.json").read_text(encoding="utf-8"))["classes"]
     ctx.progress(epochs, epochs, "Measuring the model on the full validation frames, as the package will run it")
     full_eval = tiling.evaluate_full_frames(Path(result["onnx"]), ds_classes, ds_dir, imgsz, tplan)
-    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": plan, "classes": ds_classes,
+    meta = {**result, "dataset_version": version, "max_hours": max_hours, "engineer_plan": None, "arch": arch,
+            "plan": train_plan.summary(pid, params.get("plan_id")), "classes": ds_classes,
             "tiling": tplan, "full_frame_eval": full_eval}
     rid = db.new_id("run")
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
@@ -229,6 +244,15 @@ def _job_train(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     service.update_project(pid, stage="deploy")
     return {"run_id": rid, **{k: meta[k] for k in ("metrics", "epochs", "best_epoch", "stop_reason", "duration_s", "device",
                                                   "dataset_version", "tiling", "full_frame_eval")}}
+
+
+def yolo_batch(arch: str, imgsz: int, device: str) -> int | float:
+    """16 images per step for the default yolo11n at 640 (every measured run). A bigger model or input on a GPU
+    lets Ultralytics size the batch to 60% of the GPU memory: yolo11s at 960 with 16 images needs 9.6 GB, more than a
+    laptop's 8 GB, and the spill into shared memory ended in a cuDNN failure (measured)."""
+    if device == "cpu" or (arch == "yolo11n" and imgsz <= 640):
+        return 16
+    return 0.6
 
 
 def _classes(pid: str) -> list[str]:

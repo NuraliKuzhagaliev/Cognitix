@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, masks, metrics, ml_service, pipeline, service, video
+from . import (agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, masks, metrics, ml_service,
+               pipeline, service, train_plan, video)
 
 
 @asynccontextmanager
@@ -155,9 +156,18 @@ class BillingIn(BaseModel):
 class TrainIn(BaseModel):
     epochs: Optional[int] = Field(None, ge=1, le=1000)  # ceiling; training stops earlier when it stops improving
     patience: Optional[int] = Field(None, ge=1, le=100)
-    use_engineer: bool = True
     max_hours: Optional[float] = Field(None, gt=0, le=72)  # safety limit only
     tiling: Literal["auto", "on", "off"] = "auto"  # small objects on large frames: train and run on tiles
+
+
+class PlanDecisionIn(BaseModel):
+    approved: bool
+    # The human's edits to the proposed plan; checked against what the task can train (train_plan.validate).
+    architecture: Optional[str] = Field(None, max_length=40)
+    imgsz: Optional[int] = Field(None, ge=32, le=2048)
+    tiling: Optional[Literal["auto", "on", "off"]] = None
+    epochs_max: Optional[int] = Field(None, ge=1, le=1000)
+    patience: Optional[int] = Field(None, ge=1, le=100)
 
 
 class PipelineIn(BaseModel):
@@ -505,7 +515,19 @@ def train_status(pid: str) -> dict:
 
 @app.post("/api/projects/{pid}/train")
 def train(pid: str, body: TrainIn) -> dict:
-    return ml_service.start_training(pid, body.epochs, body.use_engineer, body.max_hours, body.patience, body.tiling)
+    return ml_service.start_training(pid, body.epochs, body.max_hours, body.patience, body.tiling)
+
+
+@app.post("/api/projects/{pid}/train/plan")
+def propose_train_plan(pid: str) -> dict:
+    """Claude's ML engineer proposes a model and settings for the latest dataset; nothing trains until approved."""
+    return train_plan.propose(pid)
+
+
+@app.post("/api/projects/{pid}/train/plan/{plan_id}/decision")
+def decide_train_plan(pid: str, plan_id: str, body: PlanDecisionIn) -> dict:
+    edits = body.model_dump(exclude={"approved"}, exclude_none=True)
+    return train_plan.decide(pid, plan_id, body.approved, edits)
 
 
 @app.get("/api/projects/{pid}/pipeline")

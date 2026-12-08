@@ -10,7 +10,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from . import db, jobs, ml_service, service, zeroshot
+from . import db, jobs, ml_service, service, train_plan, zeroshot
 
 _POLL_S = 1.5
 
@@ -120,6 +120,15 @@ def steps(pid: str) -> list[Step]:
                        "ORDER BY created_at DESC LIMIT 1", pid)
     train_meta = db.loads(train_row["meta_json"]) if train_row else {}
     trained = bool(fresh_dataset and train_row and train_meta.get("dataset_version") == datasets[0]["version"])
+    # Claude's ML engineer proposes the model; a human approves it in Train (approving starts the training).
+    plan = train_plan.latest(pid) if fresh_dataset else None
+    # A rejected plan also waits for the human (ask again or train with the defaults in Train): re-asking Claude on
+    # every run would spend money on a question the human has just said no to.
+    plan_waits = bool(plan and plan["current"] and plan["status"] in ("proposed", "rejected"))
+    plan_ok = trained or bool(plan and plan["current"] and plan["status"] == "approved")
+    add("plan", "human" if plan_waits else "auto", plan_ok, "train", plan_id=plan["id"] if plan_waits else None,
+        architecture=(plan or {}).get("proposed", {}).get("architecture") if plan_waits else None,
+        rejected=bool(plan_waits and plan and plan["status"] == "rejected"))
     add("train", "auto", trained, "train", running=_active(pid, "train") or _active(pid, "train_agent"))
 
     pkg_row = db.one("SELECT meta_json FROM runs WHERE project_id=? AND kind='package' "
@@ -184,7 +193,16 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
         return None
     if step.id == "events":
         return service.start_tracking(pid)
+    if step.id == "plan":
+        train_plan.propose(pid, max_hours=params.get("max_train_hours"))  # stops the pipeline at the human's approval on the next round
+        return None
     if step.id == "train":
+        plan = train_plan.approved_for_current(pid)
+        if plan:  # approved earlier, but its training did not finish: run it again with the approved settings
+            f = plan["final"]
+            return ml_service.start_training(pid, epochs=f["epochs_max"], patience=f["patience"], tiling=f["tiling"],
+                                             arch=f["architecture"], imgsz=f["imgsz"], plan_id=plan["id"],
+                                             max_hours=params.get("max_train_hours"))
         return ml_service.start_training(pid, max_hours=params.get("max_train_hours"))
     if step.id == "package":
         return ml_service.start_package(pid)

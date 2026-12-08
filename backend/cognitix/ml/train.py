@@ -117,12 +117,14 @@ def train_yolo(
     device: str | None = None,
     progress: ProgressFn | None = None,
     max_hours: float | None = None,
+    batch: int | float = 16,
 ) -> dict[str, Any]:
     """Fine-tune `base_weights` until validation stops improving, validate the best checkpoint, export it to ONNX.
 
     `epochs` is a ceiling; training stops earlier when the validation fitness has not improved for `patience` epochs
     (early stopping). `max_hours` only guards against a run going far beyond any expected length. A run interrupted
     mid-way (crash, restart) continues from its last checkpoint when called again with the same `run_dir`.
+    `batch`: images per step, or a float in (0, 1) for Ultralytics AutoBatch at that share of the GPU memory.
     All metrics come from Ultralytics' validation run of the best weights on the val split.
     """
     if not ultralytics_available():
@@ -175,6 +177,7 @@ def train_yolo(
             verbose=False,
             seed=0,
             deterministic=True,
+            batch=batch,
             **common,
         )
         trainer = model.trainer

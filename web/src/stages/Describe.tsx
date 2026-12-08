@@ -280,7 +280,7 @@ export function Describe() {
             <span className="muted">{s("describe.taskType")}</span>
             <select
               className="select"
-              style={{ width: "auto" }}
+              style={{ width: "auto", maxWidth: "100%" }}
               value={spec.task ?? "detection"}
               onChange={(e) => setSpec({ ...spec, task: e.target.value as Task })}
             >

@@ -99,6 +99,8 @@ function PipelineDialog({ onClose }: { onClose: () => void }) {
     if (step.status === "done") return null;
     if (step.id === "video" && step.status === "waiting_human") return t("pl.hint.video");
     if (step.id === "zone") return t("pl.hint.zone");
+    if (step.id === "plan" && step.status === "waiting_human")
+      return step.detail.rejected ? t("pl.hint.planRejected") : t("pl.hint.plan", { arch: step.detail.architecture ?? "—" });
     if (step.id === "review")
       return step.detail.queue ? t("pl.hint.review", { n: step.detail.queue }) : t("pl.hint.reviewFirst");
     if (step.id === "label" && step.status === "todo" && (step.detail.estimate_usd ?? 0) > 0)
