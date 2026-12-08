@@ -473,3 +473,16 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .stat-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .stat-grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 @media (max-width: 480px) { .stat-grid, .stat-grid.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---------- dataset health ---------- */
+.health-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.health-item { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; }
+.health-item .icon { flex: none; margin-top: 2px; }
+.health-item.warn .icon { color: var(--warn); }
+.health-item.info .icon { color: var(--info); }
+.health-details { display: grid; gap: 18px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); margin-top: 12px; }
+.health-sub { font-size: 14px; margin: 0 0 4px; }
+.health-facts { margin: 8px 0 0; font-size: 13px; }
+.health-aug { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+.health-details .cls-table th:first-child { text-align: left; }
+.btn.btn-wrap { white-space: normal; text-align: left; max-width: 100%; padding-top: 6px; padding-bottom: 6px; }

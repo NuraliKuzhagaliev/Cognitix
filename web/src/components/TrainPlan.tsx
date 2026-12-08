@@ -92,7 +92,7 @@ export function TrainPlanCard({
 
       {!open && (
         <div>
-          <button className="btn primary" disabled={asking || busy} onClick={() => void ask()} aria-busy={asking}>
+          <button className="btn primary btn-wrap" disabled={asking || busy} onClick={() => void ask()} aria-busy={asking}>
             <Sparkles size={16} aria-hidden /> {asking ? t("plan.asking") : t("plan.ask", { usd: usd(estimateUsd) })}
           </button>
         </div>

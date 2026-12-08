@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import math
 import time
 from pathlib import Path
 
-from . import config, db, jobs, service, tiling, train_plan
+from . import config, dataset_health, db, jobs, service, tiling, train_plan
 
 
 def _latest_dataset(pid: str) -> dict:
@@ -15,6 +16,23 @@ def _latest_dataset(pid: str) -> dict:
     if not ds:
         raise service.Invalid("Build a dataset version in Validate first.")
     return ds[0]
+
+
+def health(pid: str, version: int | None = None) -> dict:
+    """Health check of a dataset version (the latest by default): balance, empty frames, tiny boxes, duplicates."""
+    project = service.get_project(pid)  # an unknown project is 404, not "build a dataset first"
+    datasets = service.list_datasets(pid)
+    ds = next((d for d in datasets if version is None or d["version"] == version), None)
+    if ds is None:
+        raise service.Invalid("Build a dataset version in Validate first.") if version is None else service.NotFound(
+            f"v{version}")
+    media = "images" if project["media_kind"] == "images" else "video"
+    try:
+        result = dataset_health.check(service.dataset_dir(pid, ds["version"]), _dataset_task(ds["stats"]), media)
+    except (OSError, KeyError, ValueError, TypeError, csv.Error) as e:
+        raise service.Invalid("The dataset version's files are missing or damaged: build a new version in "
+                              "Validate.") from e
+    return {"dataset_version": ds["version"], **result}
 
 
 def _torch_available() -> bool:

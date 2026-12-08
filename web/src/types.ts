@@ -380,6 +380,37 @@ export interface TrainStatus {
   plan_estimate_usd: number;
 }
 
+export type HealthCode =
+  | "small_train" | "small_val" | "rare_class" | "imbalance" | "class_missing_val" | "no_empty" | "mostly_empty"
+  | "tiny_boxes" | "unreadable" | "val_similar_video" | "val_leak" | "val_leak_few" | "duplicates";
+
+export interface HealthFinding {
+  level: "warn" | "info";
+  code: HealthCode;
+  params: Record<string, unknown>;
+}
+
+/** Dataset health check of one version (GET /dataset-health): findings are codes with numbers, worded by the UI. */
+export interface DatasetHealth {
+  dataset_version: number;
+  task: Task;
+  media: "images" | "video";
+  imgsz: number;
+  ok: boolean;
+  findings: HealthFinding[];
+  summary: {
+    train: number;
+    val: number;
+    classes: Record<string, { train: number; val: number }>;
+    empty_images: number;
+    tiny_share: number | null;
+    tiny_px: number;
+    near_duplicates: "kept_together" | "could_not_separate" | null;
+    duplicates: { images: number; images_with_duplicate: number; pairs: number; val_with_train_duplicate: number; val_images: number; max_bits: number };
+  };
+  augmentations: { name: string; value: string }[];
+}
+
 export interface CopilotAction {
   label: string;
   action: "show_disputed" | "goto_frame" | "open_stage" | "edit_zone" | "edit_rule" | "start_labeling" | "export_dataset";

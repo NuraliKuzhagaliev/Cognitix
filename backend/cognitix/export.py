@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import zipfile
+from collections import Counter
 from pathlib import Path
 
 from . import masks
@@ -26,6 +27,74 @@ def split_by_time(frames: list[dict], val_ratio: float = 0.2, cuts: list[float] 
     n_val = max(1, round(len(ordered) * val_ratio)) if len(ordered) >= 2 else 0
     val_ids = {f["id"] for f in ordered[len(ordered) - n_val:]} if n_val else set()
     return {f["id"]: ("val" if f["id"] in val_ids else "train") for f in ordered}
+
+
+def keep_groups_together(split: dict[str, str], frames: list[dict], groups: dict[str, str] | None,
+                         classes_of: dict[str, set[str]] | None = None) -> tuple[dict[str, str], str | None]:
+    """Copies of one photo (near-duplicates, see dataset_health) must not sit in both train and val: a model is then
+    scored on pictures it trained on. Each group goes whole to the split of its earliest member; if that shrinks
+    validation, whole groups from the end of training move to it until it is back to its size (never more than
+    twice it, and training keeps at least one image).
+
+    classes_of (frame id -> classes on it) guards the classes: a class that had validation images must keep some.
+    A fixed camera's empty parking spot looks the same every day, so one class can be one big group; such a group
+    is left split by time (its copies stay on both sides) rather than taking the class out of validation.
+
+    Returns the split and what happened: None (no groups), "kept_together", or "could_not_separate" (some group
+    stayed on both sides: it would have emptied a split or taken a class out of validation)."""
+    if not groups:
+        return split, None
+    when = {f["id"]: f["t"] for f in frames}
+    members: dict[str, list[str]] = {}
+    for fid in sorted(split, key=lambda f: when.get(f, 0.0)):
+        members.setdefault(groups.get(fid, fid), []).append(fid)
+    loose: set[str] = set()  # groups left split by time
+    for _ in range(len(members) + 1):
+        out = _group_split(split, members, loose, when, classes_of or {})
+        lost = _classes_in_val(split, classes_of) - _classes_in_val(out, classes_of)
+        straddling = {g for g, ms in members.items() if g not in loose and len({split[f] for f in ms}) > 1}
+        culprits = {g for g in straddling if any(classes_of.get(f, set()) & lost for f in members[g])} if lost else set()
+        if not culprits:
+            break
+        loose |= culprits
+    want = sum(1 for part in split.values() if part == "val")
+    have = sum(1 for part in out.values() if part == "val")
+    if want and (have == 0 or have == len(out)):
+        return split, "could_not_separate"
+    return out, "could_not_separate" if loose else "kept_together"
+
+
+def _classes_in_val(split: dict[str, str], classes_of: dict[str, set[str]] | None) -> set[str]:
+    if classes_of is None:
+        return set()
+    return {c for fid, part in split.items() if part == "val" for c in classes_of.get(fid, ())}
+
+
+def _group_split(split: dict[str, str], members: dict[str, list[str]], loose: set[str],
+                 when: dict[str, float], classes_of: dict[str, set[str]]) -> dict[str, str]:
+    """Whole groups to the split of their earliest member (loose groups keep the time split), then validation
+    refilled from the latest whole training groups; a group holding the last training images of a class stays."""
+    out = {fid: split[fid] if g in loose else split[ms[0]] for g, ms in members.items() for fid in ms}
+    want = sum(1 for part in split.values() if part == "val")
+    have = sum(1 for part in out.values() if part == "val")
+    n_train = len(out) - have
+    in_train = Counter(c for fid, part in out.items() if part == "train" for c in classes_of.get(fid, ()))
+    latest_first = sorted((ms for g, ms in members.items() if g not in loose and out[ms[0]] == "train"),
+                          key=lambda ms: when.get(ms[0], 0.0), reverse=True)
+    for ms in latest_first:
+        if have >= want:
+            break
+        if have + len(ms) > max(2 * want, want + 1) or n_train - len(ms) < 1:
+            continue
+        moved = Counter(c for fid in ms for c in classes_of.get(fid, ()))
+        if any(in_train[c] <= n for c, n in moved.items()):
+            continue
+        for fid in ms:
+            out[fid] = "val"
+        have += len(ms)
+        n_train -= len(ms)
+        in_train -= moved
+    return out
 
 
 def polygon_area(rings: list[list[float]], width: int, height: int) -> float:
@@ -54,12 +123,15 @@ def build_dataset(
     objects_by_frame: dict[str, list[dict]],
     cuts: list[float] | None = None,
     task: str = "detection",
+    groups: dict[str, str] | None = None,
 ) -> dict:
     """frames: verified frames only (dict with id, frame_no, t, path, width, height). task "segmentation" marks the
     version for U-Net training, which reads images/<split> with the class-index PNGs in masks/<split>."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
-    split = split_by_time(frames, cuts=cuts)
+    classes_of = {f["id"]: {o["cls"] for o in objects_by_frame.get(f["id"], [])
+                            if o["state"] in DATASET_STATES and o["cls"] in classes} for f in frames}
+    split, near_dups = keep_groups_together(split_by_time(frames, cuts=cuts), frames, groups, classes_of)
     cls_index = {c: i for i, c in enumerate(classes)}
     coco = {"images": [], "annotations": [], "categories": [{"id": i, "name": c} for i, c in enumerate(classes)]}
     provenance = []
@@ -140,6 +212,7 @@ def build_dataset(
         "project": {"id": project["id"], "name": project["name"], "prompt": project["prompt"]},
         "classes": classes,
         "split": f"by clip boundaries {cuts} (val = whole clips at the end)" if cuts else "contiguous time block (last 20% -> val)",
+        "near_duplicates": near_dups,
         "counts": counts,
         "masks": "masks/<split>/<image>.png: one byte per pixel, 0 = background, k = class k-1 of `classes`; only "
                  "for images where every box has a mask (an image with a box but no mask gets no PNG)"
@@ -174,6 +247,15 @@ def _write_semantic_masks(out_dir: Path, semantic: list) -> dict[str, int]:
 CROP_MAX_SIDE = 640  # classification crops are stored no larger than this; the model reads them at 224 px
 
 
+def _frame_object(kept: list[dict]) -> dict:
+    """A classified photo's label: the latest human decision wins."""
+    return max(kept, key=lambda o: o.get("updated_at") or 0)
+
+
+def _frame_class(objs: list[dict], cls_index: dict[str, int]) -> str:
+    return _frame_object([o for o in objs if o["state"] in DATASET_STATES and o["cls"] in cls_index])["cls"]
+
+
 def build_classification_dataset(
     out_dir: Path,
     *,
@@ -185,6 +267,7 @@ def build_classification_dataset(
     region: list[float],
     cuts: list[float] | None = None,
     polygon: list[list[float]] | None = None,
+    groups: dict[str, str] | None = None,
 ) -> dict:
     """One class per reviewed frame: crops of `region` (outside the zone `polygon` greyed, as at runtime) in
     images/<split>/<class>/, labels.csv (path, class index),
@@ -201,7 +284,8 @@ def build_classification_dataset(
     # Split only the frames that have a class, so unlabeled frames at the end cannot empty the validation block.
     labeled = [f for f in frames if any(o["state"] in DATASET_STATES and o["cls"] in cls_index
                                         for o in objects_by_frame.get(f["id"], []))]
-    split = split_by_time(labeled, cuts=cuts)
+    classes_of = {f["id"]: {_frame_class(objects_by_frame[f["id"]], cls_index)} for f in labeled}
+    split, near_dups = keep_groups_together(split_by_time(labeled, cuts=cuts), labeled, groups, classes_of)
     counts: dict = {"train": 0, "val": 0, "images": 0, "unlabeled": 0, "corrected": 0, "added": 0, "rejected": 0,
                     "per_class": {c: {"train": 0, "val": 0} for c in classes}}
     rows, provenance = ["path,class_index,class,split,frame_no,t"], []
@@ -216,7 +300,7 @@ def build_classification_dataset(
         if not kept:
             counts["unlabeled"] += 1
             continue
-        ob = max(kept, key=lambda o: o.get("updated_at") or 0)  # the latest human decision wins
+        ob = _frame_object(kept)
         img = cv2.imread(str(fr["path"]), cv2.IMREAD_COLOR)
         if img is None:
             counts["unlabeled"] += 1
@@ -245,6 +329,7 @@ def build_classification_dataset(
         "region": region,
         "polygon": polygon,
         "split": f"by clip boundaries {cuts} (val = whole clips at the end)" if cuts else "contiguous time block (last 20% -> val)",
+        "near_duplicates": near_dups,
         "counts": counts,
         "labels": provenance,
     }

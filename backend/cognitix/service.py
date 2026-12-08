@@ -10,7 +10,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import BinaryIO, Iterator
 
-from . import agents, config, db, events, export, jobs, labeltiles, llm, masks, media_import, tracking, video, zeroshot
+from . import (agents, config, db, dataset_health, events, export, jobs, labeltiles, llm, masks, media_import, tracking,
+               video, zeroshot)
 
 STAGES = ("describe", "discover", "validate", "train", "deploy", "improve")
 DISPUTE_CONFIDENCE = 0.6
@@ -1679,17 +1680,29 @@ def create_dataset_version(pid: str) -> dict:
     last = db.one("SELECT MAX(version) v FROM datasets WHERE project_id=?", pid)
     version = (last["v"] or 0) + 1
     out_dir = project_dir(pid) / "datasets" / f"v{version}"
+    # Photo sets often hold copies of one picture (re-uploads, resaves): keep each copy group in one split. Video
+    # frames are split by time already; a fixed camera's similar frames are not copies.
+    groups = None
+    if project["media_kind"] == "images":
+        crop = None
+        if project["task"] == "classification":  # the dataset keeps the region only: compare that part
+            from .ml.runtime import zone_crop
+
+            region, polygon = project["class_region"], (project["zone"] or {}).get("points")
+            crop = lambda img: zone_crop(img, region, polygon)  # noqa: E731
+        groups = dataset_health.duplicate_groups({f["id"]: Path(f["path"]) for f in frames}, crop=crop)
     if project["task"] == "classification":
         counts = export.build_classification_dataset(out_dir, version=version, project=project, classes=classes,
                                                      frames=frames, objects_by_frame=objs,
                                                      region=project["class_region"], cuts=project["cuts"],
-                                                     polygon=(project["zone"] or {}).get("points"))
+                                                     polygon=(project["zone"] or {}).get("points"), groups=groups)
         if counts["images"] == 0:
             shutil.rmtree(out_dir, ignore_errors=True)
             raise Invalid("No reviewed frame has a class yet.")
     else:
         counts = export.build_dataset(out_dir, version=version, project=project, classes=classes, frames=frames,
-                                      objects_by_frame=objs, cuts=project["cuts"], task=project["task"])
+                                      objects_by_frame=objs, cuts=project["cuts"], task=project["task"],
+                                      groups=groups)
         if project["task"] == "segmentation" and not counts.get("mask_images"):
             shutil.rmtree(out_dir, ignore_errors=True)
             raise Invalid("Segmentation learns from masks: no reviewed frame has a mask on every box yet. Make the "

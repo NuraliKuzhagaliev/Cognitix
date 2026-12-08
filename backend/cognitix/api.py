@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -520,6 +520,12 @@ def train_status(pid: str) -> dict:
 @app.post("/api/projects/{pid}/train")
 def train(pid: str, body: TrainIn) -> dict:
     return ml_service.start_training(pid, body.epochs, body.max_hours, body.patience, body.tiling)
+
+
+@app.get("/api/projects/{pid}/dataset-health")
+def dataset_health(pid: str, version: Optional[int] = Query(None, ge=1, le=100000)) -> dict:
+    """Checks of a dataset version before training (the latest by default); cached with the version."""
+    return ml_service.health(pid, version)
 
 
 @app.post("/api/projects/{pid}/train/plan")

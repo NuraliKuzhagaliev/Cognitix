@@ -2,6 +2,7 @@ import { Cpu, Download, Play } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { useWs } from "../components/context";
+import { DatasetHealthCard } from "../components/DatasetHealth";
 import { JobPanel } from "../components/JobPanel";
 import { RunsCompareTable } from "../components/RunsCompare";
 import { PlanLine, TrainPlanCard } from "../components/TrainPlan";
@@ -161,15 +162,11 @@ export function Train() {
             </a>
           </div>
         )}
-        {ds && ds.stats.train + ds.stats.val < 30 && (
-          <div className="notice warn" style={{ fontSize: 14 }}>
-            {t("train.smallDataset", { n: ds.stats.train + ds.stats.val })}
-          </div>
-        )}
         <p className="faint" style={{ margin: 0, fontSize: 14 }}>
           {t("train.converge")}
         </p>
       </section>
+      {ds && <DatasetHealthCard pid={p.id} version={ds.version} labels={labels} onValidate={() => ws.go("validate")} />}
       {ds && status && (
         <TrainPlanCard
           pid={p.id}

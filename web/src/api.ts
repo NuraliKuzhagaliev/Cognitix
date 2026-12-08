@@ -22,6 +22,7 @@ import type {
   Spec,
   TrainPlan,
   TrainStatus,
+  DatasetHealth,
   ValueMetrics,
   VideoClip,
   VideoInfo,
@@ -144,6 +145,8 @@ export const api = {
       frame_id,
       object_id,
     }),
+  datasetHealth: (pid: string, version?: number) =>
+    request<DatasetHealth>("GET", `/api/projects/${pid}/dataset-health${version ? `?version=${version}` : ""}`),
   trainStatus: (pid: string) => request<TrainStatus>("GET", `/api/projects/${pid}/train`),
   startTrain: (pid: string, body: { epochs?: number; patience?: number; max_hours?: number; tiling?: "auto" | "on" | "off" }) =>
     request<Job>("POST", `/api/projects/${pid}/train`, body),

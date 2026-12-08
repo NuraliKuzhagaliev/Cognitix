@@ -173,6 +173,11 @@ def facts(pid: str) -> dict[str, Any]:
                            "dataset_version": ds["version"], "dataset_stats": ds["stats"],
                            "training_device": _device(), "target": "the edge package runs on a CPU (ONNX Runtime)"}
     try:
+        # What the health check found (the engineer weighs it: few examples, imbalance, copies across the split).
+        out["health_findings"] = [{"code": f["code"], **f["params"]} for f in ml_service.health(pid)["findings"]]
+    except service.Invalid:
+        pass
+    try:
         if task == "detection":
             out["boxes"] = _detection_facts(ds_dir, list(manifest.get("classes") or []))
         elif task == "segmentation":
