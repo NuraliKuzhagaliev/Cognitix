@@ -8,6 +8,14 @@ import { isActive } from "../hooks";
 import { useLocale, useP, type PartKey } from "../i18n.parts";
 import type { RunsCompare, TrainRun } from "../types";
 
+/** How to run a package on live cameras (run.py --stream); the URL is an example, the password stays on the device. */
+const CAMERA_COMMANDS = [
+  "pip install -r requirements.txt",
+  "python run.py --stream dock=rtsp://user:password@192.168.1.64:554/stream1 --events events.jsonl",
+  "python run.py --stream dock=rtsp://… --stream gate=rtsp://… --max-fps 5",
+  "python run.py --stream 0",
+].join("\n");
+
 interface PackageMeta {
   version: string;
   train_run?: string;
@@ -136,6 +144,14 @@ export function Deploy() {
                 ? t("deploy.aboutPhotos2")
                 : t("deploy.about2")}
         </p>
+        {!(p.media_kind === "images" && !classify && !segment) && (
+          <details className="plan-defaults">
+            <summary>{t("deploy.camera")}</summary>
+            <p className="muted" style={{ margin: "6px 0", fontSize: 14 }}>{t("deploy.cameraAbout")}</p>
+            <pre className="code-block">{CAMERA_COMMANDS}</pre>
+            <p className="faint" style={{ margin: 0, fontSize: 13 }}>{t("deploy.cameraNote")}</p>
+          </details>
+        )}
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
         {choices.length > 1 && compare && pick && (
           <label className="field deploy-model">

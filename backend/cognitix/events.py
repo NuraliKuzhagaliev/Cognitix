@@ -139,6 +139,12 @@ class ZoneEventMachine:
         self._recent.append((t, p))
         return ZoneEvent(track_id=track_id, object_class=object_class, frame=frame, t=t, anchor=p)
 
+    def forget_except(self, live: set[str]) -> None:
+        """Drop the state of tracks the tracker no longer follows: on an endless stream it would otherwise grow with
+        every object that ever passed. A dropped track that comes back starts over, like a new track."""
+        for track_id in [k for k in self._states if k not in live]:
+            del self._states[track_id]
+
     def _duplicate(self, t: float, p: Point) -> bool:
         self._recent = [(rt, rp) for rt, rp in self._recent if t - rt < self.rule.cooldown_s]
         r = self.rule.dedupe_radius

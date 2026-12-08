@@ -266,6 +266,37 @@ class Classifier:
     detect = predict  # benchmark() measures any model through .detect(frame)
 
 
+class StateSmoother:
+    """A classifier's state over time: a new state counts only after `confirm` samples in a row, so a single misread
+    frame does not flip it. Keeps O(1) state, so it runs on an endless stream."""
+
+    def __init__(self, confirm: int = 3) -> None:
+        if confirm < 1:
+            raise ValueError("confirm >= 1 is required")
+        self.confirm = confirm
+        self.state: str | None = None
+        self._pending: tuple[str, int] | None = None  # candidate class and its first sample's frame
+        self._run = 0
+
+    def update(self, cls: str, frame: int) -> tuple[str | None, str, int] | None:
+        """Feed one sample; returns (previous state, new state, frame it started) when the state changes. The first
+        sample sets the state and returns (None, cls, frame)."""
+        if self.state is None:
+            self.state = cls
+            return None, cls, frame
+        if cls == self.state:
+            self._pending, self._run = None, 0
+            return None
+        if self._pending is None or self._pending[0] != cls:
+            self._pending, self._run = (cls, frame), 0
+        self._run += 1
+        if self._run < self.confirm:
+            return None
+        before, at = self.state, self._pending[1]
+        self.state, self._pending, self._run = cls, None, 0
+        return before, cls, at
+
+
 def run_classifier_video(
     onnx_path: str | Path,
     classes: list[str],
@@ -281,15 +312,13 @@ def run_classifier_video(
     """State timeline of a video: `per_second` samples per second; a new state counts only after `confirm` samples in
     a row (a single misread frame does not flip it). Returns segments and the moments the state changed."""
     model = Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon)
+    smoother = StateSmoother(confirm)
     cap = _open_video(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     step = max(1, int(round(fps / per_second)))
     segments: list[dict[str, Any]] = []
     changes: list[dict[str, Any]] = []
     latencies: list[float] = []
-    state: str | None = None
-    pending: tuple[str, int, float] | None = None  # candidate class, its first frame, its confidence
-    run = 0
     frame_idx = 0
     try:
         while max_frames is None or frame_idx < max_frames:
@@ -302,22 +331,15 @@ def run_classifier_video(
                     start = time.perf_counter()
                     pred = model.predict(frame)
                     latencies.append((time.perf_counter() - start) * 1000.0)
-                    cls = pred["cls"]
-                    if state is None:
-                        state = cls
-                        segments.append({"cls": cls, "start_frame": frame_idx, "start_t": 0.0})
-                    elif cls == state:
-                        pending, run = None, 0
-                    else:
-                        if pending is None or pending[0] != cls:
-                            pending, run = (cls, frame_idx, pred["conf"]), 0
-                        run += 1
-                        if run >= confirm:
-                            at = pending[1]
+                    change = smoother.update(pred["cls"], frame_idx)
+                    if change is not None:
+                        before, cls, at = change
+                        if before is None:
+                            segments.append({"cls": cls, "start_frame": at, "start_t": 0.0})
+                        else:
                             segments[-1]["end_t"] = round(at / fps, 3)
-                            changes.append({"frame": at, "t": round(at / fps, 3), "from": state, "to": cls})
+                            changes.append({"frame": at, "t": round(at / fps, 3), "from": before, "to": cls})
                             segments.append({"cls": cls, "start_frame": at, "start_t": round(at / fps, 3)})
-                            state, pending, run = cls, None, 0
             frame_idx += 1
     finally:
         cap.release()
@@ -397,7 +419,8 @@ class Segmenter:
         if isinstance(n_out, int) and n_out != len(self.classes) + 1:
             raise ValueError(f"the model outputs {n_out} channels, expected {len(self.classes) + 1} "
                              "(background + classes)")
-        self._zone_cache: tuple[tuple[int, int], np.ndarray] | None = None
+        # Zone masks per frame size; several cameras may share this model from their own threads.
+        self._zone_cache: dict[tuple[int, int], np.ndarray] = {}
 
     def label_map(self, frame_bgr: np.ndarray) -> np.ndarray:
         """Class index per pixel (0 = background) of the unpadded image at the model's scale, specks removed."""
@@ -423,13 +446,17 @@ class Segmenter:
     def _zone_mask(self, shape: tuple[int, int]) -> np.ndarray | None:
         if self.polygon is None:
             return None
-        if self._zone_cache is None or self._zone_cache[0] != shape:
+        cached = self._zone_cache.get(shape)
+        if cached is None:
             h, w = shape
             pts = np.array([[x * w, y * h] for x, y in self.polygon], np.float32).round().astype(np.int32)
             mask = np.zeros(shape, np.uint8)
             cv2.fillPoly(mask, [pts], 1)
-            self._zone_cache = (shape, mask.astype(bool))
-        return self._zone_cache[1]
+            cached = mask.astype(bool)
+            if len(self._zone_cache) >= 8:  # a handful of camera resolutions at most; never grows without bound
+                self._zone_cache = {}
+            self._zone_cache[shape] = cached
+        return cached
 
     def predict(self, frame_bgr: np.ndarray) -> dict[str, Any]:
         labels = self.label_map(frame_bgr)
@@ -509,6 +536,35 @@ def run_segmenter_images(onnx_path: str | Path, classes: list[str], images: list
             "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
 
 
+class AreaHysteresis:
+    """When a segmented class is present: once its area reaches `min_area` for `confirm` samples in a row, cleared
+    after `confirm` samples below it, so one misread frame neither raises nor clears an alarm. O(classes) state."""
+
+    def __init__(self, classes: list[str], *, min_area: float = 0.01, confirm: int = 3) -> None:
+        if confirm < 1 or not 0 < min_area <= 1:
+            raise ValueError("confirm >= 1 and 0 < min_area <= 1 are required")
+        self.min_area, self.confirm = min_area, confirm
+        self.present = {c: False for c in classes}
+        self._run = {c: 0 for c in classes}
+        self._pending: dict[str, tuple[int, float]] = {}  # first frame and area of a change not yet confirmed
+
+    def update(self, area: dict[str, float], frame: int) -> list[tuple[str, str, int, float]]:
+        """Feed one sample's area per class; returns (class, "appeared" | "cleared", frame it started, its area)."""
+        out: list[tuple[str, str, int, float]] = []
+        for c in self.present:
+            if (area[c] >= self.min_area) == self.present[c]:
+                self._run[c] = 0
+                continue
+            if self._run[c] == 0:
+                self._pending[c] = (frame, area[c])
+            self._run[c] += 1
+            if self._run[c] >= self.confirm:
+                at, at_area = self._pending.pop(c)
+                self.present[c], self._run[c] = not self.present[c], 0
+                out.append((c, "appeared" if self.present[c] else "cleared", at, at_area))
+        return out
+
+
 def run_segmenter_video(
     onnx_path: str | Path,
     classes: list[str],
@@ -526,8 +582,9 @@ def run_segmenter_video(
     without one). A class counts as present once its area reaches `min_area` for `confirm` samples in a row and as
     cleared after `confirm` samples below it, so one misread frame neither raises nor clears an alarm. Returns the
     timeline, the appeared/cleared events, the peak area and the seconds present per class."""
-    if confirm < 1 or per_second <= 0 or not 0 < min_area <= 1:
-        raise ValueError("confirm >= 1, per_second > 0 and 0 < min_area <= 1 are required")
+    if per_second <= 0:
+        raise ValueError("per_second > 0 is required")
+    hysteresis = AreaHysteresis(classes, min_area=min_area, confirm=confirm)  # validates the thresholds first
     model = Segmenter(onnx_path, classes, imgsz=imgsz, polygon=polygon, min_part=min_part)
     key = "zone_area" if model.polygon else "area"
     cap = _open_video(video_path)
@@ -536,9 +593,6 @@ def run_segmenter_video(
     timeline: list[dict[str, Any]] = []
     events: list[dict[str, Any]] = []
     latencies: list[float] = []
-    present = {c: False for c in classes}
-    run = {c: 0 for c in classes}
-    pending: dict[str, tuple[int, float]] = {}  # first frame and area of a change not yet confirmed
     since: dict[str, float] = {}
     seconds = {c: 0.0 for c in classes}
     peak: dict[str, dict[str, Any]] = {c: {"area": 0.0, "t": None} for c in classes}
@@ -558,22 +612,13 @@ def run_segmenter_video(
                     for c in classes:
                         if a[c] > peak[c]["area"]:
                             peak[c] = {"area": a[c], "t": t}
-                        if (a[c] >= min_area) == present[c]:
-                            run[c] = 0
-                            continue
-                        if run[c] == 0:
-                            pending[c] = (frame_idx, a[c])
-                        run[c] += 1
-                        if run[c] >= confirm:
-                            at, at_area = pending.pop(c)
-                            ta = round(at / fps, 3)
-                            present[c], run[c] = not present[c], 0
-                            events.append({"type": "appeared" if present[c] else "cleared", "cls": c,
-                                           "frame": at, "t": ta, "area": at_area})
-                            if present[c]:
-                                since[c] = ta
-                            else:
-                                seconds[c] += ta - since.pop(c)
+                    for c, kind, at, at_area in hysteresis.update(a, frame_idx):
+                        ta = round(at / fps, 3)
+                        events.append({"type": kind, "cls": c, "frame": at, "t": ta, "area": at_area})
+                        if kind == "appeared":
+                            since[c] = ta
+                        else:
+                            seconds[c] += ta - since.pop(c)
             frame_idx += 1
     finally:
         cap.release()
@@ -654,6 +699,10 @@ class IouTracker:
                 assigned[di] = self._new_track(det).id
             out.append({**det, "track_id": assigned[di]})
         return out
+
+    def live_ids(self) -> set[str]:
+        """Ids of the tracks still followed (seen within max_age frames)."""
+        return {t.id for t in self._tracks}
 
     def _new_track(self, det: dict[str, Any]) -> _Track:
         track = _Track(id=f"t{self._next_id}", cls=det["cls"], box=list(det["box"]))

@@ -14,6 +14,7 @@ from .runtime import MIN_ZONE_AREA, polygon_area, rule_from_dict, zone_from_dict
 _ML_DIR = Path(__file__).resolve().parent
 _RUNTIME_SRC = _ML_DIR / "runtime.py"
 _EVENTS_SRC = _ML_DIR.parent / "events.py"
+_STREAM_SRC = _ML_DIR / "stream.py"
 
 RUNTIME_REQUIREMENTS = "numpy>=1.26\nopencv-python-headless>=4.8\nonnxruntime>=1.17\n"
 
@@ -60,9 +61,10 @@ SEG_POSTPROCESSING = {
 }
 SEG_INFERENCE = {"per_second": 2.0, "min_area": 0.01, "confirm": 3, "min_part": 0.0005}
 
-RUN_PY = '''"""Offline CPU runner: detector -> tracker -> zone-entry events on a video, or detections on a folder of images.
+RUN_PY = '''"""CPU runner of the package: on live cameras, on a video file, or on a folder of images.
 
-Usage: python run.py --video in.mp4 [--out events.json] [--max-frames N]
+Usage: python run.py --stream rtsp://user:pass@192.168.1.10/stream1 [--stream gate=1] [--events events.jsonl]
+       python run.py --video in.mp4 [--out events.json] [--max-frames N]
        python run.py --images photos/ [--out detections.json]
 """
 
@@ -70,23 +72,101 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import signal
 import sys
+import threading
 from pathlib import Path
 
+os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")  # no OpenCV warning per reconnect attempt; errors still show
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from cognitix_runtime.runtime import run_package_dir  # noqa: E402
 
 
+def run_cameras(args: argparse.Namespace) -> int:
+    from cognitix_runtime.stream import parse_source, run_streams
+
+    try:
+        specs = [parse_source(s, i) for i, s in enumerate(args.stream)]
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    stop = threading.Event()
+
+    def on_signal(*_: object) -> None:
+        if stop.is_set():  # a second Ctrl+C: leave now, even if a camera is stuck connecting
+            os._exit(130)
+        print("stopping (Ctrl+C again to quit at once)", file=sys.stderr, flush=True)
+        stop.set()
+
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):  # SIGBREAK: Ctrl+Break and closing the console on Windows
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), on_signal)
+    events_file = open(args.events, "a", encoding="utf-8") if args.events else None
+    stats_file = open(args.stats, "a", encoding="utf-8") if args.stats else None
+
+    def on_event(ev: dict) -> None:
+        detail = {k: v for k, v in ev.items() if k not in ("camera", "time", "t", "sample", "type")}
+        print(f"{ev['time']}  {ev['camera']:<10} {ev['type']:<10} {json.dumps(detail)}", flush=True)
+        if events_file:
+            events_file.write(json.dumps(ev) + "\\n")
+            events_file.flush()
+
+    def on_stats(st: dict) -> None:
+        cams = "; ".join(f"{c['camera']} {c['status']} {c['fps']} FPS {c['mean_ms']} ms, dropped {c['dropped']}, "
+                         f"reconnects {c['reconnects']}, events {c['events']}" for c in st["cameras"])
+        print(f"{st['time']}  up {st['uptime_s']:.0f} s, memory {st['rss_mb']} MB  |  {cams}", flush=True)
+        if stats_file:
+            stats_file.write(json.dumps(st) + "\\n")
+            stats_file.flush()
+
+    print("cameras: " + ", ".join(f"{s.name} = {s.shown}" for s in specs) + "  (Ctrl+C stops)", flush=True)
+    try:
+        result = run_streams(HERE, specs, duration_s=args.duration, max_fps=args.max_fps,
+                             stats_every_s=args.stats_every, on_event=on_event, on_stats=on_stats, stop=stop,
+                             source_options={"decode_threads": args.decode_threads})
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        for f in (events_file, stats_file):
+            if f:
+                f.close()
+    for c in result["cameras"]:
+        print(f"{c['camera']}: {c['samples']} frames processed, {c['events']} event(s), {c['dropped']} dropped, "
+              f"{c['reconnects']} reconnect(s), {c['errors']} error(s)")
+        if c["last_error"]:
+            print(f"  last error: {c['last_error']}")
+    print(f"ran {result['uptime_s']:.0f} s; memory {result['rss_start_mb']} -> {result['rss_end_mb']} MB "
+          f"(peak {result['rss_peak_mb']})")
+    if not any(c["samples"] for c in result["cameras"]):
+        print("error: no camera delivered a frame", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the Cognitix model package on a video or images (CPU).")
+    parser = argparse.ArgumentParser(description="Run the Cognitix model package on cameras, a video or images (CPU).")
     src = parser.add_mutually_exclusive_group(required=True)
+    src.add_argument("--stream", action="append",
+                     help="camera: rtsp:// or http:// URL, or a USB camera number (0 = first); name=SOURCE names it; "
+                          "repeat for several cameras")
     src.add_argument("--video", help="input video file")
     src.add_argument("--images", help="folder with .jpg / .png images (detection only)")
-    parser.add_argument("--out", help="write the full result as JSON to this file")
-    parser.add_argument("--max-frames", type=int, default=None, help="stop after N frames")
+    parser.add_argument("--out", help="write the full result as JSON to this file (--video, --images)")
+    parser.add_argument("--max-frames", type=int, default=None, help="stop after N frames (--video)")
+    parser.add_argument("--events", help="append every camera event to this file, one JSON per line (--stream)")
+    parser.add_argument("--stats", help="append the periodic stats to this file, one JSON per line (--stream)")
+    parser.add_argument("--duration", type=float, default=None, help="stop after N seconds (--stream)")
+    parser.add_argument("--max-fps", type=float, default=None, help="process at most N frames per second per camera")
+    parser.add_argument("--stats-every", type=float, default=60.0, help="print stats every N seconds (default 60)")
+    parser.add_argument("--decode-threads", type=int, default=2,
+                        help="video decoding threads per network camera (default 2; 0 = one per CPU core)")
     args = parser.parse_args()
+    if args.stream:
+        return run_cameras(args)
 
     if args.images:
         if not Path(args.images).is_dir():
@@ -155,15 +235,19 @@ Contents
   model.onnx                 detector ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 zone polygon (normalised 0..1) and zone-entry rule parameters
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV) and the event rule engine
-  run.py                     offline runner
+  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV), the event rule engine and the camera reader
+  run.py                     runner
 
 Run (Python 3.10+, CPU only)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out events.json      (zone-entry events; video projects)
   python run.py --images photos/ --out detections.json (detections per image)
+  python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
+      (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
+       reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
 
 The runner prints every zone-entry event and the measured per-frame latency on this machine.
+On cameras an event is a JSON line with the camera name, UTC time, track and anchor point.
 """
 
 
@@ -173,13 +257,16 @@ Contents
   model.onnx                 image classifier ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 the classified area of the frame (normalised 0..1) and the video smoothing
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV)
-  run.py                     offline runner
+  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV) and the camera reader
+  run.py                     runner
 
 Run (Python 3.10+, CPU only)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out states.json      (state timeline: every change and time per state)
   python run.py --images photos/ --out classes.json   (one class per image)
+  python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
+      (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
+       reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
 """
 
 
@@ -189,13 +276,16 @@ Contents
   model.onnx                 semantic segmentation, U-Net ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 the zone the area is measured in (if any) and the video thresholds
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV)
-  run.py                     offline runner
+  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV) and the camera reader
+  run.py                     runner
 
 Run (Python 3.10+, CPU only)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out area.json        (area timeline: when a class appeared and cleared, peak area)
   python run.py --images photos/ --out area.json      (area per class and outlined regions per image)
+  python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
+      (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
+       reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
 
 Area is a share of the frame (or of the zone), not square metres: the package has no camera calibration.
 """
@@ -290,6 +380,7 @@ def build_package(
         "cognitix_runtime/__init__.py": '"""Cognitix edge runtime."""\n',
         "cognitix_runtime/runtime.py": _RUNTIME_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/events.py": _EVENTS_SRC.read_text(encoding="utf-8"),
+        "cognitix_runtime/stream.py": _STREAM_SRC.read_text(encoding="utf-8"),
     }
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)
