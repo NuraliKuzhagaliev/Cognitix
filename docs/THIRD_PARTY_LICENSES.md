@@ -13,7 +13,7 @@ client, go through the "Action before sale" column.**
 | MobileCLIP2-B text encoder (`mobileclip2_b.ts`) | turns detector words into embeddings | Apple sample-code licence (apple/ml-mobileclip) — check terms | read the licence before sale; replaceable by a CLIP encoder |
 | `clip` (ultralytics/CLIP fork), `ftfy`, `regex` | text tokenizer for YOLOE | MIT / Apache-2.0 / Apache-2.0 | none |
 | `torch`, `torchvision` | training backend | BSD-3-Clause (code); torchvision weights may carry dataset terms; the CUDA builds bundle NVIDIA CUDA libraries under NVIDIA's licence | check the terms of each pretrained weight file used; the Docker image and edge package ship no CUDA (CPU wheels / onnxruntime), the CUDA build is a local install only |
-| ResNet18 ImageNet weights (`torchvision` `ResNet18_Weights.IMAGENET1K_V1`, downloaded from download.pytorch.org on first classification training) | base weights for frame classification | torchvision code is BSD-3-Clause; torchvision states that pretrained weights may carry the training dataset's terms, and ImageNet's terms of access are for non-commercial research | before sale: get legal advice on fine-tuned ImageNet weights **or** start from weights with commercial terms (or from scratch) |
+| ResNet18 ImageNet weights (`torchvision` `ResNet18_Weights.IMAGENET1K_V1`, downloaded from download.pytorch.org on first classification or segmentation training) | base weights for frame classification and the encoder of the segmentation U-Net (`ml/segment.py`, our own code) | torchvision code is BSD-3-Clause; torchvision states that pretrained weights may carry the training dataset's terms, and ImageNet's terms of access are for non-commercial research | before sale: get legal advice on fine-tuned ImageNet weights **or** start from weights with commercial terms (or from scratch) |
 | `onnx` | model export | Apache-2.0 | none |
 | `onnxruntime` | edge runtime (shipped in the package) | MIT | keep the notice in the package |
 | `opencv-python-headless` | video, tracking | Apache-2.0 (OpenCV), MIT (wheel packaging) | none |
@@ -26,5 +26,16 @@ client, go through the "Action before sale" column.**
 | Manrope, JetBrains Mono (`@fontsource`) | fonts | SIL OFL-1.1 | none |
 
 Planned (roadmap stages 1–2), add a row when the dependency lands: SAM 3 (weights under Meta's SAM License),
-Grounding DINO / OWLv2 (Apache-2.0), `segmentation_models_pytorch` (MIT),
-`timm` (Apache-2.0 code, per-model weight terms).
+Grounding DINO / OWLv2 (Apache-2.0), `timm` (Apache-2.0 code, per-model weight terms).
+`segmentation_models_pytorch` (MIT) was considered for the U-Net and not taken: it pulls in `timm` and
+`huggingface_hub` and downloads its encoder weights from the Hugging Face Hub, while our ~150-line U-Net reuses the
+torchvision ResNet18 weights already in use.
+
+## Datasets used for examples and measurements
+
+Downloaded by hand into `data/external/` (gitignored); nothing of them is committed or shipped in a package.
+Listed from the segmentation example on; the datasets of earlier measurements are named in the README.
+
+| Dataset | Used for | Licence | Attribution |
+|---|---|---|---|
+| "Spill det" v2 by Rahul, Roboflow Universe, https://universe.roboflow.com/rahul-mlibg/spill-det-ygyq1 (1667 images, COCO Segmentation export) | the "spill on the floor" segmentation example | CC BY 4.0 | credit the author and link the dataset when its images, the model trained on it or results from it are shown or shared |

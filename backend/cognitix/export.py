@@ -53,15 +53,17 @@ def build_dataset(
     frames: list[dict],
     objects_by_frame: dict[str, list[dict]],
     cuts: list[float] | None = None,
+    task: str = "detection",
 ) -> dict:
-    """frames: verified frames only (dict with id, frame_no, t, path, width, height)."""
+    """frames: verified frames only (dict with id, frame_no, t, path, width, height). task "segmentation" marks the
+    version for U-Net training, which reads images/<split> with the class-index PNGs in masks/<split>."""
     if out_dir.exists():
         shutil.rmtree(out_dir)
     split = split_by_time(frames, cuts=cuts)
     cls_index = {c: i for i, c in enumerate(classes)}
     coco = {"images": [], "annotations": [], "categories": [{"id": i, "name": c} for i, c in enumerate(classes)]}
     provenance = []
-    counts = {"train": 0, "val": 0, "boxes": 0, "masks": 0, "masks_rle": 0, "mask_images": 0, "empty_frames": 0,
+    counts = {"task": task, "train": 0, "val": 0, "boxes": 0, "masks": 0, "masks_rle": 0, "mask_images": 0, "empty_frames": 0,
               "corrected": 0, "added": 0, "rejected": 0}
     ann_id = 1
     semantic: list[tuple[Path, int, int, list[tuple[int, list]]] | None] = []  # per image, None = not fully masked
@@ -77,6 +79,7 @@ def build_dataset(
              "frame_no": fr["frame_no"], "t": fr["t"]}
         )
         lines = []
+        w, h = fr["width"], fr["height"]
         painted: list[tuple[int, list]] | None = []
         for ob in objects_by_frame.get(fr["id"], []):
             if ob["state"] == "rejected":
@@ -94,7 +97,6 @@ def build_dataset(
             counts["added"] += ob["state"] == "added"
             lines.append(yolo_line(cls_index[ob["cls"]], ob["box"]))
             x1, y1, x2, y2 = ob["box"]
-            w, h = fr["width"], fr["height"]
             ann = {"id": ann_id, "image_id": img_id, "category_id": cls_index[ob["cls"]],
                    "bbox": [x1 * w, y1 * h, (x2 - x1) * w, (y2 - y1) * h], "area": (x2 - x1) * w * (y2 - y1) * h,
                    "iscrowd": 0}
@@ -120,7 +122,9 @@ def build_dataset(
         (out_dir / "labels" / part / name.replace(".jpg", ".txt")).write_text("\n".join(lines), encoding="utf-8")
 
     if counts["masks"]:
-        counts["mask_images"] = _write_semantic_masks(out_dir, semantic)
+        per_split = _write_semantic_masks(out_dir, semantic)
+        counts["mask_images"] = sum(per_split.values())
+        counts["mask_images_train"], counts["mask_images_val"] = per_split.get("train", 0), per_split.get("val", 0)
     if not all(re.fullmatch(r"[a-z0-9_]{1,40}", c, re.ASCII) for c in classes):
         raise ValueError("unsafe class name")
     # JSON is valid YAML: a class name cannot inject extra YAML keys.
@@ -132,6 +136,7 @@ def build_dataset(
     (out_dir / "annotations.coco.json").write_text(json.dumps(coco, ensure_ascii=False, indent=1), encoding="utf-8")
     manifest = {
         "dataset_version": version,
+        "task": task,
         "project": {"id": project["id"], "name": project["name"], "prompt": project["prompt"]},
         "classes": classes,
         "split": f"by clip boundaries {cuts} (val = whole clips at the end)" if cuts else "contiguous time block (last 20% -> val)",
@@ -145,13 +150,14 @@ def build_dataset(
     return counts
 
 
-def _write_semantic_masks(out_dir: Path, semantic: list) -> int:
-    """Class-index PNGs for segmentation training (U-Net). Larger objects first, so a smaller one on top stays
-    visible where they overlap."""
+def _write_semantic_masks(out_dir: Path, semantic: list) -> dict[str, int]:
+    """Class-index PNGs for segmentation training (U-Net), counted per split. Larger objects first, so a smaller one
+    on top stays visible where they overlap. A reviewed frame without objects gets an all-background PNG: it teaches
+    the model what a clean floor looks like."""
     import cv2
     import numpy as np
 
-    written = 0
+    written: dict[str, int] = {}
     for item in semantic:
         if item is None:
             continue
@@ -161,7 +167,7 @@ def _write_semantic_masks(out_dir: Path, semantic: list) -> int:
             img[masks.rasterize(rings, h, w)] = value
         (out_dir / rel).parent.mkdir(parents=True, exist_ok=True)
         cv2.imwrite(str(out_dir / rel), img)
-        written += 1
+        written[rel.parts[1]] = written.get(rel.parts[1], 0) + 1
     return written
 
 

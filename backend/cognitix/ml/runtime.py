@@ -1,4 +1,5 @@
-"""CPU inference runtime: ONNX detector -> IoU tracker -> zone-entry events.
+"""CPU inference runtime: ONNX detector -> IoU tracker -> zone-entry events; image classifier -> state timeline;
+semantic segmenter -> area per class and its timeline.
 
 This module ships inside the edge package, so it may import only numpy, cv2,
 onnxruntime and the standard library (plus the sibling `events` module).
@@ -46,7 +47,7 @@ def letterbox(img: np.ndarray, imgsz: int) -> tuple[np.ndarray, Letterbox]:
     """Resize keeping aspect ratio and pad to imgsz x imgsz (Ultralytics convention)."""
     h, w = img.shape[:2]
     ratio = min(imgsz / h, imgsz / w)
-    new_w, new_h = int(round(w * ratio)), int(round(h * ratio))
+    new_w, new_h = max(1, int(round(w * ratio))), max(1, int(round(h * ratio)))
     dw, dh = (imgsz - new_w) / 2, (imgsz - new_h) / 2
     resized = cv2.resize(img, (new_w, new_h), interpolation=cv2.INTER_LINEAR) if (new_w, new_h) != (w, h) else img
     top, bottom = int(round(dh - 0.1)), int(round(dh + 0.1))
@@ -356,6 +357,245 @@ def run_classifier_images(onnx_path: str | Path, classes: list[str], images: lis
             "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
 
 
+MIN_ZONE_AREA = 0.001  # a zone must cover at least 0.1% of the frame: a share of a line means nothing
+
+
+def polygon_area(points: list[list[float]]) -> float:
+    """Area of a polygon in normalised coordinates (shoelace), as a share of the frame."""
+    n = len(points)
+    return abs(sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]
+                   for i in range(n))) / 2.0 if n >= 3 else 0.0
+
+
+SEG_MIN_PART = 0.0005  # a predicted patch under this share of the frame is noise, not a spill
+SEG_MAX_POINTS = 64  # outline points per region in the results (drawing only; the area is counted on pixels)
+SEG_MAX_REGIONS = 50  # regions listed per frame, largest first
+
+
+class Segmenter:
+    """ONNX Runtime (CPU) semantic segmenter: letterboxed to imgsz x imgsz, RGB, ImageNet-normalised; the model outputs
+    per-pixel class probabilities with background in channel 0. Patches under `min_part` of the frame are dropped as
+    noise. Area is the share of the frame (and of the zone `polygon`, when there is one) each class covers, counted on
+    the model's label map of the unpadded image: a share does not depend on the resolution it is counted at."""
+
+    def __init__(self, onnx_path: str | Path, classes: list[str], imgsz: int = 512,
+                 polygon: list[list[float]] | None = None, min_part: float = SEG_MIN_PART) -> None:
+        path = Path(onnx_path)
+        if not path.is_file():
+            raise FileNotFoundError(f"ONNX model not found: {path}")
+        if not classes:
+            raise ValueError("a segmenter needs at least 1 class")
+        self.classes = list(classes)
+        self.imgsz = imgsz
+        self.polygon = [[float(x), float(y)] for x, y in polygon] if polygon and len(polygon) >= 3 else None
+        if self.polygon is not None and polygon_area(self.polygon) < MIN_ZONE_AREA:
+            raise ValueError("the zone is too small or flat to measure an area in")
+        self.min_part = float(min_part)
+        self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
+        self.input_name = self.session.get_inputs()[0].name
+        n_out = self.session.get_outputs()[0].shape[1]
+        if isinstance(n_out, int) and n_out != len(self.classes) + 1:
+            raise ValueError(f"the model outputs {n_out} channels, expected {len(self.classes) + 1} "
+                             "(background + classes)")
+        self._zone_cache: tuple[tuple[int, int], np.ndarray] | None = None
+
+    def label_map(self, frame_bgr: np.ndarray) -> np.ndarray:
+        """Class index per pixel (0 = background) of the unpadded image at the model's scale, specks removed."""
+        padded, lb = letterbox(frame_bgr, self.imgsz)
+        rgb = cv2.cvtColor(padded, cv2.COLOR_BGR2RGB).astype(np.float32) / 255.0
+        x = np.ascontiguousarray(((rgb - CLS_MEAN) / CLS_STD).transpose(2, 0, 1)[None])
+        probs = self.session.run(None, {self.input_name: x})[0][0]
+        labels = probs.argmax(0).astype(np.uint8)
+        nw = max(1, int(round(lb.orig_w * lb.ratio)))
+        nh = max(1, int(round(lb.orig_h * lb.ratio)))
+        top, left = int(lb.pad_y), int(lb.pad_x)
+        labels = np.ascontiguousarray(labels[top:top + nh, left:left + nw])
+        min_px = self.min_part * labels.size
+        for k in np.unique(labels):
+            if k == 0:
+                continue
+            _, cc, stats, _ = cv2.connectedComponentsWithStats((labels == k).astype(np.uint8), connectivity=8)
+            small = np.flatnonzero(stats[1:, cv2.CC_STAT_AREA] < min_px) + 1
+            if small.size:
+                labels[np.isin(cc, small) & (labels == k)] = 0
+        return labels
+
+    def _zone_mask(self, shape: tuple[int, int]) -> np.ndarray | None:
+        if self.polygon is None:
+            return None
+        if self._zone_cache is None or self._zone_cache[0] != shape:
+            h, w = shape
+            pts = np.array([[x * w, y * h] for x, y in self.polygon], np.float32).round().astype(np.int32)
+            mask = np.zeros(shape, np.uint8)
+            cv2.fillPoly(mask, [pts], 1)
+            self._zone_cache = (shape, mask.astype(bool))
+        return self._zone_cache[1]
+
+    def predict(self, frame_bgr: np.ndarray) -> dict[str, Any]:
+        labels = self.label_map(frame_bgr)
+        h, w = labels.shape
+        zone = self._zone_mask((h, w))
+        zone_px = int(zone.sum()) if zone is not None else 0
+        area: dict[str, float] = {}
+        zone_area: dict[str, float] = {}
+        regions: list[dict[str, Any]] = []
+        for k, cls in enumerate(self.classes, start=1):
+            m = labels == k
+            px = int(m.sum())
+            area[cls] = round(px / labels.size, 5)
+            if zone is not None:
+                zone_area[cls] = round(int((m & zone).sum()) / zone_px, 5) if zone_px else 0.0
+            if px:
+                regions.extend(_regions(m, cls))
+        regions.sort(key=lambda r: -r["area"])
+        out: dict[str, Any] = {"area": area, "regions": regions[:SEG_MAX_REGIONS]}
+        if zone is not None:
+            out["zone_area"] = zone_area
+        return out
+
+    detect = predict  # benchmark() measures any model through .detect(frame)
+
+
+def _regions(mask: np.ndarray, cls: str) -> list[dict[str, Any]]:
+    """Connected patches of one class: area share, normalised box and a simplified outer outline for drawing."""
+    h, w = mask.shape
+    m8 = mask.astype(np.uint8)
+    _, cc, stats, _ = cv2.connectedComponentsWithStats(m8, connectivity=8)
+    contours, _ = cv2.findContours(m8, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    out = []
+    for cnt in contours:
+        x0, y0 = cnt[0][0]
+        i = int(cc[y0, x0])
+        if i == 0:
+            continue
+        x, y, bw, bh, a = (int(v) for v in stats[i])
+        eps = 0.002 * cv2.arcLength(cnt, True)
+        poly = cnt
+        while len(poly) > SEG_MAX_POINTS:
+            poly = cv2.approxPolyDP(cnt, eps, True)
+            eps *= 2
+        out.append({
+            "cls": cls,
+            "area": round(a / mask.size, 5),
+            "box": [round(x / w, 4), round(y / h, 4), round((x + bw) / w, 4), round((y + bh) / h, 4)],
+            "outline": [[round(float(px) / w, 4), round(float(py) / h, 4)] for px, py in poly.reshape(-1, 2)],
+        })
+    return out
+
+
+def run_segmenter_images(onnx_path: str | Path, classes: list[str], images: list[Path], *, imgsz: int = 512,
+                         polygon: list[list[float]] | None = None, min_part: float = SEG_MIN_PART) -> dict[str, Any]:
+    """Area per class on every image; `counts` is the number of images where the class was found at all."""
+    model = Segmenter(onnx_path, classes, imgsz=imgsz, polygon=polygon, min_part=min_part)
+    results, latencies = [], []
+    counts = {c: 0 for c in classes}
+    totals = {c: 0.0 for c in classes}
+    for p in images:
+        img = cv2.imread(str(p), cv2.IMREAD_COLOR)
+        if img is None:
+            continue
+        start = time.perf_counter()
+        pred = model.predict(img)
+        latencies.append((time.perf_counter() - start) * 1000.0)
+        for c in classes:
+            if pred["area"][c] > 0:
+                counts[c] += 1
+            totals[c] += pred["area"][c]
+        results.append({"image": p.name, **pred})
+    n = len(results)
+    return {"task": "segmentation", "images": n, "counts": counts,
+            "mean_area": {c: round(v / n, 5) if n else 0.0 for c, v in totals.items()},
+            "results": results,
+            "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
+
+
+def run_segmenter_video(
+    onnx_path: str | Path,
+    classes: list[str],
+    video_path: str | Path,
+    *,
+    polygon: list[list[float]] | None = None,
+    imgsz: int = 512,
+    per_second: float = 2.0,
+    min_area: float = 0.01,
+    confirm: int = 3,
+    min_part: float = SEG_MIN_PART,
+    max_frames: int | None = None,
+) -> dict[str, Any]:
+    """Area timeline of a video, `per_second` samples per second. The area is the share of the zone (of the frame
+    without one). A class counts as present once its area reaches `min_area` for `confirm` samples in a row and as
+    cleared after `confirm` samples below it, so one misread frame neither raises nor clears an alarm. Returns the
+    timeline, the appeared/cleared events, the peak area and the seconds present per class."""
+    if confirm < 1 or per_second <= 0 or not 0 < min_area <= 1:
+        raise ValueError("confirm >= 1, per_second > 0 and 0 < min_area <= 1 are required")
+    model = Segmenter(onnx_path, classes, imgsz=imgsz, polygon=polygon, min_part=min_part)
+    key = "zone_area" if model.polygon else "area"
+    cap = _open_video(video_path)
+    fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    step = max(1, int(round(fps / per_second)))
+    timeline: list[dict[str, Any]] = []
+    events: list[dict[str, Any]] = []
+    latencies: list[float] = []
+    present = {c: False for c in classes}
+    run = {c: 0 for c in classes}
+    pending: dict[str, tuple[int, float]] = {}  # first frame and area of a change not yet confirmed
+    since: dict[str, float] = {}
+    seconds = {c: 0.0 for c in classes}
+    peak: dict[str, dict[str, Any]] = {c: {"area": 0.0, "t": None} for c in classes}
+    frame_idx = 0
+    try:
+        while max_frames is None or frame_idx < max_frames:
+            if not cap.grab():
+                break
+            if frame_idx % step == 0:
+                ok, frame = cap.retrieve()
+                if ok and frame is not None:
+                    start = time.perf_counter()
+                    a = model.predict(frame)[key]
+                    latencies.append((time.perf_counter() - start) * 1000.0)
+                    t = round(frame_idx / fps, 3)
+                    timeline.append({"t": t, "area": a})
+                    for c in classes:
+                        if a[c] > peak[c]["area"]:
+                            peak[c] = {"area": a[c], "t": t}
+                        if (a[c] >= min_area) == present[c]:
+                            run[c] = 0
+                            continue
+                        if run[c] == 0:
+                            pending[c] = (frame_idx, a[c])
+                        run[c] += 1
+                        if run[c] >= confirm:
+                            at, at_area = pending.pop(c)
+                            ta = round(at / fps, 3)
+                            present[c], run[c] = not present[c], 0
+                            events.append({"type": "appeared" if present[c] else "cleared", "cls": c,
+                                           "frame": at, "t": ta, "area": at_area})
+                            if present[c]:
+                                since[c] = ta
+                            else:
+                                seconds[c] += ta - since.pop(c)
+            frame_idx += 1
+    finally:
+        cap.release()
+    end = frame_idx / fps
+    for c, ta in since.items():
+        seconds[c] += end - ta
+    events.sort(key=lambda e: (e["t"], e["cls"]))
+    return {
+        "task": "segmentation",
+        "frames": frame_idx,
+        "video_fps": round(float(fps), 3),
+        "samples": len(latencies),
+        "measure": "zone" if model.polygon else "frame",
+        "min_area": min_area,
+        "timeline": timeline,
+        "events": events,
+        "peak_area": peak,
+        "seconds_present": {c: round(v, 3) for c, v in seconds.items()},
+        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+    }
+
+
 def box_iou(a: list[float], b: list[float]) -> float:
     ix1, iy1 = max(a[0], b[0]), max(a[1], b[1])
     ix2, iy2 = min(a[2], b[2]), min(a[3], b[3])
@@ -546,6 +786,16 @@ def run_package_dir(
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
     model = root / manifest.get("model_file", "model.onnx")
+    if rules.get("task") == "segmentation":
+        polygon = (rules.get("zone") or {}).get("points")
+        min_part = float(infer.get("min_part", SEG_MIN_PART))
+        if images_dir is not None:
+            return run_segmenter_images(model, manifest["classes"], list_images(images_dir),
+                                        imgsz=int(manifest["imgsz"]), polygon=polygon, min_part=min_part)
+        return run_segmenter_video(model, manifest["classes"], video_path, polygon=polygon,
+                                   imgsz=int(manifest["imgsz"]), per_second=float(infer.get("per_second", 2.0)),
+                                   min_area=float(infer.get("min_area", 0.01)), confirm=int(infer.get("confirm", 3)),
+                                   min_part=min_part, max_frames=max_frames)
     if rules.get("task") == "classification":
         region = rules.get("region")
         polygon = (rules.get("zone") or {}).get("points")  # greyed outside, as in training
@@ -627,9 +877,14 @@ def benchmark(
     polygon: list[list[float]] | None = None,
 ) -> dict[str, Any]:
     """Measure end-to-end per-frame latency (preprocess + inference + decode/NMS, all tiles included; for a
-    classifier crop + resize + inference) on CPU, on the first frames of a video or on a list of images."""
-    detector: Any = (Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon) if task == "classification"
-                     else Detector(onnx_path, classes, imgsz=imgsz, tiling=tiling))
+    classifier crop + resize + inference; for a segmenter letterbox + inference + label map and areas) on CPU, on the first frames of a video or on a list of images."""
+    detector: Any
+    if task == "classification":
+        detector = Classifier(onnx_path, classes, imgsz=imgsz, region=region, polygon=polygon)
+    elif task == "segmentation":
+        detector = Segmenter(onnx_path, classes, imgsz=imgsz, polygon=polygon)
+    else:
+        detector = Detector(onnx_path, classes, imgsz=imgsz, tiling=tiling)
     frames: list[np.ndarray] = []
     if images is not None:
         frames = _read_images(images, max_frames)

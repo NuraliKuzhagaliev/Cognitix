@@ -22,11 +22,12 @@ export interface SpecEvent {
   cooldown_s: number;
 }
 
-export type Task = "detection" | "classification";
+export type Task = "detection" | "classification" | "segmentation";
 
 export interface Spec {
   title: string;
-  /** detection: boxes around objects; classification: one class per frame (or per zone). */
+  /** detection: boxes around objects; classification: one class per frame (or per zone); segmentation: masks,
+   * the model outlines every pixel and the package measures area. */
   task?: Task;
   objects: SpecObject[];
   event: SpecEvent | null;
@@ -245,9 +246,15 @@ export interface Dataset {
   stats: {
     train: number;
     val: number;
-    /** Detection datasets. */
+    /** Detection and segmentation datasets. */
+    task?: Task;
     boxes?: number;
     empty_frames?: number;
+    /** Masks: annotations with a mask, and class-index PNGs (images where every box has a mask) per split. */
+    masks?: number;
+    mask_images?: number;
+    mask_images_train?: number;
+    mask_images_val?: number;
     /** Classification datasets: crops per class and split; frames without a class are left out. */
     images?: number;
     unlabeled?: number;
@@ -380,7 +387,7 @@ export interface ValueMetrics {
   review_seconds_per_frame: number | null;
 }
 
-export type PipelineStepId = "spec" | "video" | "zone" | "prelabel" | "label" | "review" | "dataset" | "events" | "train" | "package";
+export type PipelineStepId = "spec" | "video" | "zone" | "prelabel" | "label" | "review" | "masks" | "dataset" | "events" | "train" | "package";
 
 export interface PipelineStep {
   id: PipelineStepId;

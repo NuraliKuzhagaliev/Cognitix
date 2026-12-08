@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import posixpath
 import re
 import zipfile
 import xml.etree.ElementTree as ET
@@ -36,6 +37,10 @@ class ImportedImage:
     name: str  # path inside the archive (display only, never used as a file path)
     member: str  # zip member to read the bytes from
     boxes: list[tuple[str, list[float]]] = field(default_factory=list)  # (class name as in the dataset, xyxy 0..1)
+    # COCO only, parallel to `boxes`: (segmentation as in the file, COCO image width, height) or None for a box only
+    segs: list[tuple[object, int, int] | None] = field(default_factory=list)
+    # False for an image no COCO file names: it has no labels at all, so it must not count as a reviewed empty frame.
+    listed: bool = True
 
 
 @dataclass
@@ -126,7 +131,10 @@ def _parse_yolo(text: str, names: list[str]) -> list[tuple[str, list[float]]]:
     return boxes
 
 
-def _coco(zf: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> dict | None:
+def _coco(zf: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> list[tuple[PurePosixPath, dict]]:
+    """Every COCO annotation file in the archive with its folder: Roboflow writes one per split (train/, valid/,
+    test/), each naming its images relative to itself."""
+    docs = []
     for m in members:
         if PurePosixPath(m.filename).suffix.lower() != ".json":
             continue
@@ -135,8 +143,12 @@ def _coco(zf: zipfile.ZipFile, members: list[zipfile.ZipInfo]) -> dict | None:
         except (ValueError, UnicodeDecodeError):
             continue
         if isinstance(doc, dict) and {"images", "annotations", "categories"} <= doc.keys():
-            return doc
-    return None
+            docs.append((PurePosixPath(m.filename).parent, doc))
+    return docs
+
+
+def _norm(path: str) -> str:
+    return posixpath.normpath(path).lower()
 
 
 _XML_DECL = re.compile(rb"<!(DOCTYPE|ENTITY)", re.IGNORECASE)
@@ -213,10 +225,11 @@ def read_zip(path: Path) -> ImportPlan:
             raise ImportError_(f"The archive has {len(image_members)} images; the limit is {MAX_IMAGES} per project.")
 
         names = _yolo_names(zf, members)
-        coco = None if names else _coco(zf, members)
-        voc = None if names or coco else _voc(zf, members)
-        fmt = "yolo" if names else "coco" if coco else "voc" if voc else None
+        coco_docs = [] if names else _coco(zf, members)
+        voc = None if names or coco_docs else _voc(zf, members)
+        fmt = "yolo" if names else "coco" if coco_docs else "voc" if voc else None
         labels: dict[str, list[tuple[str, list[float]]]] = {}
+        segs: dict[str, list[tuple[object, int, int] | None]] = {}
         if fmt == "yolo":
             assert names is not None
             for m in members:
@@ -224,34 +237,66 @@ def read_zip(path: Path) -> ImportPlan:
                 if p.suffix.lower() == ".txt" and p.name not in ("classes.txt",):
                     labels[_label_key(p)] = _parse_yolo(_read(zf, m, 10 * 1024 * 1024).decode("utf-8", "replace"), names)
         elif fmt == "coco":
-            assert coco is not None
-            cats = {c["id"]: str(c["name"]) for c in coco["categories"] if isinstance(c, dict) and "id" in c}
-            names = list(cats.values())
-            size = {}
-            for im in coco["images"]:
-                if isinstance(im, dict) and "id" in im and "file_name" in im:
-                    size[im["id"]] = (PurePosixPath(str(im["file_name"])).name.lower(), im.get("width"), im.get("height"))
-            for a in coco["annotations"]:
-                if not isinstance(a, dict) or a.get("image_id") not in size or a.get("category_id") not in cats:
-                    continue
-                fname, w, h = size[a["image_id"]]
-                bx = a.get("bbox") or []
-                if len(bx) != 4 or not w or not h:
-                    continue
-                x, y, bw, bh = map(float, bx)
-                box = [max(0.0, x / w), max(0.0, y / h), min(1.0, (x + bw) / w), min(1.0, (y + bh) / h)]
-                if box[2] - box[0] > 0.002 and box[3] - box[1] > 0.002:
-                    labels.setdefault(fname, []).append((cats[a["category_id"]], [round(v, 5) for v in box]))
+            names = []
+            listed: set[str] = set()  # every image path the COCO files name, labelled or not
+            for folder, doc in coco_docs:
+                cats = {c["id"]: str(c["name"]) for c in doc["categories"] if isinstance(c, dict) and "id" in c}
+                names += [n for n in cats.values() if n not in names]
+                size = {}
+                for im in doc["images"]:
+                    if isinstance(im, dict) and "id" in im and "file_name" in im:
+                        size[im["id"]] = (_norm((folder / str(im["file_name"])).as_posix()), im.get("width"),
+                                          im.get("height"))
+                        listed.add(size[im["id"]][0])
+                for a in doc["annotations"]:
+                    if not isinstance(a, dict) or a.get("image_id") not in size or a.get("category_id") not in cats:
+                        continue
+                    key, w, h = size[a["image_id"]]
+                    bx = a.get("bbox") or []
+                    try:
+                        w, h = int(w), int(h)
+                    except (TypeError, ValueError):
+                        continue
+                    if len(bx) != 4 or w < 1 or h < 1:
+                        continue
+                    x, y, bw, bh = map(float, bx)
+                    box = [max(0.0, x / w), max(0.0, y / h), min(1.0, (x + bw) / w), min(1.0, (y + bh) / h)]
+                    if box[2] - box[0] > 0.002 and box[3] - box[1] > 0.002:
+                        labels.setdefault(key, []).append((cats[a["category_id"]], [round(v, 5) for v in box]))
+                        seg = a.get("segmentation")
+                        segs.setdefault(key, []).append((seg, w, h) if seg else None)
 
         elif fmt == "voc":
             assert voc is not None
             labels, names = voc
 
+        # File name -> its labelled path, for COCO files that name images without the folder they sit in. Not for a
+        # path another image of the archive has exactly, and None when two labelled folders share the name.
+        image_paths = {_norm(PurePosixPath(m.filename).as_posix()) for m in image_members}
+        name_count: dict[str, int] = {}
+        for ip in image_paths:
+            name_count[PurePosixPath(ip).name] = name_count.get(PurePosixPath(ip).name, 0) + 1
+        by_name: dict[str, str | None] = {}
+        for k in labels if fmt == "coco" else ():
+            n = PurePosixPath(k).name
+            if k in image_paths or name_count.get(n, 0) != 1:  # exact match, or two photos share the name: no guess
+                continue
+            by_name[n] = None if n in by_name else k
+        listed_names = {PurePosixPath(k).name for k in listed} if fmt == "coco" else set()
         images = []
         for m in image_members:
             p = PurePosixPath(m.filename)
-            key = _label_key(p) if fmt == "yolo" else p.stem.lower() if fmt == "voc" else p.name.lower()
-            images.append(ImportedImage(name=str(p), member=m.filename, boxes=labels.get(key, [])))
+            in_coco = True
+            if fmt == "coco":  # by path relative to the annotation file; by file name if the layout differs
+                key = _norm(p.as_posix())
+                key = key if key in listed else by_name.get(p.name.lower()) or key
+                in_coco = key in listed or (name_count.get(p.name.lower(), 0) == 1 and p.name.lower() in listed_names)
+            else:
+                key = _label_key(p) if fmt == "yolo" else p.stem.lower()
+            found = labels.get(key, [])
+            images.append(ImportedImage(name=str(p), member=m.filename, boxes=found,
+                                        segs=segs.get(key, []) if fmt == "coco" else [None] * len(found),
+                                        listed=in_coco))
     used = [n for n in (names or []) if any(c == n for im in images for c, _ in im.boxes)]
     return ImportPlan(images=_stable_order(images), label_format=fmt, class_names=used)
 

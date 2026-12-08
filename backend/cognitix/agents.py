@@ -46,9 +46,11 @@ class SpecQuestion(BaseModel):
 
 class ProjectSpec(BaseModel):
     title: str = Field(description="Short project title in the user's language")
-    task: Literal["detection", "classification"] = Field(
+    task: Literal["detection", "classification", "segmentation"] = Field(
         description="detection: find and box objects. classification: decide which ONE state the whole frame (or the "
-                    "drawn zone) is in, e.g. zone occupied / free, spill / no spill, door open / closed")
+                    "drawn zone) is in, e.g. zone occupied / free, spill / no spill, door open / closed. "
+                    "segmentation: outline amorphous regions pixel by pixel and measure how much of the frame (or "
+                    "zone) they cover, e.g. a spill or puddle on the floor, smoke, rust")
     objects: list[SpecObject]
     event: Optional[SpecEvent]
     expected_output: str = Field(description="What the user gets, in the user's language")
@@ -70,6 +72,9 @@ Rules:
   then objects are 2-6 mutually exclusive states (e.g. occupied, free) with clear descriptions, event=null, and if
   the state is about an area ask to draw it (answer_by_action=draw_zone): the classifier then looks only at that
   area. detector_prompts for states: a few words describing the state.
+- task=segmentation when the request is about the extent, size, area or outline of shapeless stuff (liquid spills,
+  puddles, smoke, rust, dirt) rather than counting things or a yes/no state: objects are the 1-3 kinds of stuff to
+  outline, event=null; ask to draw a zone only if the request names an area to measure in.
 - interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
   from outside to inside the zone; staying inside is not a new event).
 - detector_prompts: words a generic detector knows; add a broader everyday word when the class is specialised.

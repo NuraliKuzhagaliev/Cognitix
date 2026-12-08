@@ -1,7 +1,8 @@
 """One-click pipeline: run every automatic step in order and stop only where a human decision is needed.
 
 Steps reuse the stage jobs (label, track, train, package), so each stage screen still shows its own progress.
-Human gates: upload a video, draw the zone, approve the labeling cost, review the proposals.
+Human gates: upload a video, draw the zone, approve the labeling cost, review the proposals. Segmentation adds an
+automatic masks step (a mask for every reviewed box) before the dataset.
 """
 
 from __future__ import annotations
@@ -51,8 +52,9 @@ def steps(pid: str) -> list[Step]:
     video = project["video"] or {}
     photos = project["media_kind"] == "images"  # no zone, tracks or events for photo projects
     classify = project["task"] == "classification"  # no detector boxes, tracks or events; a zone only if asked for
+    segment = project["task"] == "segmentation"  # boxes, then masks; area instead of tracks; a zone only if asked for
     wants_zone = ((project["spec"] or {}).get("question") or {}).get("answer_by_action") == "draw_zone"
-    no_zone = photos or (classify and not wants_zone)
+    no_zone = photos or ((classify or segment) and not wants_zone)
     out: list[Step] = []
 
     def add(sid: str, kind: str, done: bool, stage: str, running: bool = False, **detail: object) -> None:
@@ -93,15 +95,25 @@ def steps(pid: str) -> list[Step]:
     add("review", "human", labeled and counts["objects_proposed"] == 0 and counts["frames_validated"] > 0,
         "validate", queue=counts["objects_proposed"], frames_validated=counts["frames_validated"])
 
+    unmasked = db.one(
+        "SELECT COUNT(*) n FROM objects o JOIN frames f ON f.id=o.frame_id WHERE o.project_id=? AND f.status='validated' "
+        "AND o.state!='rejected' AND o.mask_json IS NULL", pid)["n"] if segment else 0
+    masks_at = _latest_done_job_at(pid, "masks")  # frames the segmenter could not read stay unmasked: do not loop
+    add("masks", "auto", not segment or unmasked == 0 or bool(masks_at and masks_at >= _labels_changed_at(pid)),
+        "validate", running=_active(pid, "masks"), skipped=not segment, boxes_todo=unmasked)
+
     datasets = service.list_datasets(pid)
-    fresh_dataset = bool(datasets) and db.one(
-        "SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] >= _labels_changed_at(pid, classify)
+    fresh_dataset = bool(datasets) and (
+        db.one("SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"]
+        >= _labels_changed_at(pid, classify)
+        and ml_service._dataset_task(datasets[0]["stats"]) == project["task"])  # built for this task
     add("dataset", "auto", fresh_dataset, "validate", version=datasets[0]["version"] if datasets else None)
 
     tracked_at = _latest_done_job_at(pid, "track")
     ds_at = db.one("SELECT created_at FROM datasets WHERE id=?", datasets[0]["id"])["created_at"] if datasets else None
-    add("events", "auto", photos or classify or bool(fresh_dataset and tracked_at and ds_at and tracked_at >= ds_at),
-        "improve", skipped=photos or classify,
+    add("events", "auto", photos or classify or segment or bool(fresh_dataset and tracked_at and ds_at
+                                                                 and tracked_at >= ds_at),
+        "improve", skipped=photos or classify or segment,
         running=_active(pid, "track"), events=counts["events"])
 
     train_row = db.one("SELECT id, meta_json FROM runs WHERE project_id=? AND kind='train' "
@@ -165,6 +177,8 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
         return service.start_prelabel(pid)
     if step.id == "label":
         return service.start_labeling(pid)
+    if step.id == "masks":
+        return service.start_masks(pid)
     if step.id == "dataset":
         service.create_dataset_version(pid)
         return None
@@ -179,7 +193,7 @@ def _run_step(pid: str, step: Step, params: dict) -> dict | None:
 
 # Stage jobs a running step may be waiting for, in order of preference.
 _RUNNING_KINDS = {"video": ("ingest", "photos", "keyframes"), "prelabel": ("prelabel",), "label": ("label",),
-                  "events": ("track",), "train": ("train", "train_agent"), "package": ("package",)}
+                  "masks": ("masks",), "events": ("track",), "train": ("train", "train_agent"), "package": ("package",)}
 
 
 @jobs.register("pipeline")

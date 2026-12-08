@@ -53,6 +53,29 @@ interface ClsMeta {
   val_images: number;
 }
 
+interface SegMeta {
+  task: "segmentation";
+  arch: string;
+  metrics: {
+    miou: number;
+    pixel_accuracy: number;
+    background_iou: number | null;
+    val_loss: number;
+    per_class: Record<string, { iou: number | null; pixels_val: number; pixels_pred: number }>;
+  };
+  classes: string[];
+  epochs: number;
+  imgsz: number;
+  device: string;
+  duration_s: number;
+  dataset_version: number;
+  best_epoch: number;
+  stop_reason: "converged" | "time_cap" | "epochs";
+  base_weights: string;
+  train_images: number;
+  val_images: number;
+}
+
 type TilingMode = "auto" | "on" | "off";
 
 export function Train() {
@@ -60,6 +83,8 @@ export function Train() {
   const p = ws.project;
   const [status, setStatus] = useState<{ ultralytics_available: boolean; runs: TrainRun[]; datasets: Dataset[] } | null>(null);
   const classify = p.task === "classification";
+  const segment = p.task === "segmentation";
+  const fixedArch = classify || segment; // ResNet18 / U-Net: no tiling, no architecture choice
   const labels = Object.fromEntries((p.spec?.objects ?? []).map((o) => [o.name, o.label_ru]));
   const [epochs, setEpochs] = useState(classify ? 100 : 300);
   const [patience, setPatience] = useState(classify ? 15 : 25);
@@ -78,7 +103,7 @@ export function Train() {
   async function start() {
     setError(null);
     try {
-      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer && !classify, tiling });
+      await api.startTrain(p.id, { epochs, patience, use_engineer: engineer && !fixedArch, tiling });
       await ws.refreshJobs();
     } catch (e) {
       setError((e as ApiError).message);
@@ -91,12 +116,12 @@ export function Train() {
     <div className="stack" style={{ gap: 18, maxWidth: 1100 }}>
       <section className="card card-pad stack">
         <div className="row">
-          <h2 style={{ fontSize: 20 }}>{classify ? t("train.titleCls") : t("train.title")}</h2>
+          <h2 style={{ fontSize: 20 }}>{classify ? t("train.titleCls") : segment ? t("train.titleSeg") : t("train.title")}</h2>
           <div className="spacer" />
           {status && (status.ultralytics_available ? <span className="pill ok">{t("train.localOk")}</span> : <span className="pill danger">{t("train.noUltralytics")}</span>)}
         </div>
         <p className="muted" style={{ margin: 0 }}>
-          {classify ? t("train.aboutCls") : t("train.about")}
+          {classify ? t("train.aboutCls") : segment ? t("train.aboutSeg") : t("train.about")}
         </p>
         {!ds ? (
           <div className="notice warn">
@@ -117,10 +142,13 @@ export function Train() {
                       .map(([c, n]) => `${labels[c] ?? c} ${n.train}+${n.val}`)
                       .join(", "),
                   })
-                : t("train.datasetStats", { train: ds.stats.train, val: ds.stats.val, boxes: ds.stats.boxes ?? 0 })}
+                : ds.stats.task === "segmentation"
+                  ? t("train.datasetStatsSeg", { train: ds.stats.mask_images_train ?? 0, val: ds.stats.mask_images_val ?? 0, masks: ds.stats.masks ?? 0 })
+                  : t("train.datasetStats", { train: ds.stats.train, val: ds.stats.val, boxes: ds.stats.boxes ?? 0 })}
             </span>
             <a className="btn sm ghost" href={ds.download_url} download>
-              <Download size={15} aria-hidden /> {ds.stats.per_class ? t("train.datasetFormat") : "YOLO + COCO"}
+              <Download size={15} aria-hidden />{" "}
+              {ds.stats.per_class ? t("train.datasetFormat") : ds.stats.task === "segmentation" ? t("train.datasetFormatSeg") : "YOLO + COCO"}
             </a>
           </div>
         )}
@@ -141,7 +169,7 @@ export function Train() {
             <span>{t("train.patience")}</span>
             <input className="input mono" type="number" min={1} max={100} value={patience} onChange={(e) => setPatience(Number(e.target.value))} />
           </label>
-          {!classify && (
+          {!fixedArch && (
           <label className="field" style={{ width: 230 }}>
             <span>{t("train.tiling")}</span>
             <select className="input" value={tiling} onChange={(e) => setTiling(e.target.value as TilingMode)}>
@@ -151,7 +179,7 @@ export function Train() {
             </select>
           </label>
           )}
-          {!classify && (
+          {!fixedArch && (
           <label className="row" style={{ gap: 6, marginTop: 20 }}>
             <input type="checkbox" checked={engineer} onChange={(e) => setEngineer(e.target.checked)} />
             {t("train.askEngineer")}
@@ -171,6 +199,7 @@ export function Train() {
         {runs.length === 0 && <p className="muted" style={{ margin: 0 }}>{t("train.noRuns")}</p>}
         {runs.map((r) => {
           if ((r.meta as { task?: string }).task === "classification") return <ClsRun key={r.id} m={r.meta as unknown as ClsMeta} at={r.created_at} labels={labels} />;
+          if ((r.meta as { task?: string }).task === "segmentation") return <SegRun key={r.id} m={r.meta as unknown as SegMeta} at={r.created_at} labels={labels} />;
           const m = r.meta as unknown as TrainMeta;
           return (
             <div key={r.id} className="card card-pad stack" style={{ background: "var(--bg)" }}>
@@ -255,6 +284,90 @@ function EvalLine({ label, e }: { label: string; e: FrameEval }) {
     <div className="mono" style={{ fontSize: 13 }}>
       {label}: {t("train.evalLine", { p: e.precision.toFixed(3), r: e.recall.toFixed(3) })}
       {e.tiny_recall !== null && e.tiny_objects > 0 && t("train.evalTiny", { r: Math.round(e.tiny_recall * e.tiny_objects), n: e.tiny_objects })}
+    </div>
+  );
+}
+
+function SegRun({ m, at, labels }: { m: SegMeta; at: number; labels: Record<string, string> }) {
+  const t = useP();
+  const locale = useLocale();
+  const pct = (v: number | null) => (v === null ? "—" : `${(v * 100).toFixed(1)}%`);
+  return (
+    <div className="card card-pad stack" style={{ background: "var(--bg)" }}>
+      <div className="row wrap">
+        <Cpu size={16} aria-hidden />
+        <b>{new Date(at * 1000).toLocaleString(locale)}</b>
+        <span className="pill mono">{t("train.runDataset", { v: m.dataset_version })}</span>
+        <span className="pill mono">{m.base_weights}</span>
+        <span className="pill mono">
+          {m.epochs} {t("train.epochsShort")} · {m.imgsz}px · {m.device === "cpu" ? "CPU" : "GPU"}
+        </span>
+        <span className="pill mono">
+          {m.duration_s < 600 ? `${m.duration_s.toFixed(0)} ${t("train.seconds")}` : `${(m.duration_s / 60).toFixed(0)} ${t("train.minutes")}`}
+        </span>
+        <span className="faint" style={{ fontSize: 13 }}>
+          {m.stop_reason === "converged"
+            ? t("train.stopConverged", { n: m.best_epoch })
+            : m.stop_reason === "time_cap"
+              ? t("train.stopCap", { n: m.best_epoch })
+              : t("train.stopEpochs")}
+        </span>
+      </div>
+      <div className="grid-3" style={{ gridTemplateColumns: "repeat(3, minmax(0,1fr))" }}>
+        <div className="stat">
+          <b>{pct(m.metrics.miou)}</b>
+          <span>{t("train.miou")}</span>
+        </div>
+        <div className="stat">
+          <b>{pct(m.metrics.pixel_accuracy)}</b>
+          <span>{t("train.pixelAccuracy")}</span>
+        </div>
+        <div className="stat">
+          <b>
+            {m.train_images} / {m.val_images}
+          </b>
+          <span>{t("train.trainVal")}</span>
+        </div>
+      </div>
+      <div>
+        <div className="section-title">{t("train.perClass")}</div>
+        <table className="cls-table">
+          <thead>
+            <tr>
+              <th scope="col" />
+              <th scope="col">IoU</th>
+              <th scope="col">{t("train.pixelsVal")}</th>
+              <th scope="col">{t("train.pixelsPred")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {m.classes.map((c) => {
+              const pc = m.metrics.per_class[c];
+              return (
+                <tr key={c}>
+                  <th scope="row">{labels[c] ?? c}</th>
+                  <td className="mono">{pct(pc?.iou ?? null)}</td>
+                  <td className="mono">{(pc?.pixels_val ?? 0).toLocaleString(locale)}</td>
+                  <td className="mono">{(pc?.pixels_pred ?? 0).toLocaleString(locale)}</td>
+                </tr>
+              );
+            })}
+            {m.metrics.background_iou !== null && (
+              <tr>
+                <th scope="row" className="muted">
+                  {t("train.background")}
+                </th>
+                <td className="mono">{pct(m.metrics.background_iou)}</td>
+                <td />
+                <td />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div className="faint mono" style={{ fontSize: 12 }}>
+        {m.arch} · torchvision · ONNX
+      </div>
     </div>
   );
 }

@@ -95,9 +95,12 @@ export function Describe() {
   const ingest = ws.latestJob(isPhotos ? "photos" : "ingest");
   const specDirty = JSON.stringify(spec) !== JSON.stringify(p.spec);
   const classify = spec?.task === "classification";
-  // Detection: a zone for the entry rule (video). Classification: the planner asks for a zone when only part of the frame matters.
+  // Detection: a zone for the entry rule (video). Classification and segmentation: the planner asks for a zone when
+  // only part of the frame matters (the classified area, the area the spill is measured in).
   const needsZone =
-    p.spec?.task === "classification" ? p.spec.question?.answer_by_action === "draw_zone" : !isPhotos && p.spec?.event?.type === "zone_entry";
+    p.spec?.task === "classification" || p.spec?.task === "segmentation"
+      ? p.spec.question?.answer_by_action === "draw_zone"
+      : !isPhotos && p.spec?.event?.type === "zone_entry";
   const vInfo = videoInfo(p.video);
   const clips = p.video?.clips ?? [];
   const pInfo = photosInfo(p.video);
@@ -283,6 +286,7 @@ export function Describe() {
             >
               <option value="detection">{s("describe.taskDetection")}</option>
               <option value="classification">{s("describe.taskClassification")}</option>
+              <option value="segmentation">{s("describe.taskSegmentation")}</option>
             </select>
           </label>
           <div className="grid-2">

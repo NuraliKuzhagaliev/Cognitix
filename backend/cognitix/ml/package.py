@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .runtime import rule_from_dict, zone_from_dict
+from .runtime import MIN_ZONE_AREA, polygon_area, rule_from_dict, zone_from_dict
 
 _ML_DIR = Path(__file__).resolve().parent
 _RUNTIME_SRC = _ML_DIR / "runtime.py"
@@ -42,6 +42,23 @@ CLS_POSTPROCESSING = {
     "output": "[1, num_classes] probabilities (softmax inside the model)",
     "video": "10 samples per second; a new state counts after 3 samples in a row",
 }
+
+SEG_PREPROCESSING = {
+    "resize": "letterbox (keep aspect ratio) to imgsz x imgsz",
+    "pad_value": 114,
+    "color": "BGR frame -> RGB",
+    "scale": "(pixel / 255 - mean) / std, ImageNet mean 0.485 0.456 0.406, std 0.229 0.224 0.225",
+    "layout": "NCHW float32, batch 1",
+}
+SEG_POSTPROCESSING = {
+    "output": "[1, 1 + num_classes, imgsz, imgsz] per-pixel probabilities (softmax inside the model), channel 0 = "
+              "background",
+    "labels": "argmax per pixel, letterbox padding cut off; patches under rules.json min_part of the frame dropped",
+    "area": "share of the frame (and of the rules.json zone polygon, if any) each class covers",
+    "video": "rules.json per_second samples per second; a class is present once its area reaches min_area for "
+             "confirm samples in a row, cleared after confirm samples below it",
+}
+SEG_INFERENCE = {"per_second": 2.0, "min_area": 0.01, "confirm": 3, "min_part": 0.0005}
 
 RUN_PY = '''"""Offline CPU runner: detector -> tracker -> zone-entry events on a video, or detections on a folder of images.
 
@@ -80,6 +97,10 @@ def main() -> int:
             if result.get("task") == "classification":
                 print(f"{r['image']}: {r['cls']} {r['conf']:.2f}")
                 continue
+            if result.get("task") == "segmentation":
+                area = ", ".join(f"{c} {v * 100:.2f}%" for c, v in r["area"].items())
+                print(f"{r['image']}: {area} of the image, {len(r['regions'])} region(s)")
+                continue
             found = ", ".join(f"{d['cls']} {d['conf']:.2f}" for d in r["detections"]) or "nothing"
             print(f"{r['image']}: {found}")
         lat = result["latency"]
@@ -91,6 +112,17 @@ def main() -> int:
         print(f"error: video not found: {args.video}", file=sys.stderr)
         return 2
     result = run_package_dir(HERE, args.video, max_frames=args.max_frames)
+    if result.get("task") == "segmentation":
+        for ev in result["events"]:
+            print(f"[{ev['t']:8.2f}s] frame {ev['frame']:>6}  {ev['cls']} {ev['type']} ({ev['area'] * 100:.2f}% "
+                  f"of the {result['measure']})")
+        peak = {c: f"{p['area'] * 100:.2f}%" for c, p in result["peak_area"].items()}
+        lat = result["latency"]
+        print(f"{len(result['events'])} event(s), {result['frames']} frames; peak area {peak}; seconds present "
+              f"{result['seconds_present']}; latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['cpu_name']}")
+        if args.out:
+            Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return 0
     if result.get("task") == "classification":
         for ch in result["changes"]:
             print(f"[{ch['t']:8.2f}s] frame {ch['frame']:>6}  {ch['from']} -> {ch['to']}")
@@ -151,6 +183,24 @@ Run (Python 3.10+, CPU only)
 """
 
 
+SEG_README_TXT = """Cognitix model package {version}
+
+Contents
+  model.onnx                 semantic segmentation, U-Net ({classes}), input {imgsz}x{imgsz}
+  manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
+  rules.json                 the zone the area is measured in (if any) and the video thresholds
+  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV)
+  run.py                     offline runner
+
+Run (Python 3.10+, CPU only)
+  pip install -r requirements.txt
+  python run.py --video in.mp4 --out area.json        (area timeline: when a class appeared and cleared, peak area)
+  python run.py --images photos/ --out area.json      (area per class and outlined regions per image)
+
+Area is a share of the frame (or of the zone), not square metres: the package has no camera calibration.
+"""
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as fh:
@@ -195,7 +245,8 @@ def build_package(
 ) -> dict[str, Any]:
     """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
     `tiling` (the model was trained on tiles) makes the package run tiled inference too. task="classification":
-    the model is an image classifier applied to `region` (normalised crop of the frame); no zone rule."""
+    the model is an image classifier applied to `region` (normalised crop of the frame); no zone rule.
+    task="segmentation": a U-Net whose area is measured over the frame, or over `zone` when given."""
     onnx_path, out_zip = Path(onnx_path), Path(out_zip)
     if not onnx_path.is_file():
         raise FileNotFoundError(f"ONNX model not found: {onnx_path}")
@@ -203,8 +254,11 @@ def build_package(
         raise ValueError("version must not be empty")
     if not classes:
         raise ValueError("classes must not be empty")
+    if task not in ("detection", "classification", "segmentation"):
+        raise ValueError(f"unknown task: {task}")
     classify = task == "classification"
-    if zone and not classify:  # photo projects ship detection only, without a zone rule
+    segment = task == "segmentation"
+    if zone and task == "detection":  # photo projects ship detection only, without a zone rule
         zone_from_dict(zone)  # validate before shipping
         rule_from_dict(rule or {})
 
@@ -216,6 +270,11 @@ def build_package(
         manifest.update(task="classification", preprocessing=CLS_PREPROCESSING, postprocessing=CLS_POSTPROCESSING)
         rules: dict[str, Any] = {"task": "classification", "region": r, "zone": zone or None,
                                  "inference": {"per_second": 10, "confirm": 3}}
+    elif segment:
+        if zone and polygon_area(zone.get("points") or []) < MIN_ZONE_AREA:
+            raise ValueError("the zone needs at least 3 points around an area")
+        manifest.update(task="segmentation", preprocessing=SEG_PREPROCESSING, postprocessing=SEG_POSTPROCESSING)
+        rules = {"task": "segmentation", "zone": zone or None, "inference": dict(SEG_INFERENCE)}
     else:
         inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
         if tiling:
@@ -225,8 +284,8 @@ def build_package(
         "manifest.json": json.dumps(manifest, indent=2),
         "rules.json": json.dumps(rules, indent=2),
         "run.py": RUN_PY,
-        "README.txt": (CLS_README_TXT if classify else README_TXT).format(version=version, classes=", ".join(classes),
-                                                                        imgsz=imgsz),
+        "README.txt": (CLS_README_TXT if classify else SEG_README_TXT if segment else README_TXT).format(
+            version=version, classes=", ".join(classes), imgsz=imgsz),
         "requirements.txt": RUNTIME_REQUIREMENTS,
         "cognitix_runtime/__init__.py": '"""Cognitix edge runtime."""\n',
         "cognitix_runtime/runtime.py": _RUNTIME_SRC.read_text(encoding="utf-8"),

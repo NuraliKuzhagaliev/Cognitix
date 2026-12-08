@@ -235,12 +235,13 @@ def delete_project(pid: str) -> None:
 CLASS_NAME = re.compile(r"[a-z0-9_]{1,40}", re.ASCII)
 PROMPT_WORDS = re.compile(r"[a-z0-9][a-z0-9 \-]{0,39}", re.ASCII)
 MAX_SPEC_BYTES = 16_000
-TASKS = ("detection", "classification")
+TASKS = ("detection", "classification", "segmentation")
 REGION_PAD = 0.05  # the classified area: the zone's bounding box plus this margin (share of the frame)
 
 
 def task_of(spec: dict | None) -> str:
-    """detection (boxes) or classification (one class per frame or per zone crop)."""
+    """detection (boxes), segmentation (boxes with masks; the model outlines every pixel and the package measures area)
+    or classification (one class per frame or per zone crop)."""
     task = (spec or {}).get("task")
     return task if task in TASKS else "detection"
 
@@ -323,7 +324,9 @@ def _keep_imported_classes(pid: str, row, spec: dict) -> dict:
 def update_spec(pid: str, spec: dict) -> dict:
     row = _project_row(pid)
     spec = clean_spec(spec)
-    if task_of(spec) != task_of(db.loads(row["spec_json"])) and (
+    # Detection and segmentation share the labels (boxes, with masks for segmentation); frame classes are another kind.
+    before_task = task_of(db.loads(row["spec_json"]))
+    if (task_of(spec) == "classification") != (before_task == "classification") and (
             db.one("SELECT id FROM objects WHERE project_id=? AND state!='rejected' LIMIT 1", pid)
             or db.one("SELECT id FROM datasets WHERE project_id=? LIMIT 1", pid)):
         raise Invalid("The task type cannot change once frames are labeled: boxes and frame classes are different "
@@ -443,7 +446,7 @@ def _job_photos(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         raise Invalid(str(e)) from e
     reviewed = bool(params.get("labels_reviewed", True)) and plan.label_format is not None
     classes = _merge_dataset_classes(pid, plan.class_names) if plan.class_names else {}
-    total, boxes, skipped = len(plan.images), 0, 0
+    total, boxes, skipped, imported_masks = len(plan.images), 0, 0, 0
     out_dir = project_dir(pid) / "frames"
     ts = db.now()
     for i, (im, data) in enumerate(media_import.iter_image_bytes(src, plan)):
@@ -456,29 +459,36 @@ def _job_photos(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         sha = video.save_jpeg(img, path)
         h, w = img.shape[:2]
         fid = db.new_id("frm")
-        status = "validated" if reviewed else ("proposed" if im.boxes else "pending")
+        # An image the label files do not mention has no labels at all (not "nothing here"): it waits for review.
+        status = "validated" if reviewed and im.listed else ("proposed" if im.boxes else "pending")
         db.execute(
             "INSERT INTO frames(id, project_id, frame_no, t, path, sha, width, height, status, note, prelabeled) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             fid, pid, i, float(i), str(path), sha, w, h, status, im.name[-200:], 1 if im.boxes else 0,
         )
-        for cls, box in im.boxes:
+        for k, (cls, box) in enumerate(im.boxes):
             if cls not in classes:
                 continue
+            seg = im.segs[k] if k < len(im.segs) else None
+            # COCO masks come along as our rings (the imported dataset's own outline, kept as drawn).
+            mask = masks.coco_segmentation_to_rings(seg[0], seg[1], seg[2], w, h) if seg else []
             db.execute(
                 "INSERT INTO objects(id, project_id, frame_id, cls, box_json, original_box_json, source, state, "
-                "confidence, note, provenance_json, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "confidence, note, provenance_json, mask_json, created_at, updated_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 db.new_id("obj"), pid, fid, classes[cls], db.dumps(box), db.dumps(box), "import",
                 "accepted" if reviewed else "proposed", None, None,
                 db.dumps({"agent": "import", "format": plan.label_format, "file": im.name[-200:],
                           "class": cls, "frame_no": i, "t": float(i), "at": ts}),
-                ts, ts,
+                _mask_json(mask), ts, ts,
             )
             boxes += 1
+            imported_masks += bool(mask)
         if i % 10 == 0 or i == total - 1:
             ctx.progress(i + 1, total, f"Saving photos: {i + 1} of {total}")
     info = {"images": total - skipped, "skipped": skipped, "label_format": plan.label_format,
-            "imported_boxes": boxes, "labels_reviewed": reviewed, "classes": sorted(set(classes.values()))}
+            "imported_boxes": boxes, "imported_masks": imported_masks, "labels_reviewed": reviewed,
+            "classes": sorted(set(classes.values()))}
     media.update(status="ready", info=info)
     _touch(pid, video_json=db.dumps(media), stage="validate" if reviewed else "discover")
     return info
@@ -1679,7 +1689,11 @@ def create_dataset_version(pid: str) -> dict:
             raise Invalid("No reviewed frame has a class yet.")
     else:
         counts = export.build_dataset(out_dir, version=version, project=project, classes=classes, frames=frames,
-                                      objects_by_frame=objs, cuts=project["cuts"])
+                                      objects_by_frame=objs, cuts=project["cuts"], task=project["task"])
+        if project["task"] == "segmentation" and not counts.get("mask_images"):
+            shutil.rmtree(out_dir, ignore_errors=True)
+            raise Invalid("Segmentation learns from masks: no reviewed frame has a mask on every box yet. Make the "
+                          "masks in Validate (M on a box, or Masks for reviewed boxes) and check them.")
     zip_path = export.zip_dir(out_dir, project_dir(pid) / "datasets" / f"cognitix-{pid}-v{version}.zip")
     did = db.new_id("ds")
     db.execute("INSERT INTO datasets(id, project_id, version, stats_json, path, created_at) VALUES(?,?,?,?,?,?)",
@@ -1707,11 +1721,23 @@ def dataset_dir(pid: str, version: int) -> Path:
 
 # ---------- zone, rule, tracks, events ----------
 
+MIN_ZONE_AREA = 0.001  # same floor as the runtime (ml/runtime.py): a zone of 0.1% of the frame at least
+
+
+def _polygon_area(points: list[list[float]]) -> float:
+    """Shoelace area of a normalised polygon, as a share of the frame."""
+    n = len(points)
+    return abs(sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1]
+                   for i in range(n))) / 2.0
+
+
 def set_zone(pid: str, points: list, name: str | None = None) -> dict:
     row = _project_row(pid)
     if not isinstance(points, list) or len(points) < 3:
         raise Invalid("A zone needs at least 3 points.")
     pts = [[min(1.0, max(0.0, float(p[0]))), min(1.0, max(0.0, float(p[1])))] for p in points][:32]
+    if _polygon_area(pts) < MIN_ZONE_AREA:
+        raise Invalid("The zone is too small or flat: draw an area, not a line.")
     zone = {"points": pts, "name": (name or "Pedestrian zone")[:60]}
     _record(pid, "zone", pid, "edit_zone", db.loads(row["zone_json"]), zone)
     _touch(pid, zone_json=db.dumps(zone), zone_version=row["zone_version"] + 1)

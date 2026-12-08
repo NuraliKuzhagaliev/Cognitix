@@ -715,6 +715,11 @@ export function Validate() {
           </p>
           {!classify && (
             <div className="stack" style={{ gap: 6 }}>
+              {p.task === "segmentation" && (
+                <p style={{ margin: 0, fontSize: 13 }}>
+                  <b>{s("validate.masksSeg")}</b>
+                </p>
+              )}
               <p className="muted" style={{ margin: 0, fontSize: 13 }}>
                 {s("validate.masksHint")} {s("validate.masksCount", { m: p.counts.objects_masked, n: p.counts.objects_accepted + p.counts.objects_corrected + p.counts.objects_added })}
               </p>
@@ -745,7 +750,14 @@ export function Validate() {
                         .join(", "),
                       corrected: d.stats.corrected,
                     })
-                  : s("validate.dsStats", { train: d.stats.train, val: d.stats.val, boxes: d.stats.boxes ?? 0, corrected: d.stats.corrected })}
+                  : d.stats.task === "segmentation"
+                    ? s("validate.dsStatsSeg", {
+                        train: d.stats.mask_images_train ?? 0,
+                        val: d.stats.mask_images_val ?? 0,
+                        masks: d.stats.masks ?? 0,
+                        corrected: d.stats.corrected,
+                      })
+                    : s("validate.dsStats", { train: d.stats.train, val: d.stats.val, boxes: d.stats.boxes ?? 0, corrected: d.stats.corrected })}
               </span>
               <div className="spacer" />
               <a className="btn sm ghost" href={d.download_url} download aria-label={s("validate.download", { v: d.version })}>

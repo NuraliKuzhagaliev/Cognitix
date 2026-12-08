@@ -216,3 +216,78 @@ def segment_boxes(image_bgr: np.ndarray, boxes: list[list[float]]) -> tuple[list
 def _predict(model: Any, image_bgr: np.ndarray, px: list[list[float]]) -> list[np.ndarray]:
     res = model.predict(image_bgr, bboxes=px, device="cpu", conf=0.0, verbose=False)[0]
     return list(res.masks.data.cpu().numpy()) if res.masks is not None else []
+
+
+# ---------- COCO segmentation from imported datasets ----------
+
+def _rle_counts_from_string(s: str) -> list[int]:
+    """COCO compressed RLE (the `counts` string of pycocotools) -> run lengths (rleFrString in maskApi.c)."""
+    counts: list[int] = []
+    p = 0
+    while p < len(s):
+        x, k, more = 0, 0, True
+        while more:
+            if p >= len(s):
+                raise ValueError("truncated RLE string")
+            c = ord(s[p]) - 48
+            x |= (c & 0x1F) << (5 * k)
+            more = bool(c & 0x20)
+            p += 1
+            k += 1
+            if not more and c & 0x10:
+                x |= -1 << (5 * k)
+        if len(counts) > 2:
+            x += counts[-2]
+        counts.append(x)
+    return counts
+
+
+RLE_MAX_PIXELS = 64 * 1024 * 1024  # a 8192 x 8192 mask; anything larger is not a photo's mask
+
+
+def rle_decode(rle: dict, max_pixels: int = RLE_MAX_PIXELS) -> np.ndarray:
+    """COCO RLE (uncompressed `counts` list or compressed string) -> bool mask (H, W). The size is checked before
+    anything is allocated: an imported annotation is untrusted."""
+    h, w = (int(v) for v in rle["size"])
+    if h < 1 or w < 1 or h * w > max_pixels:
+        raise ValueError(f"RLE size {h}x{w} is out of range")
+    counts = rle["counts"]
+    if isinstance(counts, str):
+        counts = _rle_counts_from_string(counts)
+    flat = np.zeros(h * w, np.uint8)
+    pos, val = 0, 0
+    for n in counts:
+        n = int(n)
+        if n < 0 or pos + n > h * w:
+            raise ValueError("RLE runs do not fit the mask size")
+        flat[pos:pos + n] = val
+        pos, val = pos + n, 1 - val
+    return flat.reshape((h, w), order="F").astype(bool)
+
+
+def coco_segmentation_to_rings(seg: Any, coco_w: int, coco_h: int, img_w: int, img_h: int) -> list[list[float]]:
+    """An imported COCO `segmentation` (polygons in pixels of the COCO image size, or RLE) -> our rings for an image
+    of img_w x img_h. COCO polygons of one object are a union (they never cut holes), so they are filled one by one
+    and traced again; RLE may carry holes. Returns [] for anything unreadable."""
+    mask: np.ndarray | None = None
+    if coco_w < 1 or coco_h < 1 or img_w < 1 or img_h < 1:
+        return []
+    try:
+        if isinstance(seg, list) and seg and all(isinstance(p, list) for p in seg):
+            mask = np.zeros((img_h, img_w), np.uint8)
+            sx, sy = img_w / float(coco_w), img_h / float(coco_h)
+            for poly in seg:
+                if len(poly) >= 6 and len(poly) % 2 == 0:
+                    pts = (np.array(poly, np.float64).reshape(-1, 2) * [sx, sy]).round().astype(np.int32)
+                    cv2.fillPoly(mask, [pts], 1)
+        elif isinstance(seg, dict) and "counts" in seg and "size" in seg:
+            # The RLE is the COCO image's mask: a size far beyond that image (and ours) is junk, not a mask.
+            m = rle_decode(seg, max_pixels=min(RLE_MAX_PIXELS, 4 * max(coco_w * coco_h, img_w * img_h)))
+            if m.shape != (img_h, img_w):
+                m = cv2.resize(m.astype(np.uint8), (img_w, img_h), interpolation=cv2.INTER_NEAREST).astype(bool)
+            mask = m.astype(np.uint8)
+    except (ValueError, TypeError, OverflowError, MemoryError):
+        return []
+    if mask is None or not mask.any():
+        return []
+    return mask_to_polygons(mask.astype(bool), hand=True)  # a human-made label: keep it as drawn
