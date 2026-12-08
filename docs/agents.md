@@ -172,8 +172,8 @@ static check can be bypassed. The control that matters is the human reading and 
 full run.
 
 ## Structured-output roles (`agents.py` + `llm.call_structured`)
-`client.beta.messages.parse` with a Pydantic `output_format`, explicit effort (planner `medium`, labeler / engineer
-plan / copilot `low`), and the server-side fallback beta (`betas=["server-side-fallback-2026-07-01"]`,
+`client.beta.messages.parse` with a Pydantic `output_format`, explicit effort (planner and training plan `medium`,
+labeler / copilot `low`), and the server-side fallback beta (`betas=["server-side-fallback-2026-07-01"]`,
 `fallbacks="default"`). `stop_reason == "refusal"`, `max_tokens` and schema misses become user-readable errors.
 Before a call: key-slot budget and project spend limit are checked against an estimate. Labeler results are cached
 in `llm_cache` under `sha256(frame sha, model, prompt version, spec version, class list)`, so re-opening a project
