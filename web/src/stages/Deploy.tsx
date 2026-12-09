@@ -2,6 +2,7 @@ import { Download, Package } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
+import { AlertsSetup } from "../components/AlertsSetup";
 import { JobPanel } from "../components/JobPanel";
 import { formatScore, runLabel } from "../components/RunsCompare";
 import { isActive } from "../hooks";
@@ -152,6 +153,7 @@ export function Deploy() {
             <p className="faint" style={{ margin: 0, fontSize: 13 }}>{t("deploy.cameraNote")}</p>
           </details>
         )}
+        {!(p.media_kind === "images" && !classify && !segment) && <AlertsSetup title={p.name} lang={locale === "ru-RU" ? "ru" : "en"} />}
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
         {choices.length > 1 && compare && pick && (
           <label className="field deploy-model">

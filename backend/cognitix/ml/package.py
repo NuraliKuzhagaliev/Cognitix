@@ -15,6 +15,7 @@ _ML_DIR = Path(__file__).resolve().parent
 _RUNTIME_SRC = _ML_DIR / "runtime.py"
 _EVENTS_SRC = _ML_DIR.parent / "events.py"
 _STREAM_SRC = _ML_DIR / "stream.py"
+_ALERTS_SRC = _ML_DIR / "alerts.py"
 
 RUNTIME_REQUIREMENTS = "numpy>=1.26\nopencv-python-headless>=4.8\nonnxruntime>=1.17\n"
 
@@ -64,6 +65,8 @@ SEG_INFERENCE = {"per_second": 2.0, "min_area": 0.01, "confirm": 3, "min_part": 
 RUN_PY = '''"""CPU runner of the package: on live cameras, on a video file, or on a folder of images.
 
 Usage: python run.py --stream rtsp://user:pass@192.168.1.10/stream1 [--stream gate=1] [--events events.jsonl]
+                     [--alerts alerts.json]   (webhook / Telegram / e-mail with the event frame, and event clips)
+       python run.py --test-alerts alerts.json [--stream URL]   (one test message per channel)
        python run.py --video in.mp4 [--out events.json] [--max-frames N]
        python run.py --images photos/ [--out detections.json]
 """
@@ -85,14 +88,70 @@ sys.path.insert(0, str(HERE))
 from cognitix_runtime.runtime import run_package_dir  # noqa: E402
 
 
+def load_alerts(path: str):
+    from cognitix_runtime.alerts import load_config
+
+    config = load_config(path)
+    for ch in config.channels:
+        where = getattr(ch, "url", "") or getattr(ch, "host", "") or ""
+        if where.startswith("http://") and not any(h in where for h in ("//127.0.0.1", "//localhost", "//[::1]")):
+            print(f"warning: {ch.name} sends over plain http://; use https:// outside a closed network",
+                  file=sys.stderr)
+        if getattr(ch, "security", "") == "none" and ch.host not in ("127.0.0.1", "localhost", "::1"):
+            print(f"warning: {ch.name} sends e-mail without encryption", file=sys.stderr)
+    return config
+
+
+def test_alerts(args: argparse.Namespace) -> int:
+    import time
+
+    import cv2
+    import numpy as np
+
+    from cognitix_runtime.alerts import render_snapshot, send_test
+    from cognitix_runtime.stream import FrameSource, parse_source
+
+    try:
+        config = load_alerts(args.test_alerts)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    frame = None
+    if args.stream:
+        src = FrameSource(parse_source(args.stream[0])).start()
+        deadline = time.monotonic() + 15
+        while frame is None and time.monotonic() < deadline and src.status != "ended":
+            frame = src.read(timeout=1.0)
+        src.stop(2.0)
+        if frame is None:
+            print(f"warning: no frame from {src.spec.shown} ({src.last_error or 'timeout'}); sending a plain picture",
+                  file=sys.stderr)
+    if frame is None:
+        frame = np.full((720, 1280, 3), 60, np.uint8)
+        cv2.putText(frame, "Cognitix test alert", (60, 380), cv2.FONT_HERSHEY_SIMPLEX, 2.2, (255, 255, 255), 4)
+    jpeg = render_snapshot(frame, max_width=config.snapshot_width)
+    ok = True
+    for r in send_test(config, jpeg):
+        ok &= r["ok"]
+        state = f"sent in {r['seconds']:.2f} s" if r["ok"] else f"FAILED after {r['seconds']:.2f} s: {r['error']}"
+        print(f"{r['channel']} ({r['type']}): {state}")
+    return 0 if ok else 1
+
+
 def run_cameras(args: argparse.Namespace) -> int:
     from cognitix_runtime.stream import parse_source, run_streams
 
     try:
         specs = [parse_source(s, i) for i, s in enumerate(args.stream)]
+        alerts = load_alerts(args.alerts) if args.alerts else None
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    for ch in alerts.channels if alerts else []:
+        unknown = sorted((ch.cameras or set()) - {s.name for s in specs})
+        if unknown:
+            print(f"warning: {ch.name} lists camera(s) {unknown} that are not among --stream; name cameras with "
+                  f"name=URL", file=sys.stderr)
     stop = threading.Event()
 
     def on_signal(*_: object) -> None:
@@ -106,6 +165,14 @@ def run_cameras(args: argparse.Namespace) -> int:
             signal.signal(getattr(signal, name), on_signal)
     events_file = open(args.events, "a", encoding="utf-8") if args.events else None
     stats_file = open(args.stats, "a", encoding="utf-8") if args.stats else None
+    alerts_file = open(args.alerts_log, "a", encoding="utf-8") if args.alerts_log else None
+
+    def on_alert_result(rec: dict) -> None:
+        state = f"sent in {rec['latency_s']:.2f} s" if rec["ok"] else f"FAILED: {rec['error']}"
+        print(f"{rec['time']}  {rec['camera']:<10} alert {rec['kind']} -> {rec['channel']}: {state}", flush=True)
+        if alerts_file:
+            alerts_file.write(json.dumps(rec) + "\\n")
+            alerts_file.flush()
 
     def on_event(ev: dict) -> None:
         detail = {k: v for k, v in ev.items() if k not in ("camera", "time", "t", "sample", "type")}
@@ -118,6 +185,10 @@ def run_cameras(args: argparse.Namespace) -> int:
         cams = "; ".join(f"{c['camera']} {c['status']} {c['fps']} FPS {c['mean_ms']} ms, dropped {c['dropped']}, "
                          f"reconnects {c['reconnects']}, events {c['events']}" for c in st["cameras"])
         print(f"{st['time']}  up {st['uptime_s']:.0f} s, memory {st['rss_mb']} MB  |  {cams}", flush=True)
+        for ch in st.get("alerts", {}).get("channels", []):
+            print(f"    alerts {ch['channel']}: sent {ch['sent']}, failed {ch['failed']}, queued {ch['queued']}, "
+                  f"p95 {ch['latency_p95_s']} s" + (f", last error: {ch['last_error']}" if ch["last_error"] else ""),
+                  flush=True)
         if stats_file:
             stats_file.write(json.dumps(st) + "\\n")
             stats_file.flush()
@@ -126,12 +197,13 @@ def run_cameras(args: argparse.Namespace) -> int:
     try:
         result = run_streams(HERE, specs, duration_s=args.duration, max_fps=args.max_fps,
                              stats_every_s=args.stats_every, on_event=on_event, on_stats=on_stats, stop=stop,
-                             source_options={"decode_threads": args.decode_threads})
+                             source_options={"decode_threads": args.decode_threads}, alerts=alerts,
+                             on_alert_result=on_alert_result)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
-        for f in (events_file, stats_file):
+        for f in (events_file, stats_file, alerts_file):
             if f:
                 f.close()
     for c in result["cameras"]:
@@ -139,6 +211,12 @@ def run_cameras(args: argparse.Namespace) -> int:
               f"{c['reconnects']} reconnect(s), {c['errors']} error(s)")
         if c["last_error"]:
             print(f"  last error: {c['last_error']}")
+    for ch in result.get("alerts", {}).get("channels", []):
+        print(f"alerts {ch['channel']}: {ch['sent']} sent, {ch['failed']} failed, {ch['dropped']} dropped; latency "
+              f"p50 {ch['latency_p50_s']} s, p95 {ch['latency_p95_s']} s, max {ch['latency_max_s']} s")
+    if "clips" in result.get("alerts", {}):
+        c = result["alerts"]["clips"]
+        print(f"clips: {c['written']} written, {c['failed']} failed" + (f" ({c['last_error']})" if c["failed"] else ""))
     print(f"ran {result['uptime_s']:.0f} s; memory {result['rss_start_mb']} -> {result['rss_end_mb']} MB "
           f"(peak {result['rss_peak_mb']})")
     if not any(c["samples"] for c in result["cameras"]):
@@ -149,8 +227,11 @@ def run_cameras(args: argparse.Namespace) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run the Cognitix model package on cameras, a video or images (CPU).")
-    src = parser.add_mutually_exclusive_group(required=True)
-    src.add_argument("--stream", action="append",
+    src = parser.add_mutually_exclusive_group()
+    src.add_argument("--test-alerts", metavar="ALERTS_JSON",
+                     help="send one test message to every channel of this alerts config and exit "
+                          "(with --stream: a frame from that camera)")
+    parser.add_argument("--stream", action="append",
                      help="camera: rtsp:// or http:// URL, or a USB camera number (0 = first); name=SOURCE names it; "
                           "repeat for several cameras")
     src.add_argument("--video", help="input video file")
@@ -164,7 +245,20 @@ def main() -> int:
     parser.add_argument("--stats-every", type=float, default=60.0, help="print stats every N seconds (default 60)")
     parser.add_argument("--decode-threads", type=int, default=2,
                         help="video decoding threads per network camera (default 2; 0 = one per CPU core)")
+    parser.add_argument("--alerts", help="alerts config (JSON): send every camera event to a webhook, Telegram or "
+                                         "e-mail with its frame, and save event clips (--stream)")
+    parser.add_argument("--alerts-log", help="append every alert sent or failed to this file, one JSON per line")
     args = parser.parse_args()
+    if args.test_alerts:
+        return test_alerts(args)
+    if args.stream and (args.video or args.images):
+        parser.error("--stream cannot be combined with --video or --images")
+    if not (args.stream or args.video or args.images):
+        parser.error("one of --stream, --video, --images or --test-alerts is required")
+    if args.alerts and not args.stream:
+        parser.error("--alerts works with --stream")
+    if args.alerts_log and not args.alerts:
+        parser.error("--alerts-log needs --alerts")
     if args.stream:
         return run_cameras(args)
 
@@ -245,6 +339,10 @@ Run (Python 3.10+, CPU only)
   python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
       (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
        reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
+  python run.py --stream rtsp://... --alerts alerts.json --alerts-log alerts.jsonl
+      (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
+       Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
+  python run.py --test-alerts alerts.json             (one test message per channel)
 
 The runner prints every zone-entry event and the measured per-frame latency on this machine.
 On cameras an event is a JSON line with the camera name, UTC time, track and anchor point.
@@ -267,6 +365,10 @@ Run (Python 3.10+, CPU only)
   python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
       (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
        reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
+  python run.py --stream rtsp://... --alerts alerts.json --alerts-log alerts.jsonl
+      (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
+       Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
+  python run.py --test-alerts alerts.json             (one test message per channel)
 """
 
 
@@ -286,9 +388,27 @@ Run (Python 3.10+, CPU only)
   python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
       (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
        reconnects on its own, prints stats and memory every minute; Ctrl+C stops)
+  python run.py --stream rtsp://... --alerts alerts.json --alerts-log alerts.jsonl
+      (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
+       Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
+  python run.py --test-alerts alerts.json             (one test message per channel)
 
 Area is a share of the frame (or of the zone), not square metres: the package has no camera calibration.
 """
+
+
+ALERTS_EXAMPLE = {
+    "title": "Cognitix",
+    "language": "en",
+    "clip": {"dir": "clips", "before_s": 5, "after_s": 5, "fps": 10, "keep": 200},
+    "channels": [
+        {"type": "telegram", "chat_id": "123456789", "token_env": "COGNITIX_TELEGRAM_TOKEN", "send_clip": True},
+        {"type": "webhook", "url": "https://example.com/cognitix-events", "secret_env": "COGNITIX_WEBHOOK_SECRET"},
+        {"type": "email", "host": "smtp.example.com", "port": 587, "security": "starttls",
+         "user": "alerts@example.com", "password_env": "COGNITIX_SMTP_PASSWORD", "from": "alerts@example.com",
+         "to": ["guard@example.com"]},
+    ],
+}
 
 
 def _sha256(path: Path) -> str:
@@ -381,6 +501,8 @@ def build_package(
         "cognitix_runtime/runtime.py": _RUNTIME_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/events.py": _EVENTS_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/stream.py": _STREAM_SRC.read_text(encoding="utf-8"),
+        "cognitix_runtime/alerts.py": _ALERTS_SRC.read_text(encoding="utf-8"),
+        "alerts.example.json": json.dumps(ALERTS_EXAMPLE, indent=2),
     }
 
     out_zip.parent.mkdir(parents=True, exist_ok=True)

@@ -17,6 +17,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -26,6 +27,7 @@ from typing import Any, Callable
 import cv2
 import numpy as np
 
+from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, IouTracker, Segmenter, StateSmoother,
                       cpu_name, rule_from_dict, zone_from_dict)
 
@@ -106,8 +108,10 @@ class FrameSource:
 
     def __init__(self, spec: SourceSpec, *, live: bool | None = None, loop: bool = False,
                  open_timeout_s: float = 5.0, read_timeout_s: float = 10.0, reconnect_max_s: float = 60.0,
-                 decode_threads: int = DECODE_THREADS) -> None:
+                 decode_threads: int = DECODE_THREADS,
+                 on_frame: Callable[[np.ndarray], None] | None = None) -> None:
         self.spec = spec
+        self.on_frame = on_frame  # sees every incoming frame on the reader thread (event clips); must be quick
         self.decode_threads = decode_threads
         self.live = is_live(spec.source) if live is None else live
         self.loop = loop
@@ -119,6 +123,8 @@ class FrameSource:
         self.last_error = ""
         self._cap: cv2.VideoCapture | None = None
         self._frame: np.ndarray | None = None
+        self._frame_at = 0.0
+        self.last_frame_at = 0.0  # monotonic time the frame `read` returned last reached the reader
         self._seq = 0
         self._taken = 0
         self._cond = threading.Condition()
@@ -161,6 +167,7 @@ class FrameSource:
             if self._seq == self._taken or self._frame is None:
                 return None
             self._taken = self._seq
+            self.last_frame_at = self._frame_at
             return self._frame
 
     def _open(self) -> cv2.VideoCapture | None:
@@ -202,7 +209,16 @@ class FrameSource:
             self.status = "ended"
             return None
         self.frames_in += 1
+        self.last_frame_at = time.monotonic()
+        self._hook(frame)
         return frame
+
+    def _hook(self, frame: np.ndarray) -> None:
+        if self.on_frame is not None:
+            try:
+                self.on_frame(frame)
+            except Exception as exc:  # a clip problem must not stop the camera
+                self.last_error = f"clip buffer: {type(exc).__name__}: {exc}"
 
     def _read_loop(self) -> None:
         backoff = 1.0
@@ -229,6 +245,7 @@ class FrameSource:
                     backoff = min(backoff * 2, self.reconnect_max_s)
                     continue
                 self._publish(frame)
+                self._hook(frame)
         finally:
             self._release()
             self.status = "ended"
@@ -238,6 +255,7 @@ class FrameSource:
             if self._seq != self._taken:
                 self.dropped += 1
             self._frame = frame
+            self._frame_at = time.monotonic()
             self._seq += 1
             self.frames_in += 1
             self._cond.notify_all()
@@ -264,7 +282,8 @@ class ZoneMonitor(_Monitor):
             ev = self.machine.update(det["track_id"], det["cls"], n, t, tuple(det["box"]))
             if ev is not None:
                 out.append({"type": ev.type, "cls": ev.object_class, "track_id": ev.track_id,
-                            "anchor": [round(v, 4) for v in ev.anchor], "conf": round(float(det["conf"]), 3)})
+                            "anchor": [round(v, 4) for v in ev.anchor], "conf": round(float(det["conf"]), 3),
+                            "box": [round(float(v), 4) for v in det["box"]]})
         self.machine.forget_except(self.tracker.live_ids())
         return out
 
@@ -326,6 +345,7 @@ class Package:
     classes: list[str]
     per_second: float | None  # the package's own sampling rate (classification, segmentation); None = every frame
     new_monitor: Callable[[], _Monitor]
+    zone: list[list[float]] | None = None  # normalised polygon, drawn on alert pictures
 
 
 def load_package(package_dir: str | Path) -> Package:
@@ -336,25 +356,27 @@ def load_package(package_dir: str | Path) -> Package:
     model_path = root / manifest.get("model_file", "model.onnx")
     classes, imgsz = list(manifest["classes"]), int(manifest["imgsz"])
     task = rules.get("task") or "detection"
+    zone_pts = (rules.get("zone") or {}).get("points") or None
     if task == "segmentation":
         seg = Segmenter(model_path, classes, imgsz=imgsz, polygon=(rules.get("zone") or {}).get("points"),
                         min_part=float(infer.get("min_part", SEG_MIN_PART)))
         min_area, confirm = float(infer.get("min_area", 0.01)), int(infer.get("confirm", 3))
         AreaHysteresis(classes, min_area=min_area, confirm=confirm)  # fail on bad thresholds before any camera starts
         return Package(task, classes, float(infer.get("per_second", 2.0)),
-                       lambda: AreaMonitor(seg, classes, min_area, confirm))
+                       lambda: AreaMonitor(seg, classes, min_area, confirm), zone_pts)
     if task == "classification":
         clf = Classifier(model_path, classes, imgsz=imgsz, region=rules.get("region"),
                          polygon=(rules.get("zone") or {}).get("points"))
         confirm = int(infer.get("confirm", 3))
-        return Package(task, classes, float(infer.get("per_second", 10.0)), lambda: StateMonitor(clf, confirm))
+        return Package(task, classes, float(infer.get("per_second", 10.0)), lambda: StateMonitor(clf, confirm),
+                       zone_pts)
     if not rules.get("zone"):
         raise ValueError("This package has no zone rule (photo project): a camera needs a video project's package.")
     det = Detector(model_path, classes, imgsz=imgsz, conf=float(infer.get("conf", 0.25)),
                    iou=float(infer.get("iou", 0.45)), tiling=infer.get("tiling"))
     zone, rule = rules["zone"], rules["rule"]
     zone_from_dict(zone), rule_from_dict(rule)  # validate before any camera starts
-    return Package("detection", classes, None, lambda: ZoneMonitor(det, zone, rule))
+    return Package("detection", classes, None, lambda: ZoneMonitor(det, zone, rule), zone_pts)
 
 
 def rss_mb() -> float | None:
@@ -388,9 +410,14 @@ class _Camera:
     """One camera's reader and worker, and the numbers of the current stats interval."""
 
     def __init__(self, spec: SourceSpec, package: Package, *, max_fps: float | None, loop: bool,
-                 emit: Callable[[dict[str, Any]], None], started: float, source_options: dict[str, Any]) -> None:
+                 emit: Callable[[dict[str, Any]], None], started: float, source_options: dict[str, Any],
+                 alerter: Alerter | None = None, clips: ClipWriter | None = None) -> None:
         self.spec = spec
-        self.source = FrameSource(spec, loop=loop, **source_options)
+        self.package = package
+        self.alerter = alerter
+        self.recorder = ClipRecorder(spec.name, clips.cfg, clips) if alerter and clips else None
+        self.source = FrameSource(spec, loop=loop, on_frame=self.recorder.offer if self.recorder else None,
+                                  **source_options)
         self.monitor = package.new_monitor()
         rates = [r for r in (max_fps, package.per_second) if r]
         self.interval = 1.0 / min(rates) if rates else 0.0
@@ -429,10 +456,13 @@ class _Camera:
                 if wait > 0 and self._stop.wait(wait):
                     break
             frame = self.source.read(timeout=1.0)
+            if self.recorder is not None:
+                self.recorder.poll()  # finishes clips of a stream that stalled
             if frame is None:
                 if self.source.status == "ended":
                     break
                 continue
+            frame_at = self.source.last_frame_at
             next_at = time.monotonic() + self.interval
             t = time.monotonic() - self.started
             start = time.perf_counter()
@@ -450,8 +480,29 @@ class _Camera:
                 self._window_samples += 1
             for ev in events:
                 self.events += 1
-                self.emit({"camera": self.spec.name, "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                           "t": round(t, 3), "sample": self.samples - 1, **ev})
+                full = {"id": uuid.uuid4().hex[:12], "camera": self.spec.name,
+                        "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "t": round(t, 3),
+                        "sample": self.samples - 1, **ev}
+                self.emit(full)
+                if self.alerter is not None:
+                    try:
+                        self._alert(full, frame, frame_at)
+                    except Exception as exc:  # alerts must never stop the camera
+                        self.source.last_error = f"alert: {type(exc).__name__}: {exc}"
+
+    def _alert(self, ev: dict[str, Any], frame: np.ndarray, frame_at: float) -> None:
+        cfg = self.alerter.config  # type: ignore[union-attr]
+        text = caption(cfg.title, self.spec.name, ev, event_text(ev, cfg.language))
+        try:
+            label = f"{ev.get('cls', '')} {float(ev['conf']):.2f}" if "conf" in ev else str(ev.get("cls", ""))
+            jpeg = render_snapshot(frame, zone=self.package.zone, box=ev.get("box"), label=label,
+                                   max_width=cfg.snapshot_width)
+        except (cv2.error, ValueError) as exc:
+            jpeg = None
+            self.source.last_error = f"alert picture: {exc}"
+        self.alerter.submit(Alert("event", self.spec.name, ev, text, jpeg=jpeg, frame_at=frame_at))  # type: ignore[union-attr]
+        if self.recorder is not None:
+            self.recorder.start(ev, text, frame_at)
 
     def snapshot(self, seconds: float) -> dict[str, Any]:
         """This interval's numbers; resets the interval."""
@@ -482,10 +533,15 @@ def run_streams(
     on_stats: Callable[[dict[str, Any]], None] | None = None,
     stop: threading.Event | None = None,
     source_options: dict[str, Any] | None = None,
+    alerts: AlertsConfig | None = None,
+    on_alert_result: Callable[[dict[str, Any]], None] | None = None,
+    alerts_drain_s: float = 10.0,
 ) -> dict[str, Any]:
     """Run the package on every camera until `duration_s` passes, `stop` is set, or every source is a file that
     ended. Events go to `on_event` as they happen; every `stats_every_s` the per-camera numbers and the process memory
-    go to `on_stats`. Returns the totals."""
+    go to `on_stats`. With `alerts`, every event is also sent to the configured channels with its frame (and its
+    clip, if the config asks for clips); each send or failure goes to `on_alert_result`. On stop, queued alerts and
+    clips get `alerts_drain_s` to go out. Returns the totals."""
     if not specs:
         raise ValueError("at least one camera is required")
     names = [s.name for s in specs]
@@ -502,9 +558,25 @@ def run_streams(
             with emit_lock:
                 on_event(ev)
 
+    alerter = Alerter(alerts, on_alert_result) if alerts is not None else None
+    clips: ClipWriter | None = None
+    if alerter is not None and alerts is not None and alerts.clip is not None:
+        clip_word = {"ru": "Клип события"}.get(alerts.language, "Clip of the event")
+
+        def clip_written(clip: Any, path: str) -> None:
+            alerter.submit(Alert("clip", clip.camera, {**clip.event, "event_ids": clip.event_ids},
+                                 f"{clip_word}\n{clip.text}", clip_path=path))
+
+        clips = ClipWriter(alerts.clip, clip_written)
     started = time.monotonic()
     cams = [_Camera(s, package, max_fps=max_fps, loop=loop_files, emit=emit, started=started,
-                    source_options=source_options or {}) for s in specs]
+                    source_options=source_options or {}, alerter=alerter, clips=clips) for s in specs]
+
+    def alert_stats() -> dict[str, Any]:
+        out: dict[str, Any] = {"channels": alerter.stats() if alerter else []}
+        if clips is not None:
+            out["clips"] = {"written": clips.written, "failed": clips.failed, "last_error": clips.last_error}
+        return out
     for cam in cams:
         cam.start()
     rss_start = rss_mb()
@@ -525,9 +597,12 @@ def run_streams(
                 rss = rss_mb()
                 rss_peak = max(rss_peak, rss or 0.0)
                 if on_stats is not None:
-                    on_stats({"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                              "uptime_s": round(now - started, 1), "rss_mb": rss, "threads": threading.active_count(),
-                              "cameras": [c.snapshot(now - last) for c in cams]})
+                    st = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                          "uptime_s": round(now - started, 1), "rss_mb": rss, "threads": threading.active_count(),
+                          "cameras": [c.snapshot(now - last) for c in cams]}
+                    if alerter is not None:
+                        st["alerts"] = alert_stats()
+                    on_stats(st)
                 last = now
     finally:
         for cam in cams:  # every camera is told at once, then all get one shared grace period
@@ -535,9 +610,20 @@ def run_streams(
         deadline = time.monotonic() + STOP_GRACE_S
         for cam in cams:
             cam.join(deadline)
-    return {"task": package.task, "uptime_s": round(time.monotonic() - started, 1), "cpu_name": cpu_name(),
-            "rss_start_mb": rss_start, "rss_peak_mb": rss_peak or None, "rss_end_mb": rss_mb(),
-            "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
-                         "frames_in": c.source.frames_in, "dropped": c.source.dropped,
-                         "reconnects": c.source.reconnects, "errors": c.errors, "last_error": c.source.last_error}
-                        for c in cams]}
+        drain_until = time.monotonic() + alerts_drain_s
+        if clips is not None:  # clips cut short by the stop are written with what they have, then sent
+            for cam in cams:
+                if cam.recorder is not None:
+                    cam.recorder.poll(flush=True)
+            clips.close(max(0.0, drain_until - time.monotonic()))
+        if alerter is not None:
+            alerter.close(max(0.0, drain_until - time.monotonic()))
+    result = {"task": package.task, "uptime_s": round(time.monotonic() - started, 1), "cpu_name": cpu_name(),
+              "rss_start_mb": rss_start, "rss_peak_mb": rss_peak or None, "rss_end_mb": rss_mb(),
+              "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
+                           "frames_in": c.source.frames_in, "dropped": c.source.dropped,
+                           "reconnects": c.source.reconnects, "errors": c.errors, "last_error": c.source.last_error}
+                          for c in cams]}
+    if alerter is not None:
+        result["alerts"] = alert_stats()
+    return result
