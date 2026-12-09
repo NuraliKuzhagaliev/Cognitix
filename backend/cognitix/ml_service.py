@@ -8,7 +8,7 @@ import math
 import time
 from pathlib import Path
 
-from . import config, dataset_health, db, jobs, service, tiling, train_plan
+from . import config, dataset_health, db, events, jobs, service, tiling, train_plan
 
 
 def _latest_dataset(pid: str) -> dict:
@@ -387,8 +387,9 @@ def start_package(pid: str, train_run: str | None = None) -> dict:
         raise service.Invalid("A training is running: package once it has finished, so you can compare the models.")
     train_id, _ = _package_run(pid, train_run)
     project = service.get_project(pid)
-    if not project["zone"] and project["media_kind"] == "video" and project["task"] == "detection":
-        raise service.Invalid("Draw the zone on a frame first: it is part of the rules package.")
+    if (not project["zone"] and project["media_kind"] == "video" and project["task"] == "detection"
+            and any(events.needs_zone(r) for r in project["rules"])):
+        raise service.Invalid("Draw the zone on a frame first: the rules need it and it is part of the package.")
     newest = db.one("SELECT id FROM runs WHERE project_id=? AND kind='train' ORDER BY created_at DESC LIMIT 1", pid)
     # The newest training when the build started: the pipeline counts the package as current only against it.
     return jobs.start(pid, "package", {"train_run": train_id, "newest_train": newest["id"] if newest else None})
@@ -418,7 +419,7 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
                                   params.get("newest_train"))
     pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
                                 imgsz=int(meta["imgsz"]), zone=None if photos else project["zone"],
-                                rule=None if photos else project["rule"],
+                                rule=None, rules=None if photos else project["rules"],
                                 dataset_version=str(meta["dataset_version"]), train_meta=train_meta,
                                 tiling=meta.get("tiling"))
     ctx.progress(1, 3, f"Measuring latency on this CPU (150 {'photos' if photos else 'frames of the project video'})")
@@ -430,8 +431,8 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         run = runtime.run_images(Path(meta["onnx"]), meta["classes"], images, imgsz=int(meta["imgsz"]), tiling=tiles)
         edge_run = {"events": [], "frames": run["images"], "detections": run["counts"], "latency": run["latency"]}
     else:
-        ctx.progress(2, 3, "Running the package: detector → tracker → zone rule")
-        run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rule=project["rule"],
+        ctx.progress(2, 3, "Running the package: detector → tracker → rules")
+        run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rules=project["rules"],
                                 imgsz=int(meta["imgsz"]), max_frames=None, tiling=tiles)
         edge_run = {"events": run["events"], "frames": run["frames"], "latency": run["latency"]}
     rid = db.new_id("run")

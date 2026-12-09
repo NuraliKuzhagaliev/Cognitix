@@ -77,11 +77,17 @@ def _view_event(args: dict, ctx: harness.RunContext) -> harness.ToolResult:
 def _whatif(args: dict, ctx: harness.RunContext) -> harness.ToolResult:
     p = service.get_project(ctx.project_id)
     overrides = json.loads(args["rule_overrides_json"] or "{}")
-    rule_d = {**p["rule"], **{k: v for k, v in overrides.items() if k in p["rule"]}}
-    zone_pts = args["zone_points"] or p["zone"]["points"]
-    rule = events.EventRule(**{k: v for k, v in rule_d.items() if k in events.EventRule.__dataclass_fields__})
-    zone = events.Zone(points=tuple(tuple(pt) for pt in zone_pts))
-    found = events.detect_events(_tracks(ctx.project_id), zone, rule)
+    rules = [dict(r) for r in p["rules"]]
+    idx = next((i for i, r in enumerate(rules) if r["type"] == "zone_entry"), None)
+    if idx is not None:  # the overrides tune the zone-entry rule; the project's other rules run unchanged
+        rules[idx].update({k: v for k, v in overrides.items() if k in rules[idx] and k not in ("id", "type")})
+    zone_pts = args["zone_points"] or (p["zone"] or {}).get("points")
+    zone = events.Zone(points=tuple(tuple(pt) for pt in zone_pts)) if zone_pts else None
+    try:
+        found = events.detect_rule_events(_tracks(ctx.project_id), zone,
+                                          [r for r in rules if zone or not events.needs_zone(r)])
+    except ValueError as exc:
+        return harness.ToolResult(text=f"What-if rejected: {exc}")
     marked = service.list_events(ctx.project_id)
     fp = [e["t"] for e in marked if e["verdict"] == "false_positive"]
     ok = [e["t"] for e in marked if e["verdict"] == "confirmed"]

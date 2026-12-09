@@ -16,7 +16,7 @@ import pytest
 from cognitix.events import ZoneEventMachine
 from cognitix.ml.package import build_package
 from cognitix.ml.runtime import AreaHysteresis, StateSmoother, rule_from_dict, zone_from_dict
-from cognitix.ml.stream import FrameSource, SourceSpec, ZoneMonitor, parse_source, redact, rss_mb, run_streams
+from cognitix.ml.stream import FrameSource, RulesMonitor, SourceSpec, parse_source, redact, rss_mb, run_streams
 from test_ml_runtime import RULE, ZONE, make_constant_onnx, write_video
 
 
@@ -80,11 +80,12 @@ class _ScriptedDetector:
 
 
 def test_zone_monitor_state_stays_bounded_on_an_endless_stream() -> None:
-    mon = ZoneMonitor(_ScriptedDetector(), ZONE, RULE)  # type: ignore[arg-type]
+    mon = RulesMonitor(_ScriptedDetector(), ZONE, [{"type": "zone_entry", **RULE}])  # type: ignore[arg-type]
     # One frame a second: objects 25 s apart, beyond the rule's 5 s cooldown at the same spot.
     events = [ev for n in range(5000) for ev in mon.update(None, n, float(n))]  # type: ignore[arg-type]
     assert len(events) == 200 and {e["type"] for e in events} == {"zone_entry"}  # every object, once
-    assert len(mon.machine._states) <= 1 and len(mon.tracker._tracks) <= 1
+    assert len(mon.rules.rules[0].machine._states) <= 1 and len(mon.tracker._tracks) <= 1
+    assert events[0]["rule_id"] == "r1" and events[0]["conf"] == 0.9 and len(events[0]["box"]) == 4
     # Without forgetting, the machine would keep one state per object that ever passed.
     machine = ZoneEventMachine(zone_from_dict(ZONE), rule_from_dict(RULE))
     for k in range(50):

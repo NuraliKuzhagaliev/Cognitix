@@ -28,8 +28,18 @@ class SpecObject(BaseModel):
 
 
 class SpecEvent(BaseModel):
-    type: Literal["zone_entry", "none"]
+    type: Literal["zone_entry", "dwell", "line_cross", "count", "missing", "proximity", "none"] = Field(
+        description="zone_entry: an object moves into the zone. dwell: an object stays in the zone at least "
+                    "min_seconds. line_cross: an object crosses a line (passages, gates, counting people). count: at "
+                    "least min_count objects are in the zone at once. missing: an object lacks another one it must "
+                    "have on it (a person without a helmet or vest; other_class = the missing item). proximity: an "
+                    "object comes close to an object of other_class (a person near a forklift)")
     subject: str = Field(description="class id that triggers the event")
+    other_class: Optional[str] = Field(description="missing: the class that must be on the subject (e.g. helmet); "
+                                                   "proximity: the other class (e.g. forklift); else null. Must be "
+                                                   "one of objects")
+    min_seconds: Optional[float] = Field(description="dwell: seconds in the zone before the event; else null")
+    min_count: Optional[int] = Field(description="count: how many objects at once make the event; else null")
     zone_name: str = Field(description="Name of the zone in the user's language, e.g. Pedestrian zone")
     interpretation: str = Field(description="How the system understood the trigger verb, in the user's language, one or two sentences")
     ignore: list[str] = Field(description="Situations that must NOT create an event, in the user's language")
@@ -78,6 +88,8 @@ Rules:
 - interpretation: explain plainly how the trigger verb is understood (e.g. "drives into" = the object's floor point moves
   from outside to inside the zone; staying inside is not a new event).
 - detector_prompts: words a generic detector knows; add a broader everyday word when the class is specialised.
+- event.type: pick the kind of rule the request describes (see the field). For missing and proximity both classes
+  must be in objects (e.g. person and helmet). line_cross needs no zone question: the user draws the line later.
 - Prefer anchor=bottom_center for vehicles and people (the point touching the floor).
 - Default debounce: min_outside_frames=2, min_inside_frames=2, cooldown_s=5.
 - Write all user-facing text in the same language as the user's request. Be concise."""

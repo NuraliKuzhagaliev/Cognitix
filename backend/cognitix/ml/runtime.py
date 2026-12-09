@@ -22,9 +22,9 @@ import numpy as np
 import onnxruntime as ort
 
 try:  # inside the repo: cognitix.ml.runtime -> cognitix.events
-    from ..events import EventRule, Zone, ZoneEventMachine
+    from ..events import EventRule, Obj, RuleSet, Zone, ZoneEventMachine, parse_rules
 except ImportError:  # inside the edge package: cognitix_runtime.runtime -> cognitix_runtime.events
-    from .events import EventRule, Zone, ZoneEventMachine  # type: ignore[no-redef]
+    from .events import EventRule, Obj, RuleSet, Zone, ZoneEventMachine, parse_rules  # type: ignore[no-redef]
 
 PROVIDER = "CPUExecutionProvider"
 PAD_VALUE = 114
@@ -726,6 +726,15 @@ def rule_from_dict(rule: dict[str, Any]) -> EventRule:
     return EventRule(**rule)
 
 
+def rules_of(package_rules: dict[str, Any]) -> list[dict[str, Any]]:
+    """The rule list of a package's rules.json: "rules", or the one zone-entry "rule" of older packages."""
+    if package_rules.get("rules"):
+        return list(package_rules["rules"])
+    if package_rules.get("rule"):
+        return [{"id": "r1", "type": "zone_entry", **package_rules["rule"]}]
+    return []
+
+
 def _latency_summary(samples_ms: list[float]) -> dict[str, float]:
     if not samples_ms:
         return {"mean_ms": 0.0, "p95_ms": 0.0, "fps": 0.0}
@@ -747,18 +756,21 @@ def run_video(
     classes: list[str],
     video_path: str | Path,
     *,
-    zone: dict[str, Any],
-    rule: dict[str, Any],
+    zone: dict[str, Any] | None,
+    rule: dict[str, Any] | None = None,
+    rules: list[dict[str, Any]] | None = None,
     imgsz: int = 640,
     conf: float = 0.25,
     iou: float = 0.45,
     max_frames: int | None = None,
     tiling: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Run detector -> tracker -> zone events over a video file, offline on CPU."""
+    """Run detector -> tracker -> the project's rules over a video file, offline on CPU. `rule` is the one
+    zone-entry rule of older callers; `rules` the list."""
     detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
     tracker = IouTracker()
-    machine = ZoneEventMachine(zone_from_dict(zone), rule_from_dict(rule))
+    rule_list = rules if rules is not None else rules_of({"rule": rule})
+    rule_set = RuleSet(zone_from_dict(zone) if zone else None, rule_list)
     cap = _open_video(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     events: list[dict[str, Any]] = []
@@ -776,9 +788,9 @@ def run_video(
             t = frame_idx / fps
             for det in tracked:
                 track_ids.add(det["track_id"])
-                ev = machine.update(det["track_id"], det["cls"], frame_idx, t, tuple(det["box"]))
-                if ev is not None:
-                    events.append(ev.to_dict())
+            objs = [Obj(d["track_id"], d["cls"], tuple(d["box"])) for d in tracked]
+            events.extend(ev.to_dict() for ev in rule_set.step(frame_idx, t, objs))
+            rule_set.forget_except(tracker.live_ids())
             frame_idx += 1
     finally:
         cap.release()
@@ -857,14 +869,14 @@ def run_package_dir(
     if images_dir is not None:
         return run_images(model, manifest["classes"], list_images(images_dir), imgsz=int(manifest["imgsz"]),
                           conf=float(infer.get("conf", 0.25)), iou=float(infer.get("iou", 0.45)), tiling=tiling)
-    if not rules.get("zone"):
-        raise ValueError("This package has no zone rule (photo project): run it with --images <folder>.")
+    if not rules_of(rules):
+        raise ValueError("This package has no event rules (photo project): run it with --images <folder>.")
     return run_video(
         root / manifest.get("model_file", "model.onnx"),
         manifest["classes"],
         video_path,
-        zone=rules["zone"],
-        rule=rules["rule"],
+        zone=rules.get("zone"),
+        rules=rules_of(rules),
         imgsz=int(manifest["imgsz"]),
         conf=float(infer.get("conf", 0.25)),
         iou=float(infer.get("iou", 0.45)),

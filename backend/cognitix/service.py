@@ -92,18 +92,85 @@ def _frame_dict(row, counts: dict | None = None) -> dict:
     return d
 
 
+def project_rules(row) -> list[dict]:
+    """The project's rule list. Projects from before rule lists keep their one zone-entry rule (rule_json)."""
+    stored = db.loads(row["rules_json"]) if "rules_json" in row.keys() else None
+    if stored is not None:  # an empty list is a choice: no rules
+        return stored
+    legacy = _clamped_zone_rule(db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"])))
+    return [events.parse_rule({"id": "r1", "type": "zone_entry", **legacy})]
+
+
+def _num_or(v: object, default: float, lo: float, hi: float) -> float:
+    """A number from the planner or an old rule, clamped to the range the rules accept; junk -> default."""
+    try:
+        x = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return default
+    return default if x != x or x in (float("inf"), float("-inf")) else max(lo, min(hi, x))
+
+
+def _clamped_zone_rule(rule: dict) -> dict:
+    """Old rule_json and planner numbers were never range-checked: bring them into the zone-entry rule's ranges so
+    an old project or an odd plan still opens."""
+    keep = {k: rule[k] for k in ("object_class", "dedupe_radius") if k in rule}
+    out = {**keep, "anchor": rule.get("anchor") if rule.get("anchor") in ("bottom_center", "center") else
+           "bottom_center",
+           "min_outside_frames": int(_num_or(rule.get("min_outside_frames"), 2, 1, 30)),
+           "min_inside_frames": int(_num_or(rule.get("min_inside_frames"), 2, 1, 30)),
+           "min_motion": _num_or(rule.get("min_motion"), 0.01, 0, 0.5),
+           "cooldown_s": _num_or(rule.get("cooldown_s"), 5.0, 0, 600)}
+    if "dedupe_radius" in out:
+        out["dedupe_radius"] = _num_or(out["dedupe_radius"], 0.08, 0, 0.5)
+    if not isinstance(out.get("object_class"), str) or not out["object_class"].strip():
+        out["object_class"] = "object"
+    return out
+
+
+def first_zone_rule(rules: list[dict], spec: dict | None) -> dict:
+    """The first zone-entry rule's settings (what the zone-boundary checks and the event agent tune)."""
+    for r in rules:
+        if r["type"] == "zone_entry":
+            return {k: v for k, v in r.items() if k not in ("id", "type", "name")}
+    return default_rule(spec)
+
+
 def default_rule(spec: dict | None) -> dict:
     ev = (spec or {}).get("event") or {}
     objects = (spec or {}).get("objects") or [{"name": "object"}]
     base = events.EventRule(object_class=ev.get("subject") or objects[0]["name"])
-    return {
+    return _clamped_zone_rule({
         "object_class": base.object_class,
         "anchor": ev.get("anchor", base.anchor),
-        "min_outside_frames": int(ev.get("min_outside_frames", base.min_outside_frames)),
-        "min_inside_frames": int(ev.get("min_inside_frames", base.min_inside_frames)),
+        "min_outside_frames": ev.get("min_outside_frames", base.min_outside_frames),
+        "min_inside_frames": ev.get("min_inside_frames", base.min_inside_frames),
         "min_motion": base.min_motion,
-        "cooldown_s": float(ev.get("cooldown_s", base.cooldown_s)),
-    }
+        "cooldown_s": ev.get("cooldown_s", base.cooldown_s),
+    })
+
+
+def default_rules(spec: dict | None) -> list[dict]:
+    """The first rule from the planner's spec: its event type and numbers, else a zone entry for the subject."""
+    ev = (spec or {}).get("event") or {}
+    base = {"id": "r1", "type": "zone_entry", **default_rule(spec)}
+    kind = ev.get("type")
+    rule: dict = {"id": "r1", "type": kind, "object_class": base["object_class"]}
+    if kind == "dwell":
+        rule["min_seconds"] = _num_or(ev.get("min_seconds") or 30, 30, 1, 86400)
+    elif kind == "line_cross":
+        rule["line"] = [[0.1, 0.6], [0.9, 0.6]]  # a starting line across the frame; the user moves it in Improve
+    elif kind == "count":
+        rule["min_count"] = int(_num_or(ev.get("min_count") or 2, 2, 1, 1000))
+    elif kind == "missing":
+        rule["required_class"] = ev.get("other_class")
+    elif kind == "proximity":
+        rule["other_class"] = ev.get("other_class")
+    else:
+        return [events.parse_rule(base)]
+    try:
+        return [events.parse_rule(rule)]
+    except ValueError:  # e.g. the planner named no second class: fall back to the zone entry
+        return [events.parse_rule(base)]
 
 
 # ---------- projects ----------
@@ -180,7 +247,8 @@ def get_project(pid: str) -> dict:
         "task": task_of(spec),
         "class_region": class_region(db.loads(row["zone_json"])) if task_of(spec) == "classification" else None,
         "zone_version": row["zone_version"],
-        "rule": db.loads(row["rule_json"]) or default_rule(spec),
+        "rule": first_zone_rule(project_rules(row), spec),
+        "rules": project_rules(row),
         "rule_version": row["rule_version"],
         "video": vid,
         "media_kind": (vid or {}).get("kind", "video"),
@@ -309,6 +377,7 @@ def run_planner(pid: str) -> dict:
     }
     if row["rule_version"] == 0:
         fields["rule_json"] = db.dumps(default_rule(spec))
+        fields["rules_json"] = db.dumps(default_rules(spec))
     _touch(pid, **fields)
     return {"project": get_project(pid), "cost_usd": result.cost_usd}
 
@@ -335,9 +404,14 @@ def update_spec(pid: str, spec: dict) -> dict:
     old = [o["name"] for o in (db.loads(row["spec_json"]) or {}).get("objects", [])]
     new = [o["name"] for o in spec["objects"]]
     if len(old) == len(new):  # same list, edited in place: carry existing boxes over to the renamed class
-        for before_name, after_name in zip(old, new):
-            if before_name != after_name and after_name not in old:
-                db.execute("UPDATE objects SET cls=? WHERE project_id=? AND cls=?", after_name, pid, before_name)
+        renamed = {b: a for b, a in zip(old, new) if b != a and a not in old}
+        for before_name, after_name in renamed.items():
+            db.execute("UPDATE objects SET cls=? WHERE project_id=? AND cls=?", after_name, pid, before_name)
+        stored = db.loads(row["rules_json"])
+        if renamed and stored:  # rules name classes too: keep them on the renamed class
+            moved = [{k: renamed.get(v, v) if k in ("object_class", "other_class", "required_class") else v
+                      for k, v in r.items()} for r in stored]
+            _touch(pid, rules_json=db.dumps(moved), rule_json=db.dumps(first_zone_rule(moved, spec)))
     _touch(pid, spec_json=db.dumps(spec), spec_version=row["spec_version"] + 1)
     # New object names or detector words: the free detector may look at still-unlabeled frames again.
     db.execute("UPDATE frames SET prelabeled=0 WHERE project_id=? AND status='pending'", pid)
@@ -1265,7 +1339,7 @@ def flag_disputes(pid: str) -> None:
     if task_of(db.loads(row["spec_json"])) == "classification":
         return _flag_class_disputes(pid)
     zone = db.loads(row["zone_json"])
-    rule = db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"]))
+    rule = first_zone_rule(project_rules(row), db.loads(row["spec_json"]))
     frames = db.all_rows("SELECT * FROM frames WHERE project_id=? AND status='proposed' ORDER BY t", pid)
     objs = {f["id"]: [_object_dict(o) for o in db.all_rows("SELECT * FROM objects WHERE frame_id=? AND state!='rejected'", f["id"])]
             for f in frames}
@@ -1758,8 +1832,12 @@ def set_zone(pid: str, points: list, name: str | None = None) -> dict:
 
 
 def set_rule(pid: str, rule: dict) -> dict:
+    """Edits the first zone-entry rule (the original single-rule editor and API); other rules stay as they are."""
     row = _project_row(pid)
-    current = db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"]))
+    rules = project_rules(row)
+    idx = next((i for i, r in enumerate(rules) if r["type"] == "zone_entry"), None)
+    current = rules[idx] if idx is not None else {"id": _free_rule_id(rules), "type": "zone_entry",
+                                                  **default_rule(db.loads(row["spec_json"]))}
     merged = {**current}
     for k in ("min_outside_frames", "min_inside_frames"):
         if k in rule:
@@ -1771,8 +1849,41 @@ def set_rule(pid: str, rule: dict) -> dict:
         merged["anchor"] = rule["anchor"]
     if rule.get("object_class"):
         merged["object_class"] = str(rule["object_class"])
-    _record(pid, "rule", pid, "edit_rule", current, merged)
-    _touch(pid, rule_json=db.dumps(merged), rule_version=row["rule_version"] + 1)
+    new = list(rules)
+    if idx is None:
+        new.insert(0, merged)
+    else:
+        new[idx] = merged
+    return set_rules(pid, new)
+
+
+def _free_rule_id(rules: list[dict]) -> str:
+    used = {r.get("id") for r in rules}
+    return next(f"r{n}" for n in range(1, 1000) if f"r{n}" not in used)
+
+
+def set_rules(pid: str, rules: list) -> dict:
+    """Replaces the project's rule list (checked by events.parse_rules) and re-checks events on cached tracks."""
+    row = _project_row(pid)
+    spec = db.loads(row["spec_json"])
+    if not isinstance(rules, list):
+        raise Invalid("rules must be a list")
+    for r in rules:  # rules without an id get the first free one
+        if isinstance(r, dict) and not r.get("id"):
+            r["id"] = _free_rule_id([x for x in rules if isinstance(x, dict)])
+    try:
+        parsed = events.parse_rules(rules)  # a rule that needs a zone may wait for one (recheck says so)
+    except ValueError as exc:
+        raise Invalid(str(exc)) from None
+    known = {o["name"] for o in (spec or {}).get("objects") or []}
+    for i, r in enumerate(parsed):
+        for key in ("object_class", "other_class", "required_class"):
+            if key in r and known and r[key] not in known:
+                raise Invalid(f"rule {i + 1}: '{r[key]}' is not a class of this project ({', '.join(sorted(known))})")
+    current = project_rules(row)
+    _record(pid, "rule", pid, "edit_rules", current, parsed)
+    _touch(pid, rules_json=db.dumps(parsed), rule_json=db.dumps(first_zone_rule(parsed, spec)),
+           rule_version=row["rule_version"] + 1)
     return {"project": get_project(pid), "recheck": recheck_events(pid)}
 
 
@@ -1811,41 +1922,62 @@ def latest_tracks(pid: str) -> tuple[str, list[dict]] | None:
     return (row["id"], db.loads(row["tracks_json"])) if row else None
 
 
+def _event_key(rule_id: str | None, kind: str, track_id: str | None, frame: int, detail: dict,
+               object_class: str | None = None) -> tuple:
+    """Events from before rule lists stored no class: "*" matches any."""
+    return rule_id, kind, object_class or detail.get("object_class") or "*", track_id, frame, detail.get("other_track")
+
+
 def recheck_events(pid: str) -> dict:
-    """Re-evaluate the event rule on cached tracks: no detector, no tracker, no Claude call."""
+    """Re-evaluate the project's rules on cached tracks: no detector, no tracker, no Claude call. Rules that need a
+    zone wait until one is drawn."""
     row = _project_row(pid)
     latest = latest_tracks(pid)
     zone = db.loads(row["zone_json"])
-    if not latest or not zone:
-        return {"events": 0, "skipped": "no tracks or no zone"}
+    rules = project_rules(row)
+    usable = [r for r in rules if zone or not events.needs_zone(r)]
+    waiting = [r["id"] for r in rules if r not in usable]
+    if not latest:
+        return {"events": 0, "skipped": "no tracks", "waiting_for_zone": waiting}
     run_id, tracks = latest
-    rule_d = db.loads(row["rule_json"]) or default_rule(db.loads(row["spec_json"]))
-    rule = events.EventRule(**rule_d)
-    z = events.Zone(points=tuple(tuple(p) for p in zone["points"]), name=zone.get("name", "zone"))
+    z = events.Zone(points=tuple(tuple(p) for p in zone["points"]), name=zone.get("name", "zone")) if zone else None
     track_objs = [
         events.Track(id=t["id"], object_class=t["cls"],
                      points=[events.TrackPoint(frame=p["frame"], t=p["t"], box=tuple(p["box"])) for p in t["points"]])
         for t in tracks
     ]
-    found = events.detect_events(track_objs, z, rule)
-    verdicts = {(r["track_id"], r["frame_no"]): r["verdict"] for r in
-                db.all_rows("SELECT track_id, frame_no, verdict FROM events WHERE project_id=? AND origin='rule'", pid)}
+    found = events.detect_rule_events(track_objs, z, usable)
+    first_id = next((r["id"] for r in rules if r["type"] == "zone_entry"), None)
+    # A verdict belongs to one event: the rule (id, kind and class, as an id can be reused by a new rule), the
+    # track, the frame and, for proximity, the other object (one person near two forklifts: two events, one frame).
+    verdicts = {_event_key(r["rule_id"] or first_id, r["type"] or "zone_entry", r["track_id"], r["frame_no"],
+                           db.loads(r["detail_json"]) or {}): r["verdict"] for r in
+                db.all_rows("SELECT rule_id, type, track_id, frame_no, verdict, detail_json FROM events WHERE "
+                            "project_id=? AND origin='rule' AND verdict IS NOT NULL", pid)}
     db.execute("DELETE FROM events WHERE project_id=? AND origin='rule'", pid)
     for ev in found:
         db.execute(
             "INSERT INTO events(id, project_id, run_id, track_id, frame_no, t, origin, verdict, zone_version, rule_version, "
-            "created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            db.new_id("evt"), pid, run_id, ev.track_id, ev.frame, ev.t, "rule", verdicts.get((ev.track_id, ev.frame)),
+            "created_at, rule_id, type, detail_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            db.new_id("evt"), pid, run_id, ev.track_id, ev.frame, ev.t, "rule",
+            verdicts.get(_event_key(ev.rule_id, ev.type, ev.track_id, ev.frame, ev.detail, ev.object_class),
+                         verdicts.get(_event_key(ev.rule_id, ev.type, ev.track_id, ev.frame, ev.detail, "*"))),
             row["zone_version"], row["rule_version"], db.now(),
+            ev.rule_id, ev.type, db.dumps({**ev.detail, "object_class": ev.object_class, "anchor": ev.anchor}),
         )
-    return {"events": len(found), "tracks": len(tracks), "zone_version": row["zone_version"],
-            "rule_version": row["rule_version"]}
+    per_rule = {r["id"]: sum(e.rule_id == r["id"] for e in found) for r in usable}
+    return {"events": len(found), "per_rule": per_rule, "tracks": len(tracks), "zone_version": row["zone_version"],
+            "rule_version": row["rule_version"], "waiting_for_zone": waiting}
 
 
 def list_events(pid: str) -> list[dict]:
     rows = db.all_rows("SELECT * FROM events WHERE project_id=? ORDER BY t", pid)
+    first_id = next((r["id"] for r in project_rules(_project_row(pid)) if r["type"] == "zone_entry"), None)
     return [{"id": r["id"], "track_id": r["track_id"], "frame_no": r["frame_no"], "t": r["t"], "origin": r["origin"],
              "verdict": r["verdict"], "zone_version": r["zone_version"], "rule_version": r["rule_version"],
+             "rule_id": r["rule_id"] or (first_id if r["origin"] == "rule" else None),
+             "type": r["type"] or ("zone_entry" if r["origin"] == "rule" else None),
+             "detail": db.loads(r["detail_json"]) or {},
              "thumb_url": f"/api/projects/{pid}/video/frame?frame_no={r['frame_no']}"} for r in rows]
 
 

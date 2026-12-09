@@ -138,6 +138,10 @@ class RuleIn(BaseModel):
     cooldown_s: Optional[float] = Field(None, ge=0, le=600)
 
 
+class RulesIn(BaseModel):
+    rules: list[dict[str, Any]] = Field(..., max_length=20)  # each rule is checked by events.parse_rule
+
+
 class CopilotIn(BaseModel):
     question: str = Field(..., max_length=2000)
     frame_id: Optional[str] = Field(None, max_length=40)
@@ -473,6 +477,11 @@ def download_dataset(pid: str, did: str) -> FileResponse:
 @app.put("/api/projects/{pid}/zone")
 def put_zone(pid: str, body: ZoneIn) -> dict:
     return service.set_zone(pid, body.points, body.name)
+
+
+@app.put("/api/projects/{pid}/rules")
+def put_rules(pid: str, body: RulesIn) -> dict:
+    return service.set_rules(pid, body.rules)
 
 
 @app.put("/api/projects/{pid}/rule")

@@ -29,12 +29,12 @@ import numpy as np
 
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, IouTracker, Segmenter, StateSmoother,
-                      cpu_name, rule_from_dict, zone_from_dict)
+                      cpu_name, rules_of, zone_from_dict)
 
 try:  # inside the repo: cognitix.ml.stream -> cognitix.events
-    from ..events import ZoneEventMachine
+    from ..events import Obj, RuleSet, parse_rules
 except ImportError:  # inside the edge package: cognitix_runtime.stream -> cognitix_runtime.events
-    from .events import ZoneEventMachine  # type: ignore[no-redef]
+    from .events import Obj, RuleSet, parse_rules  # type: ignore[no-redef]
 
 # OpenCV's FFmpeg backend reads RTSP over UDP by default, which drops packets on Wi-Fi and busy networks and smears
 # the picture. TCP is what IP camera vendors recommend for recording; the user's own setting wins.
@@ -268,23 +268,40 @@ class _Monitor:
         raise NotImplementedError
 
 
-class ZoneMonitor(_Monitor):
-    """Detector -> tracker -> zone-entry events; the state of tracks that left is dropped."""
+class RulesMonitor(_Monitor):
+    """Detector -> tracker -> the package's rules (zone entry, dwell, line, count, missing, proximity); the state of
+    tracks that left is dropped."""
 
-    def __init__(self, detector: Detector, zone: dict[str, Any], rule: dict[str, Any]) -> None:
+    def __init__(self, detector: Detector, zone: dict[str, Any] | None, rules: list[dict[str, Any]]) -> None:
         self.detector = detector
         self.tracker = IouTracker()
-        self.machine = ZoneEventMachine(zone_from_dict(zone), rule_from_dict(rule))
+        self.rules = RuleSet(zone_from_dict(zone) if zone else None, rules)
+        self.names = {r["id"]: r.get("name") or "" for r in parse_rules(rules, has_zone=zone is not None)}
 
     def update(self, frame: np.ndarray, n: int, t: float) -> list[dict[str, Any]]:
+        tracked = self.tracker.update(self.detector.detect(frame))
+        conf = {d["track_id"]: float(d["conf"]) for d in tracked}
+        objs = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"])) for d in tracked]
         out = []
-        for det in self.tracker.update(self.detector.detect(frame)):
-            ev = self.machine.update(det["track_id"], det["cls"], n, t, tuple(det["box"]))
-            if ev is not None:
-                out.append({"type": ev.type, "cls": ev.object_class, "track_id": ev.track_id,
-                            "anchor": [round(v, 4) for v in ev.anchor], "conf": round(float(det["conf"]), 3),
-                            "box": [round(float(v), 4) for v in det["box"]]})
-        self.machine.forget_except(self.tracker.live_ids())
+        for ev in self.rules.step(n, t, objs):
+            detail = dict(ev.detail)
+            item: dict[str, Any] = {"type": ev.type, "rule_id": ev.rule_id, "cls": ev.object_class}
+            if self.names.get(ev.rule_id):
+                item["rule_name"] = self.names[ev.rule_id]
+            if ev.track_id is not None:
+                item["track_id"] = ev.track_id
+                if ev.track_id in conf:
+                    item["conf"] = round(conf[ev.track_id], 3)
+            if ev.anchor is not None:
+                item["anchor"] = [round(v, 4) for v in ev.anchor]
+            for key in ("box", "other_box"):
+                if key in detail:
+                    item[key] = [round(float(v), 4) for v in detail.pop(key)]
+            if "boxes" in detail:
+                item["boxes"] = [[round(float(v), 4) for v in b] for b in detail.pop("boxes")]
+            item.update(detail)
+            out.append(item)
+        self.rules.forget_except(self.tracker.live_ids())
         return out
 
 
@@ -346,6 +363,7 @@ class Package:
     per_second: float | None  # the package's own sampling rate (classification, segmentation); None = every frame
     new_monitor: Callable[[], _Monitor]
     zone: list[list[float]] | None = None  # normalised polygon, drawn on alert pictures
+    lines: dict[str, list[list[float]]] | None = None  # rule id -> its line, drawn on that rule's alert pictures
 
 
 def load_package(package_dir: str | Path) -> Package:
@@ -370,13 +388,17 @@ def load_package(package_dir: str | Path) -> Package:
         confirm = int(infer.get("confirm", 3))
         return Package(task, classes, float(infer.get("per_second", 10.0)), lambda: StateMonitor(clf, confirm),
                        zone_pts)
-    if not rules.get("zone"):
-        raise ValueError("This package has no zone rule (photo project): a camera needs a video project's package.")
+    rule_list = rules_of(rules)
+    if not rule_list:
+        raise ValueError("This package has no event rules (photo project): a camera needs a video project's package.")
+    zone = rules.get("zone") or None
+    parsed = parse_rules(rule_list, has_zone=zone is not None)  # validate before any camera starts
+    if zone:
+        zone_from_dict(zone)
     det = Detector(model_path, classes, imgsz=imgsz, conf=float(infer.get("conf", 0.25)),
                    iou=float(infer.get("iou", 0.45)), tiling=infer.get("tiling"))
-    zone, rule = rules["zone"], rules["rule"]
-    zone_from_dict(zone), rule_from_dict(rule)  # validate before any camera starts
-    return Package("detection", classes, None, lambda: ZoneMonitor(det, zone, rule), zone_pts)
+    lines = {r["id"]: r["line"] for r in parsed if r["type"] == "line_cross"}
+    return Package("detection", classes, None, lambda: RulesMonitor(det, zone, rule_list), zone_pts, lines or None)
 
 
 def rss_mb() -> float | None:
@@ -495,8 +517,10 @@ class _Camera:
         text = caption(cfg.title, self.spec.name, ev, event_text(ev, cfg.language))
         try:
             label = f"{ev.get('cls', '')} {float(ev['conf']):.2f}" if "conf" in ev else str(ev.get("cls", ""))
+            others = [ev["other_box"]] if ev.get("other_box") else list(ev.get("boxes") or [])
             jpeg = render_snapshot(frame, zone=self.package.zone, box=ev.get("box"), label=label,
-                                   max_width=cfg.snapshot_width)
+                                   max_width=cfg.snapshot_width, others=others,
+                                   line=(self.package.lines or {}).get(str(ev.get("rule_id"))))
         except (cv2.error, ValueError) as exc:
             jpeg = None
             self.source.last_error = f"alert picture: {exc}"

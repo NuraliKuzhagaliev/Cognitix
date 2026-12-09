@@ -193,6 +193,12 @@ def _migrate(conn: sqlite3.Connection) -> None:
     ocols = {r[1] for r in conn.execute("PRAGMA table_info(objects)")}
     if "mask_json" not in ocols:  # polygons normalised 0..1 (masks.py); NULL = box only
         conn.execute("ALTER TABLE objects ADD COLUMN mask_json TEXT")
+    if "rules_json" not in cols:  # list of rules (events.py RuleSet); NULL = the one zone-entry rule of rule_json
+        conn.execute("ALTER TABLE projects ADD COLUMN rules_json TEXT")
+    ecols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
+    for col in ("rule_id", "type", "detail_json"):  # which rule fired, its kind and its numbers
+        if col not in ecols:
+            conn.execute(f"ALTER TABLE events ADD COLUMN {col} TEXT")
 
 
 def is_initialized() -> bool:

@@ -18,7 +18,7 @@ import type {
   PipelineStatus,
   PlanSettings,
   Project,
-  Rule,
+  RuleDef,
   Spec,
   TrainPlan,
   TrainStatus,
@@ -131,8 +131,8 @@ export const api = {
   createDataset: (pid: string) => request<Dataset>("POST", `/api/projects/${pid}/datasets`),
   putZone: (pid: string, points: [number, number][], name?: string) =>
     request<{ project: Project; recheck: Record<string, unknown> }>("PUT", `/api/projects/${pid}/zone`, { points, name }),
-  putRule: (pid: string, rule: Partial<Rule>) =>
-    request<{ project: Project; recheck: Record<string, unknown> }>("PUT", `/api/projects/${pid}/rule`, rule),
+  putRules: (pid: string, rules: RuleDef[]) =>
+    request<{ project: Project; recheck: Record<string, unknown> }>("PUT", `/api/projects/${pid}/rules`, { rules }),
   startTracks: (pid: string) => request<Job>("POST", `/api/projects/${pid}/tracks`),
   events: (pid: string) => request<CvEvent[]>("GET", `/api/projects/${pid}/events`),
   verdict: (pid: string, eid: string, verdict: string | null, reason?: string) =>

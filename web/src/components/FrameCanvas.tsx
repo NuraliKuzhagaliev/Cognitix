@@ -14,7 +14,8 @@ export interface CanvasObject {
   mask?: number[][] | null;
 }
 
-type Mode = "select" | "draw" | "zone";
+type Mode = "select" | "draw" | "zone" | "line";
+export type LinePts = [number, number][];
 type Handle = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 
 interface Props {
@@ -37,7 +38,12 @@ interface Props {
   suggestions?: { id: string; box: Box; label: string }[];
   /** Draw object masks (default true). */
   showMasks?: boolean;
+  /** A rule's line (0, 1 or 2 points). In line mode clicks place its ends and the ends can be dragged. */
+  line?: LinePts | null;
+  onLineChange?: (points: LinePts) => void;
 }
+
+const LINE_COLOR = "#38d6ff";
 
 const SUGGESTION_COLOR = "#b48cff";
 
@@ -81,7 +87,8 @@ type Drag =
   | { kind: "move"; id: string; start: [number, number]; orig: Box }
   | { kind: "handle"; id: string; handle: Handle; orig: Box }
   | { kind: "draw"; start: [number, number] }
-  | { kind: "vertex"; index: number };
+  | { kind: "vertex"; index: number }
+  | { kind: "lineEnd"; index: number };
 
 export function FrameCanvas(p: Props) {
   const lang = useLang();
@@ -90,6 +97,7 @@ export function FrameCanvas(p: Props) {
   const [draft, setDraft] = useState<{ id: string; box: Box } | null>(null);
   const [drawBox, setDrawBox] = useState<Box | null>(null);
   const [zoneDraft, setZoneDraft] = useState<[number, number][] | null>(null);
+  const [lineDraft, setLineDraft] = useState<LinePts | null>(null);
   const mode = p.mode ?? "select";
   const W = p.width;
   const H = p.height;
@@ -127,6 +135,9 @@ export function FrameCanvas(p: Props) {
       setDrawBox([pt[0], pt[1], pt[0], pt[1]]);
     } else if (mode === "zone") {
       if (p.zoneAppend) p.onZoneChange?.([...(p.zone ?? []), pt]);
+    } else if (mode === "line") {
+      const cur = p.line ?? [];
+      if (cur.length < 2) p.onLineChange?.([...cur, pt]); // a finished line is moved by its ends, not replaced
     } else {
       p.onSelect?.(null);
     }
@@ -156,6 +167,8 @@ export function FrameCanvas(p: Props) {
     } else if (d.kind === "vertex" && p.zone) {
       const next = p.zone.map((v, i) => (i === d.index ? ([x, y] as [number, number]) : v));
       setZoneDraft(next);
+    } else if (d.kind === "lineEnd" && p.line) {
+      setLineDraft(p.line.map((v, i) => (i === d.index ? ([x, y] as [number, number]) : v)));
     }
   }
 
@@ -174,10 +187,14 @@ export function FrameCanvas(p: Props) {
     } else if (d.kind === "vertex" && zoneDraft) {
       p.onZoneChange?.(zoneDraft);
       setZoneDraft(null);
+    } else if (d.kind === "lineEnd" && lineDraft) {
+      p.onLineChange?.(lineDraft);
+      setLineDraft(null);
     }
   }
 
   const zonePts = zoneDraft ?? p.zone ?? null;
+  const linePts = lineDraft ?? p.line ?? null;
   const sx = (v: number) => v * W;
   const sy = (v: number) => v * H;
   const editable = mode === "select" && !!p.onBoxCommit;
@@ -193,7 +210,7 @@ export function FrameCanvas(p: Props) {
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
-        style={{ cursor: mode === "draw" || mode === "zone" ? "crosshair" : "default" }}
+        style={{ cursor: mode === "draw" || mode === "zone" || mode === "line" ? "crosshair" : "default" }}
       >
         {zonePts && zonePts.length > 0 && (
           <g>
@@ -218,6 +235,50 @@ export function FrameCanvas(p: Props) {
                   onPointerDown={(e) => down(e, { kind: "vertex", index: i })}
                 />
               ))}
+          </g>
+        )}
+        {linePts && linePts.length > 0 && (
+          <g>
+            {linePts.length === 2 && (() => {
+              const [[ax, ay], [bx, by]] = linePts;
+              const mx = sx((ax + bx) / 2);
+              const my = sy((ay + by) / 2);
+              const dx = sx(bx - ax);
+              const dy = sy(by - ay);
+              const len = Math.hypot(dx, dy) || 1;
+              // "forward" = towards the right-hand side of point 1 -> point 2 (image coordinates, y down).
+              const nx = (-dy / len) * 28 * px;
+              const ny = (dx / len) * 28 * px;
+              return (
+                <>
+                  <line x1={sx(ax)} y1={sy(ay)} x2={sx(bx)} y2={sy(by)} stroke={LINE_COLOR} strokeWidth={stroke * 1.8} />
+                  <line x1={mx} y1={my} x2={mx + nx} y2={my + ny} stroke={LINE_COLOR} strokeWidth={stroke * 1.4} markerEnd="url(#fc-arrow)" />
+                </>
+              );
+            })()}
+            <defs>
+              <marker id="fc-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+                <path d="M0,0 L10,5 L0,10 z" fill={LINE_COLOR} />
+              </marker>
+            </defs>
+            {linePts.map(([x, y], i) => (
+              <g key={i}>
+                <circle
+                  cx={sx(x)}
+                  cy={sy(y)}
+                  r={hs * 0.9}
+                  fill="#141518"
+                  stroke={LINE_COLOR}
+                  strokeWidth={stroke}
+                  style={{ cursor: mode === "line" ? "grab" : "default" }}
+                  pointerEvents={mode === "line" ? "all" : "none"}
+                  onPointerDown={(e) => down(e, { kind: "lineEnd", index: i })}
+                />
+                <text x={sx(x) + hs} y={sy(y) - hs * 0.4} className="box-label" fill={LINE_COLOR} fontSize={font} strokeWidth={3 * px} pointerEvents="none">
+                  {i + 1}
+                </text>
+              </g>
+            ))}
           </g>
         )}
         {(p.objects ?? []).map((o) => {

@@ -45,6 +45,32 @@ export interface Rule {
   cooldown_s: number;
 }
 
+export type RuleType = "zone_entry" | "dwell" | "line_cross" | "count" | "missing" | "proximity";
+
+/** One rule of the project's rule list (backend events.parse_rule fills the defaults). */
+export interface RuleDef {
+  id: string;
+  type: RuleType;
+  name: string;
+  object_class: string;
+  anchor?: "bottom_center" | "center";
+  min_outside_frames?: number;
+  min_inside_frames?: number;
+  min_motion?: number;
+  cooldown_s?: number;
+  dedupe_radius?: number;
+  min_seconds?: number;
+  line?: [number, number][];
+  direction?: "both" | "forward" | "backward";
+  min_count?: number;
+  area?: "zone" | "frame";
+  confirm_s?: number;
+  required_class?: string;
+  part?: "top" | "whole";
+  other_class?: string;
+  max_distance?: number;
+}
+
 export interface Zone {
   points: [number, number][];
   name: string;
@@ -116,6 +142,7 @@ export interface Project {
   zone: Zone | null;
   zone_version: number;
   rule: Rule;
+  rules: RuleDef[];
   rule_version: number;
   video: VideoState | null;
   media_kind: MediaKind;
@@ -277,6 +304,10 @@ export interface CvEvent {
   verdict: "false_positive" | "confirmed" | "missed" | null;
   zone_version: number;
   rule_version: number;
+  /** Which rule fired, its kind and its numbers (seconds, direction, count, other_class, distance...). */
+  rule_id: string | null;
+  type: RuleType | null;
+  detail: Record<string, unknown>;
   thumb_url: string;
 }
 

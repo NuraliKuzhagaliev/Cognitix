@@ -3,7 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api, frameLabel, timecode, videoInfo } from "../api";
 import { useWs } from "../components/context";
 import { JobPanel } from "../components/JobPanel";
-import { RuleEditor, ZoneEditor } from "../components/ZoneRule";
+import { eventDetail, eventRuleLabel, RulesEditor } from "../components/RulesEditor";
+import { ZoneEditor } from "../components/ZoneRule";
+import { useP } from "../i18n.parts";
 import { isActive } from "../hooks";
 import { useS } from "../i18n.stages";
 import type { CvEvent, Frame } from "../types";
@@ -14,7 +16,9 @@ const CLIP_AFTER = 3;
 export function Improve() {
   const ws = useWs();
   const s = useS();
+  const t = useP();
   const p = ws.project;
+  const objLabel = (c: string | undefined) => p.spec?.objects.find((o) => o.name === c)?.label_ru ?? c ?? "?";
   const [events, setEvents] = useState<CvEvent[]>([]);
   const [frame, setFrame] = useState<Frame | null>(null);
   const [current, setCurrent] = useState<CvEvent | null>(null);
@@ -187,10 +191,12 @@ export function Improve() {
                   ) : e.verdict === "confirmed" ? (
                     <span className="pill ok">{s("improve.confirmed")}</span>
                   ) : (
-                    <span className="pill accent">{s("improve.zoneEntry")}</span>
+                    <span className="pill accent">{eventRuleLabel(e, p.rules, t)}</span>
                   )}
+                  {e.origin === "rule" && (e.verdict !== null) && <span className="faint" style={{ fontSize: 12 }}>{eventRuleLabel(e, p.rules, t)}</span>}
                 </div>
                 <span className="muted" style={{ fontSize: 13 }}>
+                  {eventDetail(e, objLabel, t) ? `${eventDetail(e, objLabel, t)} · ` : ""}
                   {e.track_id ? s("improve.track", { n: e.track_id }) : ""}
                   {s("improve.meta", { n: e.frame_no, before: CLIP_BEFORE, after: CLIP_AFTER })}
                 </span>
@@ -238,7 +244,7 @@ export function Improve() {
         <h2 id="rule-h" style={{ fontSize: 20, marginBottom: 12 }}>
           {s("improve.rule")}
         </h2>
-        <RuleEditor onSaved={onRecheck} />
+        <RulesEditor frame={frame} onSaved={onRecheck} />
       </section>
       {error && <div className="notice error">{error}</div>}
     </div>

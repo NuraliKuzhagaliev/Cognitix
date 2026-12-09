@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from .runtime import MIN_ZONE_AREA, polygon_area, rule_from_dict, zone_from_dict
+from .runtime import MIN_ZONE_AREA, parse_rules, polygon_area, zone_from_dict
 
 _ML_DIR = Path(__file__).resolve().parent
 _RUNTIME_SRC = _ML_DIR / "runtime.py"
@@ -307,7 +307,9 @@ def main() -> int:
             Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
         return 0
     for ev in result["events"]:
-        print(f"[{ev['t']:8.2f}s] frame {ev['frame']:>6}  {ev['type']}  {ev['object_class']}  track {ev['track_id']}")
+        who = f"track {ev['track_id']}" if ev.get("track_id") else ""
+        print(f"[{ev['t']:8.2f}s] frame {ev['frame']:>6}  {ev.get('rule_id', '')} {ev['type']}  {ev['object_class']}  "
+              f"{who}  {json.dumps(ev.get('detail') or {})}")
     lat = result["latency"]
     print(
         f"{len(result['events'])} event(s), {result['frames']} frames, {result['tracks']} track(s); "
@@ -328,13 +330,14 @@ README_TXT = """Cognitix model package {version}
 Contents
   model.onnx                 detector ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
-  rules.json                 zone polygon (normalised 0..1) and zone-entry rule parameters
+  rules.json                 zone polygon (normalised 0..1) and the event rules (zone entry, dwell, line, count,
+                             missing object, proximity)
   cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV), the event rule engine and the camera reader
   run.py                     runner
 
 Run (Python 3.10+, CPU only)
   pip install -r requirements.txt
-  python run.py --video in.mp4 --out events.json      (zone-entry events; video projects)
+  python run.py --video in.mp4 --out events.json      (events of the rules; video projects)
   python run.py --images photos/ --out detections.json (detections per image)
   python run.py --stream rtsp://user:pass@CAMERA_IP/stream --events events.jsonl
       (live cameras: repeat --stream for several, name=URL names one, a number is a USB camera;
@@ -452,6 +455,7 @@ def build_package(
     tiling: dict[str, Any] | None = None,
     task: str = "detection",
     region: list[float] | None = None,
+    rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
     `tiling` (the model was trained on tiles) makes the package run tiled inference too. task="classification":
@@ -468,9 +472,12 @@ def build_package(
         raise ValueError(f"unknown task: {task}")
     classify = task == "classification"
     segment = task == "segmentation"
-    if zone and task == "detection":  # photo projects ship detection only, without a zone rule
-        zone_from_dict(zone)  # validate before shipping
-        rule_from_dict(rule or {})
+    if rules is None and zone and rule is not None:  # older callers: the one zone-entry rule
+        rules = [{"id": "r1", "type": "zone_entry", **rule}]
+    if task == "detection" and rules:  # photo projects ship detection only, without rules
+        if zone:
+            zone_from_dict(zone)  # validate before shipping
+        rules = parse_rules(rules, has_zone=bool(zone))
 
     manifest = _manifest(version, onnx_path, list(classes), imgsz, dataset_version, train_meta)
     if classify:
@@ -478,21 +485,23 @@ def build_package(
         if len(r) != 4 or not (0 <= r[0] < r[2] <= 1 and 0 <= r[1] < r[3] <= 1):
             raise ValueError("region must be [x1, y1, x2, y2] inside 0..1")
         manifest.update(task="classification", preprocessing=CLS_PREPROCESSING, postprocessing=CLS_POSTPROCESSING)
-        rules: dict[str, Any] = {"task": "classification", "region": r, "zone": zone or None,
+        rules_json: dict[str, Any] = {"task": "classification", "region": r, "zone": zone or None,
                                  "inference": {"per_second": 10, "confirm": 3}}
     elif segment:
         if zone and polygon_area(zone.get("points") or []) < MIN_ZONE_AREA:
             raise ValueError("the zone needs at least 3 points around an area")
         manifest.update(task="segmentation", preprocessing=SEG_PREPROCESSING, postprocessing=SEG_POSTPROCESSING)
-        rules = {"task": "segmentation", "zone": zone or None, "inference": dict(SEG_INFERENCE)}
+        rules_json = {"task": "segmentation", "zone": zone or None, "inference": dict(SEG_INFERENCE)}
     else:
         inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
         if tiling:
             inference["tiling"] = {"tile": int(tiling["tile"]), "overlap": float(tiling["overlap"])}
-        rules = {"zone": zone or None, "rule": rule if zone else None, "inference": inference}
+        first = next(({k: v for k, v in r.items() if k not in ("id", "type", "name")} for r in rules or []
+                      if r["type"] == "zone_entry"), None)
+        rules_json = {"zone": zone or None, "rules": rules or [], "rule": first, "inference": inference}
     text_files = {
         "manifest.json": json.dumps(manifest, indent=2),
-        "rules.json": json.dumps(rules, indent=2),
+        "rules.json": json.dumps(rules_json, indent=2),
         "run.py": RUN_PY,
         "README.txt": (CLS_README_TXT if classify else SEG_README_TXT if segment else README_TXT).format(
             version=version, classes=", ".join(classes), imgsz=imgsz),

@@ -487,3 +487,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .health-aug { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 .health-details .cls-table th:first-child { text-align: left; }
 .btn.btn-wrap { white-space: normal; text-align: left; max-width: 100%; padding-top: 6px; padding-bottom: 6px; }
+.rule-card { border: 1px solid var(--border); border-radius: var(--radius-s); padding: 12px 14px; margin: 0; display: grid; gap: 12px; min-width: 0; }
+.rule-card > legend { padding: 0 6px; font-weight: 700; }
+.line-coords { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.line-coords > legend { font-size: 13px; color: var(--text-muted); font-weight: 600; margin-bottom: 6px; }
+@media (max-width: 640px) { .line-coords { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

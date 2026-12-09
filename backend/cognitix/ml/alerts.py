@@ -80,11 +80,20 @@ class Alert:
 _TEXTS = {
     "en": {"zone_entry": "{cls} entered the zone", "state": "state: {before}{to}", "appeared": "{cls} appeared: "
            "{area} of the {measure}", "cleared": "{cls} cleared", "test": "Test alert: the channel works",
-           "clip": "Clip of the event", "zone": "zone", "frame": "frame"},
+           "clip": "Clip of the event", "zone": "zone", "frame": "frame",
+           "dwell": "{cls} in the zone for {seconds} s", "line_cross": "{cls} crossed the line ({direction})",
+           "forward": "along the arrow", "backward": "against the arrow",
+           "count": "{count} × {cls} at once in the {area}", "missing": "{cls} without {required}",
+           "proximity": "{cls} near {other} ({distance} of the frame)"},
     "ru": {"zone_entry": "{cls}: вход в зону", "state": "состояние: {before}{to}", "appeared": "{cls}: появился, "
            "{area} {measure}", "cleared": "{cls}: убран", "test": "Проверка оповещений: канал работает",
-           "clip": "Клип события", "zone": "зоны", "frame": "кадра"},
+           "clip": "Клип события", "zone": "зоны", "frame": "кадра",
+           "dwell": "{cls}: в зоне {seconds} с", "line_cross": "{cls}: пересёк линию ({direction})",
+           "forward": "по стрелке", "backward": "против стрелки",
+           "count": "{cls}: {count} одновременно в {area}", "missing": "{cls} без {required}",
+           "proximity": "{cls} рядом с {other} ({distance} кадра)"},
 }
+_AREA = {"en": {"zone": "zone", "frame": "frame"}, "ru": {"zone": "зоне", "frame": "кадре"}}
 
 
 def event_text(ev: dict[str, Any], language: str = "en") -> str:
@@ -97,9 +106,24 @@ def event_text(ev: dict[str, Any], language: str = "en") -> str:
     if kind == "appeared":
         return t["appeared"].format(cls=ev.get("cls", "?"), area=f"{float(ev.get('area', 0)) * 100:.1f}%",
                                     measure=t["zone"] if ev.get("measure") == "zone" else t["frame"])
-    if kind in t:
-        return t[kind].format(cls=ev.get("cls", "?"))
-    return f"{kind}: {ev.get('cls', '')}".strip()
+    cls = ev.get("cls", "?")
+    if kind == "dwell":
+        text = t["dwell"].format(cls=cls, seconds=f"{float(ev.get('seconds', 0)):.0f}")
+    elif kind == "line_cross":
+        text = t["line_cross"].format(cls=cls, direction=t.get(str(ev.get("direction")), ev.get("direction", "?")))
+    elif kind == "count":
+        area = _AREA.get(language, _AREA["en"]).get(str(ev.get("area", "zone")), "zone")
+        text = t["count"].format(cls=cls, count=ev.get("count", "?"), area=area)
+    elif kind == "missing":
+        text = t["missing"].format(cls=cls, required=ev.get("required", "?"))
+    elif kind == "proximity":
+        text = t["proximity"].format(cls=cls, other=ev.get("other_class", "?"),
+                                     distance=f"{float(ev.get('distance', 0)) * 100:.0f}%")
+    elif kind in t:
+        text = t[kind].format(cls=cls)
+    else:
+        text = f"{kind}: {ev.get('cls', '')}".strip()
+    return f"{ev['rule_name']}: {text}" if ev.get("rule_name") else text
 
 
 def caption(title: str, camera: str, ev: dict[str, Any], text: str, when: datetime | None = None) -> str:
@@ -111,9 +135,11 @@ def caption(title: str, camera: str, ev: dict[str, Any], text: str, when: dateti
 
 
 def render_snapshot(frame: np.ndarray, *, zone: list[list[float]] | None = None, box: list[float] | None = None,
-                    label: str = "", max_width: int = 1280, quality: int = 85) -> bytes:
-    """The event frame as JPEG: scaled to `max_width`, the zone outlined in yellow and the object's box in red
-    (both normalised 0..1)."""
+                    label: str = "", max_width: int = 1280, quality: int = 85,
+                    others: list[list[float]] | None = None, line: list[list[float]] | None = None) -> bytes:
+    """The event frame as JPEG: scaled to `max_width`, the zone outlined in yellow, a rule's line in cyan, other
+    objects of the event (the forklift, the counted people) in orange and the object's box in red (all
+    normalised 0..1)."""
     h, w = frame.shape[:2]
     if w > max_width:
         frame = cv2.resize(frame, (max_width, round(h * max_width / w)), interpolation=cv2.INTER_AREA)
@@ -124,6 +150,19 @@ def render_snapshot(frame: np.ndarray, *, zone: list[list[float]] | None = None,
     if zone and len(zone) >= 3:
         pts = np.array([[round(x * w), round(y * h)] for x, y in zone], dtype=np.int32)
         cv2.polylines(frame, [pts], True, (0, 220, 255), thick, cv2.LINE_AA)
+    if line and len(line) == 2:
+        (ax, ay), (bx, by) = line
+        a, b = (round(ax * w), round(ay * h)), (round(bx * w), round(by * h))
+        cv2.line(frame, a, b, (255, 220, 0), thick + 1, cv2.LINE_AA)
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        length = max(1.0, (dx * dx + dy * dy) ** 0.5)
+        mid = ((a[0] + b[0]) // 2, (a[1] + b[1]) // 2)  # the arrow points "forward", as in the editor
+        tip = (round(mid[0] - dy / length * 14 * thick), round(mid[1] + dx / length * 14 * thick))
+        cv2.arrowedLine(frame, mid, tip, (255, 220, 0), thick, cv2.LINE_AA, tipLength=0.4)
+    for other in others or []:
+        if len(other) == 4:
+            cv2.rectangle(frame, (round(other[0] * w), round(other[1] * h)), (round(other[2] * w), round(other[3] * h)),
+                          (0, 140, 255), thick, cv2.LINE_AA)
     if box and len(box) == 4:
         x1, y1, x2, y2 = (round(box[0] * w), round(box[1] * h), round(box[2] * w), round(box[3] * h))
         cv2.rectangle(frame, (x1, y1), (x2, y2), (40, 40, 230), thick + 1, cv2.LINE_AA)
