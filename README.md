@@ -326,6 +326,42 @@ inside". 24 clips never used for labeling or training; every event frame was che
 Reproduce: `scripts/eval_clips.py <project_id> --zone 0.68,0.55,1.0,0.95 <clips>` writes the event frames and a
 contact sheet per clip to `data/eval/`.
 
+
+### Edge package: INT8 and devices
+Every detection package now carries the FP32 model and an INT8 copy (ONNX Runtime static quantization, QDQ,
+per-channel weights, 128 training frames for calibration; the detection head's decoding stays in float). When the
+package is built, both models are checked on the validation frames of the dataset they were trained on and timed on
+this CPU; INT8 becomes the default only if it loses at most 1 point of mAP50 and is at least 1.1x faster, otherwise
+FP32 stays the default. The Deploy page shows both rows. `run.py --device cpu | openvino | openvino:GPU | cuda |
+tensorrt` picks the device and `--model fp32 | int8` the model; a device that cannot be used stops the runner with the
+reason instead of falling back to the CPU.
+
+Measured on the Construction PPE project (YOLO11n, 640 px, 12 classes), package 2.0.0, one laptop: Intel Core
+i7-13650HX, its integrated Intel graphics, RTX 4060 Laptop. mAP50 on the 200 validation photos (3004 objects); latency per frame
+is preprocessing + model + NMS, mean of 150 photos.
+
+| Device (`--device`) | FP32: ms / FPS / mAP50 | INT8: ms / FPS / mAP50 |
+|---|---|---|
+| CPU, ONNX Runtime (`cpu`) | 28.9 / 34.7 / 0.755 | 23.8 / 42.0 / 0.743 |
+| CPU, OpenVINO (`openvino`) | 24.3 / 41.2 / 0.755 | **18.3 / 54.7** / 0.746 |
+| Intel iGPU, OpenVINO (`openvino:GPU.0`) | 25.9 / 38.6 / 0.753 | 29.8 / 33.6 / 0.744 |
+| RTX 4060, OpenVINO (`openvino:GPU.1`) | 25.4 / 39.4 / 0.755 | 22.9 / 43.7 / 0.745 |
+| RTX 4060, ONNX Runtime CUDA (`cuda`) | **10.2 / 97.9** / 0.754 | 18.2 / 55.0 / 0.745 |
+| RTX 4060, TensorRT FP16 (`tensorrt`) | 10.4 / 96.1 / 0.753 | not supported (see below) |
+| NVIDIA Jetson, Raspberry Pi 5 | not measured: no device | not measured |
+
+- INT8 lost 1.2 points of mAP50 on this model, so the package kept FP32 as the default on the CPU; on the forklift
+  project INT8 kept mAP50 1.00 on its 17 validation frames and ran 22.9 ms instead of 28.7 ms.
+- INT8 helps on CPUs only. On GPUs the runner takes the FP32 model unless `--model int8` is given; TensorRT refuses the
+  INT8 copy (its asymmetric 8-bit activations are made for CPUs) and builds FP16 from FP32. The first TensorRT start
+  builds the engine (197 s here) and caches it next to the model (or in the user cache folder when the package
+  folder is read-only); later starts take about a second.
+- On the GPU, CPU-side preprocessing and NMS take most of the 10 ms, so TensorRT and CUDA end up equal here.
+- Detections on every device match the CPU (tests compare boxes on CPU, OpenVINO, CUDA and TensorRT); on the 200
+  photos the class counts matched exactly on CUDA and OpenVINO and differed by one box in 3 classes on TensorRT FP16.
+- Jetson and Raspberry Pi were not tested. The package needs only Python, NumPy, OpenCV and ONNX Runtime, which
+  have ARM64 wheels, but nothing was run there.
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)

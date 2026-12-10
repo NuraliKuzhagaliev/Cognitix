@@ -44,6 +44,8 @@ interface PackageMeta {
   };
   zone_version: number;
   rule_version: number;
+  /** Detection packages: the FP32 model and its INT8 copy, both measured; which one run.py uses by default. */
+  models?: { default: "fp32" | "int8"; reason: string; why?: ModelWhy; fp32?: ModelScore; int8?: ModelScore } | null;
 }
 
 interface SegRegion {
@@ -69,11 +71,113 @@ interface SegEvent {
   area: number;
 }
 
-const TARGETS: { id: string; label: PartKey; ready: boolean }[] = [
-  { id: "cpu", label: "deploy.cpu", ready: true },
-  { id: "jetson", label: "deploy.jetson", ready: false },
-  { id: "rpi", label: "deploy.rpi", ready: false },
+/** Where the package runs: the run.py flag and what must be installed. Jetson and Raspberry Pi were not tested. */
+const TARGETS: { id: string; label: PartKey; flag: string | null; install: string | null }[] = [
+  { id: "cpu", label: "deploy.cpu", flag: "--device cpu", install: null },
+  { id: "openvino", label: "deploy.openvino", flag: "--device openvino  ·  --device openvino:GPU", install: "pip install openvino" },
+  { id: "nvidia", label: "deploy.nvidia", flag: "--device cuda  ·  --device tensorrt", install: 'pip install "onnxruntime-gpu[cuda,cudnn]"  (+ "tensorrt-cu13<11")' },
+  { id: "jetson", label: "deploy.jetson", flag: null, install: null },
+  { id: "rpi", label: "deploy.rpi", flag: null, install: null },
 ];
+
+interface ModelScore {
+  map50: number | null;
+  precision: number;
+  recall: number;
+  images: number;
+  objects: number;
+  latency: { mean_ms: number; p95_ms: number; fps: number };
+}
+
+/** Why the package runs the model it runs: a code the UI words in its own language, with the numbers. */
+interface ModelWhy {
+  code?: "no_boxes" | "map_drop" | "slow" | "faster" | "no_dataset" | "failed";
+  drop_points?: number | null;
+  speedup?: number;
+  detail?: string;
+}
+
+function whyText(t: ReturnType<typeof useP>, models: NonNullable<PackageMeta["models"]>): string {
+  const w = models.why ?? legacyWhy(models);
+  switch (w.code) {
+    case "no_boxes":
+      return t("deploy.whyNoBoxes");
+    case "map_drop":
+      return t("deploy.whyMapDrop", { d: (w.drop_points ?? 0).toFixed(1) });
+    case "slow":
+      return t("deploy.whySlow", { x: (w.speedup ?? 0).toFixed(2) });
+    case "faster":
+      return t("deploy.whyFaster", { x: (w.speedup ?? 0).toFixed(2), d: Math.max(0, w.drop_points ?? 0).toFixed(1) });
+    case "no_dataset":
+      return t("deploy.whyNoDataset");
+    case "failed":
+      return t("deploy.whyFailed", { detail: w.detail ?? "" });
+    default:
+      return models.reason; // packages built before the codes: the English text as stored
+  }
+}
+
+/** Packages built before the codes existed: the same rule read back from the stored numbers. */
+function legacyWhy(models: NonNullable<PackageMeta["models"]>): ModelWhy {
+  const { fp32, int8 } = models;
+  if (!fp32 || !int8 || fp32.map50 === null || int8.map50 === null) return {};
+  const drop = Math.round((fp32.map50 - int8.map50) * 1000) / 10;
+  const speedup = int8.latency.mean_ms ? fp32.latency.mean_ms / int8.latency.mean_ms : 0;
+  const code = drop > 1 ? "map_drop" : speedup < 1.1 ? "slow" : "faster";
+  return { code, drop_points: drop, speedup };
+}
+
+function ModelsTable({ models }: { models: NonNullable<PackageMeta["models"]> }) {
+  const t = useP();
+  if (!models.fp32 || !models.int8) {
+    return models.reason || models.why?.code ? (
+      <p className="faint" style={{ margin: 0, fontSize: 13 }}>
+        {t("deploy.noInt8", { why: whyText(t, models) })}
+      </p>
+    ) : null;
+  }
+  const rows: ["fp32" | "int8", ModelScore][] = [
+    ["fp32", models.fp32],
+    ["int8", models.int8],
+  ];
+  return (
+    <div className="stack" style={{ gap: 6 }}>
+      <div className="section-title">{t("deploy.models")}</div>
+      <div style={{ overflowX: "auto" }}>
+        <table className="cls-table" style={{ display: "table", width: "100%" }}>
+          <thead>
+            <tr>
+              <th scope="col" style={{ textAlign: "left" }}>{t("deploy.modelCol")}</th>
+              <th scope="col">mAP50</th>
+              <th scope="col" className="wide-only">{t("deploy.precision")}</th>
+              <th scope="col" className="wide-only">{t("deploy.recall")}</th>
+              <th scope="col">{t("deploy.msPerFrame")}</th>
+              <th scope="col">FPS</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(([name, s]) => (
+              <tr key={name}>
+                <th scope="row">
+                  {name.toUpperCase()} {models.default === name && <span className="pill ok">{t("deploy.default")}</span>}
+                </th>
+                <td className="mono">{s.map50 === null ? "—" : s.map50.toFixed(3)}</td>
+                <td className="mono wide-only">{s.precision.toFixed(3)}</td>
+                <td className="mono wide-only">{s.recall.toFixed(3)}</td>
+                <td className="mono">{s.latency.mean_ms.toFixed(1)}</td>
+                <td className="mono">{s.latency.fps.toFixed(1)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="faint" style={{ margin: 0, fontSize: 13 }}>
+        {t("deploy.modelsNote", { n: models.fp32.images, objects: models.fp32.objects, why: whyText(t, models) })}{" "}
+        <span className="mono">run.py --model fp32</span> / <span className="mono">--model int8</span>.
+      </p>
+    </div>
+  );
+}
 
 export function Deploy() {
   const ws = useWs();
@@ -127,12 +231,15 @@ export function Deploy() {
         <h2 style={{ fontSize: 20 }}>{t("deploy.target")}</h2>
         <div className="stack" style={{ gap: 6 }}>
           {TARGETS.map((target) => (
-            <label key={target.id} className="row" style={{ opacity: target.ready ? 1 : 0.6 }}>
-              <input type="radio" name="target" defaultChecked={target.id === "cpu"} disabled={!target.ready} />
-              {t(target.label)}
-              {!target.ready && <span className="pill">{t("deploy.notInVersion")}</span>}
-            </label>
+            <div key={target.id} className="row wrap" style={{ opacity: target.flag ? 1 : 0.65, gap: 8 }}>
+              <span>{t(target.label)}</span>
+              {target.flag ? <span className="mono faint" style={{ fontSize: 12 }}>{target.flag}</span> : <span className="pill">{t("deploy.notTested")}</span>}
+              {target.install && <span className="mono faint" style={{ fontSize: 12 }}>{target.install}</span>}
+            </div>
           ))}
+          <p className="faint" style={{ margin: 0, fontSize: 13 }}>
+            {t("deploy.devicesNote")}
+          </p>
         </div>
         <p className="muted" style={{ margin: 0, fontSize: 14 }}>
           {classify ? t("deploy.aboutCls1") : segment ? t("deploy.aboutSeg1") : p.media_kind === "images" ? t("deploy.aboutPhotos1") : t("deploy.about1")}{" "}
@@ -221,7 +328,9 @@ export function Deploy() {
             <div className="muted" style={{ fontSize: 13 }}>
               {m.benchmark.cpu_name} · {m.benchmark.provider} · {t("deploy.benchFrames", { n: m.benchmark.frames, px: m.benchmark.imgsz })} ·{" "}
               {new Date(m.benchmark.measured_at).toLocaleString(locale)}
+              {m.models && ` · ${t("deploy.runsModel", { m: m.models.default.toUpperCase() })}`}
             </div>
+            {m.models && <ModelsTable models={m.models} />}
             <div className="section-title">
               {m.edge_run.task === "segmentation"
                 ? m.edge_run.timeline

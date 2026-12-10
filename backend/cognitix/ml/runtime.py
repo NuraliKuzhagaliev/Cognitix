@@ -1,8 +1,10 @@
-"""CPU inference runtime: ONNX detector -> IoU tracker -> zone-entry events; image classifier -> state timeline;
-semantic segmenter -> area per class and its timeline.
+"""Inference runtime: ONNX detector -> IoU tracker -> event rules; image classifier -> state timeline; semantic
+segmenter -> area per class and its timeline.
 
-This module ships inside the edge package, so it may import only numpy, cv2,
-onnxruntime and the standard library (plus the sibling `events` module).
+This module ships inside the edge package, so it may import only numpy, cv2, onnxruntime and the standard library
+(plus the sibling `events` module). Models run on the CPU by default; set_device() moves them to an NVIDIA GPU (ONNX
+Runtime CUDA or TensorRT, needs onnxruntime-gpu) or to Intel hardware through OpenVINO (openvino is imported only
+then).
 """
 
 from __future__ import annotations
@@ -27,6 +29,197 @@ except ImportError:  # inside the edge package: cognitix_runtime.runtime -> cogn
     from .events import EventRule, Obj, RuleSet, Zone, ZoneEventMachine, parse_rules  # type: ignore[no-redef]
 
 PROVIDER = "CPUExecutionProvider"
+DEVICES = ("cpu", "cuda", "tensorrt", "openvino")
+_device = "cpu"  # one of DEVICES; "openvino" may name an OpenVINO device: openvino:GPU, openvino:GPU.1
+_device_name = ""  # what the last session really runs on, for the latency reports
+
+
+def set_device(spec: str) -> None:
+    """Where models run from now on: cpu | cuda | tensorrt | openvino[:CPU|GPU|GPU.n|NPU|AUTO]. Checks that the
+    needed package is installed; the device itself is checked when the first model loads."""
+    global _device
+    kind, _, sub = spec.strip().partition(":")
+    if kind not in DEVICES or (sub and kind != "openvino"):
+        raise ValueError(f"unknown device '{spec}': use cpu, cuda, tensorrt or openvino[:CPU|GPU|GPU.1|NPU|AUTO]")
+    if kind in ("cuda", "tensorrt"):
+        wanted = "CUDAExecutionProvider" if kind == "cuda" else "TensorrtExecutionProvider"
+        if wanted not in ort.get_available_providers():
+            extra = '; pip install "tensorrt-cu13<11"' if kind == "tensorrt" else ""
+            raise ValueError(f"{kind} needs onnxruntime-gpu instead of onnxruntime (pip uninstall onnxruntime; "
+                             f"pip install onnxruntime-gpu[cuda,cudnn]{extra})")
+    if kind == "openvino":
+        try:
+            import openvino as ov
+        except ImportError:
+            raise ValueError("openvino needs the OpenVINO runtime: pip install openvino") from None
+        sub = sub.upper()
+        if sub:
+            have = list(ov.Core().available_devices)
+            known = set(have) | {"AUTO"} | ({"GPU"} if any(d.startswith("GPU") for d in have) else set())
+            if sub not in known:
+                raise ValueError(f"OpenVINO has no device '{sub}' here; this computer has: {', '.join(have)} "
+                                 "(and AUTO)")
+    _device = kind + (":" + sub if sub else "")
+
+
+def device_label() -> str:
+    """The device of the last model loaded, for latency reports (e.g. "CUDAExecutionProvider")."""
+    return _device_name or PROVIDER
+
+
+class _Port:
+    def __init__(self, name: str, shape: list[Any]) -> None:
+        self.name, self.shape = name, shape
+
+
+class _OpenVinoSession:
+    """The part of onnxruntime.InferenceSession the runtime uses (get_inputs, get_outputs, run), on OpenVINO. Like an
+    ONNX Runtime session it may be shared by several camera threads: each thread gets its own infer request (one
+    request is not thread-safe), the compiled model is shared."""
+
+    def __init__(self, path: Path, device: str) -> None:
+        import threading
+
+        import openvino as ov
+
+        core = ov.Core()
+        self.compiled = core.compile_model(str(path), device, {"PERFORMANCE_HINT": "LATENCY"})
+        self._local = threading.local()
+        try:
+            full = core.get_property(device, "FULL_DEVICE_NAME")
+        except RuntimeError:  # AUTO and other virtual devices have no single name
+            full = ""
+        self.name = f"OpenVINO {device}" + (f" ({full})" if full else "")
+
+    @staticmethod
+    def _port(p: Any) -> _Port:
+        return _Port(p.get_any_name(), [d.get_length() if d.is_static else None for d in p.get_partial_shape()])
+
+    def get_inputs(self) -> list[_Port]:
+        return [self._port(p) for p in self.compiled.inputs]
+
+    def get_outputs(self) -> list[_Port]:
+        return [self._port(p) for p in self.compiled.outputs]
+
+    def run(self, _names: Any, feed: dict[str, np.ndarray]) -> list[np.ndarray]:
+        request = getattr(self._local, "request", None)
+        if request is None:
+            request = self._local.request = self.compiled.create_infer_request()
+        res = request.infer(feed)
+        return [np.array(res[o]) for o in self.compiled.outputs]
+
+
+_model_choice: str | None = None  # "fp32" | "int8" | None = the package's default model
+
+
+def set_model(choice: str | None) -> None:
+    """Which of the package's models to run: fp32, int8, or None for the one the package chose."""
+    global _model_choice
+    if choice not in (None, "fp32", "int8"):
+        raise ValueError("model must be fp32 or int8")
+    _model_choice = choice
+
+
+def _on_gpu() -> bool:
+    kind, _, sub = _device.partition(":")
+    return kind in ("cuda", "tensorrt") or (kind == "openvino" and sub.upper().startswith("GPU"))
+
+
+def package_model(root: Path, manifest: dict[str, Any]) -> Path:
+    """The model file of an unpacked package to run (set_model), checked to exist. The package's default model was
+    chosen on a CPU; on a GPU the FP32 model runs unless INT8 is asked for (measured: INT8 was slower on the CUDA
+    and Intel GPUs tried), and TensorRT takes the FP32 model only (it builds FP16 from it; the INT8 copy's
+    asymmetric 8-bit activations are made for CPUs and TensorRT rejects them)."""
+    models = manifest.get("models") or {}
+    if _device.startswith("tensorrt") and _model_choice == "int8":
+        raise ValueError("TensorRT runs the FP32 model (as FP16); the INT8 copy is made for CPUs: use --model fp32, "
+                         "or --device cpu / openvino with --model int8")
+    if _model_choice is None and _on_gpu() and "fp32" in models:
+        name = models["fp32"]["file"]
+    elif _model_choice is None:
+        name = manifest.get("model_file", "model.onnx")
+    elif _model_choice in models:
+        name = models[_model_choice]["file"]
+    elif _model_choice == "fp32":
+        name = manifest.get("model_file", "model.onnx")  # packages from before INT8 hold only the FP32 model
+    else:
+        raise ValueError("this package has no INT8 model: build a new package, or run with --model fp32")
+    path = root / name
+    if not path.is_file():
+        raise FileNotFoundError(f"model file missing from the package: {name}")
+    return path
+
+
+def _add_tensorrt_libs() -> None:
+    """TensorRT from pip (tensorrt-cu13) keeps its libraries in the tensorrt_libs package, which ONNX Runtime does
+    not search: put that folder on the library path before the TensorRT provider loads them."""
+    import importlib.util
+    import os
+
+    spec = importlib.util.find_spec("tensorrt_libs")
+    if spec is None or not spec.submodule_search_locations:
+        return  # a system-wide TensorRT (Jetson, a CUDA toolkit install) is found the usual way
+    folder = str(next(iter(spec.submodule_search_locations)))
+    if folder not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+    if hasattr(os, "add_dll_directory"):
+        os.add_dll_directory(folder)
+
+
+def _tensorrt_cache(model: Path) -> Path:
+    """.tensorrt_cache next to the model, or, when the package folder is read-only, a folder per model in the
+    user's cache (COGNITIX_TENSORRT_CACHE overrides both)."""
+    import hashlib
+    import os
+
+    override = os.environ.get("COGNITIX_TENSORRT_CACHE")
+    tag = hashlib.sha256(f"{model.resolve()}|{model.stat().st_size}|{model.stat().st_mtime_ns}".encode()).hexdigest()
+    candidates = ([Path(override) / tag[:16]] if override else
+                  [model.parent / ".tensorrt_cache", Path.home() / ".cache" / "cognitix" / "tensorrt" / tag[:16]])
+    for folder in candidates:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            probe = folder / ".write_test"
+            probe.write_bytes(b"")
+            probe.unlink()
+            return folder
+        except OSError:
+            continue
+    raise RuntimeError(f"no writable folder for the TensorRT engine cache (tried {', '.join(map(str, candidates))}); "
+                       "set COGNITIX_TENSORRT_CACHE to one")
+
+
+def make_session(path: str | Path) -> Any:
+    """An inference session for the model on the current device (set_device). Never falls back silently: a model
+    asked to run on the GPU that would end up on the CPU raises, with the reason."""
+    global _device_name
+    path = Path(path)
+    kind, _, sub = _device.partition(":")
+    if kind == "openvino":
+        ov_sess = _OpenVinoSession(path, sub or "CPU")
+        _device_name = ov_sess.name
+        return ov_sess
+    if kind == "cpu":
+        sess = ort.InferenceSession(str(path), providers=[PROVIDER])
+    else:
+        if hasattr(ort, "preload_dlls"):  # CUDA / cuDNN from the nvidia-* pip wheels
+            ort.preload_dlls()
+        providers: list[Any] = ["CUDAExecutionProvider", PROVIDER]
+        if kind == "tensorrt":
+            _add_tensorrt_libs()
+            cache = _tensorrt_cache(path)  # built engines are reused: the first start takes minutes
+            providers.insert(0, ("TensorrtExecutionProvider", {
+                "trt_fp16_enable": True, "trt_engine_cache_enable": True, "trt_engine_cache_path": str(cache),
+                "trt_timing_cache_enable": True, "trt_timing_cache_path": str(cache)}))
+        sess = ort.InferenceSession(str(path), providers=providers)
+        want = "TensorrtExecutionProvider" if kind == "tensorrt" else "CUDAExecutionProvider"
+        if sess.get_providers()[0] != want:
+            raise RuntimeError(f"{kind} is not usable here (ONNX Runtime fell back to {sess.get_providers()[0]}): "
+                               "check the NVIDIA driver, CUDA and cuDNN" + (", TensorRT" if kind == "tensorrt" else ""))
+    _device_name = sess.get_providers()[0]
+    return sess
+
+
 PAD_VALUE = 114
 # Large offset per class so one NMS call never suppresses boxes of different classes.
 _CLASS_OFFSET = 8192.0
@@ -174,7 +367,7 @@ class Detector:
         self.conf = conf
         self.iou = iou
         self.tiling = {"tile": int(tiling["tile"]), "overlap": float(tiling.get("overlap", 0.2))} if tiling else None
-        self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
+        self.session = make_session(path)
         model_input = self.session.get_inputs()[0]
         self.input_name = model_input.name
         static_hw = model_input.shape[2:]
@@ -251,7 +444,7 @@ class Classifier:
         self.imgsz = imgsz
         self.region = [float(v) for v in region] if region else [0.0, 0.0, 1.0, 1.0]
         self.polygon = [[float(x), float(y)] for x, y in polygon] if polygon else None
-        self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
+        self.session = make_session(path)
         self.input_name = self.session.get_inputs()[0].name
 
     def predict(self, frame_bgr: np.ndarray) -> dict[str, Any]:
@@ -356,7 +549,7 @@ def run_classifier_video(
         "segments": segments,
         "changes": changes,
         "seconds_per_class": totals,
-        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+        "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()},
     }
 
 
@@ -376,7 +569,7 @@ def run_classifier_images(onnx_path: str | Path, classes: list[str], images: lis
         counts[pred["cls"]] += 1
         results.append({"image": p.name, **pred})
     return {"task": "classification", "images": len(results), "counts": counts, "results": results,
-            "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
+            "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()}}
 
 
 MIN_ZONE_AREA = 0.001  # a zone must cover at least 0.1% of the frame: a share of a line means nothing
@@ -413,7 +606,7 @@ class Segmenter:
         if self.polygon is not None and polygon_area(self.polygon) < MIN_ZONE_AREA:
             raise ValueError("the zone is too small or flat to measure an area in")
         self.min_part = float(min_part)
-        self.session = ort.InferenceSession(str(path), providers=[PROVIDER])
+        self.session = make_session(path)
         self.input_name = self.session.get_inputs()[0].name
         n_out = self.session.get_outputs()[0].shape[1]
         if isinstance(n_out, int) and n_out != len(self.classes) + 1:
@@ -533,7 +726,7 @@ def run_segmenter_images(onnx_path: str | Path, classes: list[str], images: list
     return {"task": "segmentation", "images": n, "counts": counts,
             "mean_area": {c: round(v / n, 5) if n else 0.0 for c, v in totals.items()},
             "results": results,
-            "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()}}
+            "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()}}
 
 
 class AreaHysteresis:
@@ -637,7 +830,7 @@ def run_segmenter_video(
         "events": events,
         "peak_area": peak,
         "seconds_present": {c: round(v, 3) for c, v in seconds.items()},
-        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+        "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()},
     }
 
 
@@ -799,7 +992,7 @@ def run_video(
         "frames": frame_idx,
         "video_fps": round(float(fps), 3),
         "tracks": len(track_ids),
-        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+        "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()},
     }
 
 
@@ -832,7 +1025,7 @@ def run_images(
         "images": len(results),
         "counts": counts,
         "results": results,
-        "latency": {**_latency_summary(latencies), "provider": PROVIDER, "cpu_name": cpu_name()},
+        "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()},
     }
 
 
@@ -846,7 +1039,7 @@ def run_package_dir(
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
-    model = root / manifest.get("model_file", "model.onnx")
+    model = package_model(root, manifest)
     if rules.get("task") == "segmentation":
         polygon = (rules.get("zone") or {}).get("points")
         min_part = float(infer.get("min_part", SEG_MIN_PART))
@@ -872,7 +1065,7 @@ def run_package_dir(
     if not rules_of(rules):
         raise ValueError("This package has no event rules (photo project): run it with --images <folder>.")
     return run_video(
-        root / manifest.get("model_file", "model.onnx"),
+        model,
         manifest["classes"],
         video_path,
         zone=rules.get("zone"),
@@ -969,9 +1162,9 @@ def benchmark(
         detector.detect(frame)
         samples.append((time.perf_counter() - start) * 1000.0)
     return {
-        "device": "CPU",
+        "device": _device.split(":")[0].upper() if _device != "cpu" else "CPU",
         "cpu_name": cpu_name(),
-        "provider": PROVIDER,
+        "provider": device_label(),
         "frames": len(samples),
         **_latency_summary(samples),
         "imgsz": imgsz,

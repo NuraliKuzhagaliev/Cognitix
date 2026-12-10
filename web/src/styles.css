@@ -492,3 +492,8 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 .line-coords { border: 0; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .line-coords > legend { font-size: 13px; color: var(--text-muted); font-weight: 600; margin-bottom: 6px; }
 @media (max-width: 640px) { .line-coords { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Columns that give way on phones (FP32 / INT8 table on Deploy) */
+@media (max-width: 560px) {
+  .wide-only { display: none; }
+}

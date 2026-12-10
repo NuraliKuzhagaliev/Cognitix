@@ -29,7 +29,7 @@ import numpy as np
 
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, IouTracker, Segmenter, StateSmoother,
-                      cpu_name, rules_of, zone_from_dict)
+                      cpu_name, device_label, package_model, rules_of, zone_from_dict)
 
 try:  # inside the repo: cognitix.ml.stream -> cognitix.events
     from ..events import Obj, RuleSet, parse_rules
@@ -371,7 +371,7 @@ def load_package(package_dir: str | Path) -> Package:
     manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     rules = json.loads((root / "rules.json").read_text(encoding="utf-8"))
     infer = rules.get("inference", {})
-    model_path = root / manifest.get("model_file", "model.onnx")
+    model_path = package_model(root, manifest)
     classes, imgsz = list(manifest["classes"]), int(manifest["imgsz"])
     task = rules.get("task") or "detection"
     zone_pts = (rules.get("zone") or {}).get("points") or None
@@ -643,6 +643,7 @@ def run_streams(
         if alerter is not None:
             alerter.close(max(0.0, drain_until - time.monotonic()))
     result = {"task": package.task, "uptime_s": round(time.monotonic() - started, 1), "cpu_name": cpu_name(),
+              "device": device_label(),
               "rss_start_mb": rss_start, "rss_peak_mb": rss_peak or None, "rss_end_mb": rss_mb(),
               "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
                            "frames_in": c.source.frames_in, "dropped": c.source.dropped,

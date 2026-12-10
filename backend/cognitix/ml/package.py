@@ -85,7 +85,7 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")  # no OpenCV warning per reco
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from cognitix_runtime.runtime import run_package_dir  # noqa: E402
+from cognitix_runtime.runtime import run_package_dir, set_device, set_model  # noqa: E402
 
 
 def load_alerts(path: str):
@@ -199,7 +199,7 @@ def run_cameras(args: argparse.Namespace) -> int:
                              stats_every_s=args.stats_every, on_event=on_event, on_stats=on_stats, stop=stop,
                              source_options={"decode_threads": args.decode_threads}, alerts=alerts,
                              on_alert_result=on_alert_result)
-    except ValueError as exc:
+    except (ValueError, RuntimeError, OSError) as exc:  # bad settings, a device or model that cannot load
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
@@ -225,8 +225,18 @@ def run_cameras(args: argparse.Namespace) -> int:
     return 0
 
 
+def _run(*args, **kwargs):
+    """run_package_dir, with a device or model that cannot load reported as one line instead of a traceback."""
+    try:
+        return run_package_dir(HERE, *args, **kwargs)
+    except (ValueError, RuntimeError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return None
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Run the Cognitix model package on cameras, a video or images (CPU).")
+    parser = argparse.ArgumentParser(
+        description="Run the Cognitix model package on cameras, a video or images (CPU, NVIDIA or Intel: --device).")
     src = parser.add_mutually_exclusive_group()
     src.add_argument("--test-alerts", metavar="ALERTS_JSON",
                      help="send one test message to every channel of this alerts config and exit "
@@ -248,7 +258,19 @@ def main() -> int:
     parser.add_argument("--alerts", help="alerts config (JSON): send every camera event to a webhook, Telegram or "
                                          "e-mail with its frame, and save event clips (--stream)")
     parser.add_argument("--alerts-log", help="append every alert sent or failed to this file, one JSON per line")
+    parser.add_argument("--device", default="cpu",
+                        help="where the model runs: cpu (default), cuda or tensorrt (NVIDIA, needs onnxruntime-gpu), "
+                             "openvino, openvino:GPU (Intel CPU / graphics, needs openvino); see README.txt")
+    parser.add_argument("--model", choices=("fp32", "int8"), default=None,
+                        help="which model of the package to run (default: the one the package chose, see "
+                             "manifest.json default_model)")
     args = parser.parse_args()
+    try:
+        set_device(args.device)
+        set_model(args.model)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     if args.test_alerts:
         return test_alerts(args)
     if args.stream and (args.video or args.images):
@@ -266,7 +288,9 @@ def main() -> int:
         if not Path(args.images).is_dir():
             print(f"error: folder not found: {args.images}", file=sys.stderr)
             return 2
-        result = run_package_dir(HERE, images_dir=args.images)
+        result = _run(images_dir=args.images)
+        if result is None:
+            return 2
         for r in result["results"]:
             if result.get("task") == "classification":
                 print(f"{r['image']}: {r['cls']} {r['conf']:.2f}")
@@ -278,14 +302,16 @@ def main() -> int:
             found = ", ".join(f"{d['cls']} {d['conf']:.2f}" for d in r["detections"]) or "nothing"
             print(f"{r['image']}: {found}")
         lat = result["latency"]
-        print(f"{result['images']} image(s), {result['counts']}; latency mean {lat['mean_ms']} ms on {lat['cpu_name']}")
+        print(f"{result['images']} image(s), {result['counts']}; latency mean {lat['mean_ms']} ms on {lat['provider']}, {lat['cpu_name']}")
         if args.out:
             Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
         return 0
     if not Path(args.video).is_file():
         print(f"error: video not found: {args.video}", file=sys.stderr)
         return 2
-    result = run_package_dir(HERE, args.video, max_frames=args.max_frames)
+    result = _run(args.video, max_frames=args.max_frames)
+    if result is None:
+        return 2
     if result.get("task") == "segmentation":
         for ev in result["events"]:
             print(f"[{ev['t']:8.2f}s] frame {ev['frame']:>6}  {ev['cls']} {ev['type']} ({ev['area'] * 100:.2f}% "
@@ -293,7 +319,7 @@ def main() -> int:
         peak = {c: f"{p['area'] * 100:.2f}%" for c, p in result["peak_area"].items()}
         lat = result["latency"]
         print(f"{len(result['events'])} event(s), {result['frames']} frames; peak area {peak}; seconds present "
-              f"{result['seconds_present']}; latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['cpu_name']}")
+              f"{result['seconds_present']}; latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['provider']}, {lat['cpu_name']}")
         if args.out:
             Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
         return 0
@@ -302,7 +328,7 @@ def main() -> int:
             print(f"[{ch['t']:8.2f}s] frame {ch['frame']:>6}  {ch['from']} -> {ch['to']}")
         lat = result["latency"]
         print(f"{len(result['changes'])} change(s), {result['frames']} frames; time per state {result['seconds_per_class']}; "
-              f"latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['cpu_name']}")
+              f"latency mean {lat['mean_ms']} ms, {lat['fps']} FPS on {lat['provider']}, {lat['cpu_name']}")
         if args.out:
             Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
         return 0
@@ -313,7 +339,7 @@ def main() -> int:
     lat = result["latency"]
     print(
         f"{len(result['events'])} event(s), {result['frames']} frames, {result['tracks']} track(s); "
-        f"latency mean {lat['mean_ms']} ms, p95 {lat['p95_ms']} ms, {lat['fps']} FPS on {lat['cpu_name']}"
+        f"latency mean {lat['mean_ms']} ms, p95 {lat['p95_ms']} ms, {lat['fps']} FPS on {lat['provider']}, {lat['cpu_name']}"
     )
     if args.out:
         Path(args.out).write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -328,14 +354,16 @@ if __name__ == "__main__":
 README_TXT = """Cognitix model package {version}
 
 Contents
-  model.onnx                 detector ({classes}), input {imgsz}x{imgsz}
+  model.onnx                 detector ({classes}), input {imgsz}x{imgsz}, FP32
+  model.int8.onnx            the same detector in INT8, if the package has one (manifest.json "models": both
+                             models' mAP50 on the validation frames and latency; "default_model": the one run.py uses)
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 zone polygon (normalised 0..1) and the event rules (zone entry, dwell, line, count,
                              missing object, proximity)
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV), the event rule engine and the camera reader
+  cognitix_runtime/          runtime (ONNX Runtime or OpenVINO + OpenCV), the event rule engine and the camera reader
   run.py                     runner
 
-Run (Python 3.10+, CPU only)
+Run (Python 3.10+, on the CPU unless --device says otherwise)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out events.json      (events of the rules; video projects)
   python run.py --images photos/ --out detections.json (detections per image)
@@ -346,6 +374,19 @@ Run (Python 3.10+, CPU only)
       (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
        Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
   python run.py --test-alerts alerts.json             (one test message per channel)
+
+Faster (--device and --model work with --video, --images and --stream)
+  --model fp32 | int8          which model to run (default: manifest.json "default_model" on a CPU, FP32 on a
+                               GPU; the INT8 copy is made for CPUs, TensorRT takes FP32 only)
+  --device cpu                 ONNX Runtime on the CPU (default)
+  --device openvino            Intel CPU through OpenVINO:          pip install openvino
+  --device openvino:GPU        Intel graphics (GPU.0, GPU.1 ... pick one when there are several)
+  --device cuda                NVIDIA GPU:  pip uninstall onnxruntime; pip install "onnxruntime-gpu[cuda,cudnn]"
+  --device tensorrt            NVIDIA TensorRT, FP16: as cuda, plus pip install "tensorrt-cu13<11"; the first start
+                               builds the engine (minutes) and keeps it in .tensorrt_cache next to the model
+                               (read-only folder: ~/.cache/cognitix/tensorrt, or set COGNITIX_TENSORRT_CACHE)
+  A device that cannot be used stops the runner with the reason; it never falls back to the CPU silently.
+  Jetson and Raspberry Pi were not measured.
 
 The runner prints every zone-entry event and the measured per-frame latency on this machine.
 On cameras an event is a JSON line with the camera name, UTC time, track and anchor point.
@@ -358,10 +399,10 @@ Contents
   model.onnx                 image classifier ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 the classified area of the frame (normalised 0..1) and the video smoothing
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV) and the camera reader
+  cognitix_runtime/          runtime (ONNX Runtime or OpenVINO + OpenCV) and the camera reader
   run.py                     runner
 
-Run (Python 3.10+, CPU only)
+Run (Python 3.10+, on the CPU unless --device says otherwise)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out states.json      (state timeline: every change and time per state)
   python run.py --images photos/ --out classes.json   (one class per image)
@@ -372,6 +413,17 @@ Run (Python 3.10+, CPU only)
       (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
        Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
   python run.py --test-alerts alerts.json             (one test message per channel)
+
+Faster (--device works with --video, --images and --stream)
+  --device cpu                 ONNX Runtime on the CPU (default)
+  --device openvino            Intel CPU through OpenVINO:          pip install openvino
+  --device openvino:GPU        Intel graphics (GPU.0, GPU.1 ... pick one when there are several)
+  --device cuda                NVIDIA GPU:  pip uninstall onnxruntime; pip install "onnxruntime-gpu[cuda,cudnn]"
+  --device tensorrt            NVIDIA TensorRT, FP16: as cuda, plus pip install "tensorrt-cu13<11"; the first start
+                               builds the engine (minutes) and keeps it in .tensorrt_cache next to the model
+                               (read-only folder: ~/.cache/cognitix/tensorrt, or set COGNITIX_TENSORRT_CACHE)
+  A device that cannot be used stops the runner with the reason; it never falls back to the CPU silently.
+  Jetson and Raspberry Pi were not measured.
 """
 
 
@@ -381,10 +433,10 @@ Contents
   model.onnx                 semantic segmentation, U-Net ({classes}), input {imgsz}x{imgsz}
   manifest.json              version, classes, preprocessing, dataset version, training metrics, model sha256
   rules.json                 the zone the area is measured in (if any) and the video thresholds
-  cognitix_runtime/          CPU runtime (ONNX Runtime + OpenCV) and the camera reader
+  cognitix_runtime/          runtime (ONNX Runtime or OpenVINO + OpenCV) and the camera reader
   run.py                     runner
 
-Run (Python 3.10+, CPU only)
+Run (Python 3.10+, on the CPU unless --device says otherwise)
   pip install -r requirements.txt
   python run.py --video in.mp4 --out area.json        (area timeline: when a class appeared and cleared, peak area)
   python run.py --images photos/ --out area.json      (area per class and outlined regions per image)
@@ -395,6 +447,17 @@ Run (Python 3.10+, CPU only)
       (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
        Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
   python run.py --test-alerts alerts.json             (one test message per channel)
+
+Faster (--device works with --video, --images and --stream)
+  --device cpu                 ONNX Runtime on the CPU (default)
+  --device openvino            Intel CPU through OpenVINO:          pip install openvino
+  --device openvino:GPU        Intel graphics (GPU.0, GPU.1 ... pick one when there are several)
+  --device cuda                NVIDIA GPU:  pip uninstall onnxruntime; pip install "onnxruntime-gpu[cuda,cudnn]"
+  --device tensorrt            NVIDIA TensorRT, FP16: as cuda, plus pip install "tensorrt-cu13<11"; the first start
+                               builds the engine (minutes) and keeps it in .tensorrt_cache next to the model
+                               (read-only folder: ~/.cache/cognitix/tensorrt, or set COGNITIX_TENSORRT_CACHE)
+  A device that cannot be used stops the runner with the reason; it never falls back to the CPU silently.
+  Jetson and Raspberry Pi were not measured.
 
 Area is a share of the frame (or of the zone), not square metres: the package has no camera calibration.
 """
@@ -435,7 +498,8 @@ def _manifest(
         "imgsz": imgsz,
         "preprocessing": PREPROCESSING,
         "postprocessing": POSTPROCESSING,
-        "runtime": {"engine": "onnxruntime", "provider": "CPUExecutionProvider"},
+        "runtime": {"engine": "onnxruntime", "provider": "CPUExecutionProvider",
+                    "devices": ["cpu", "cuda", "tensorrt", "openvino"]},
         "dataset_version": dataset_version,
         "train": train_meta,
     }
@@ -456,11 +520,15 @@ def build_package(
     task: str = "detection",
     region: list[float] | None = None,
     rules: list[dict[str, Any]] | None = None,
+    int8: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
     `tiling` (the model was trained on tiles) makes the package run tiled inference too. task="classification":
     the model is an image classifier applied to `region` (normalised crop of the frame); no zone rule.
-    task="segmentation": a U-Net whose area is measured over the frame, or over `zone` when given."""
+    task="segmentation": a U-Net whose area is measured over the frame, or over `zone` when given.
+    `int8` (detection): {"path": INT8 copy, "default": bool, "fp32": {...}, "int8": {...}, "reason": str} adds
+    model.int8.onnx next to model.onnx with both models' measured accuracy and speed; "default" makes it the model
+    the runner uses unless told otherwise (--model)."""
     onnx_path, out_zip = Path(onnx_path), Path(out_zip)
     if not onnx_path.is_file():
         raise FileNotFoundError(f"ONNX model not found: {onnx_path}")
@@ -480,6 +548,24 @@ def build_package(
         rules = parse_rules(rules, has_zone=bool(zone))
 
     manifest = _manifest(version, onnx_path, list(classes), imgsz, dataset_version, train_meta)
+    if int8 is not None:
+        if task != "detection":
+            raise ValueError("an INT8 model is packaged for detection only")
+        int8_path = Path(int8["path"])
+        if not int8_path.is_file():
+            raise FileNotFoundError(f"INT8 model not found: {int8_path}")
+        manifest["models"] = {
+            "fp32": {"file": "model.onnx", "sha256": manifest["model_sha256"],
+                     "size_bytes": manifest["model_size_bytes"], **(int8.get("fp32") or {})},
+            "int8": {"file": "model.int8.onnx", "sha256": _sha256(int8_path), "size_bytes": int8_path.stat().st_size,
+                     "quantization": "ONNX Runtime static, QDQ, weights per channel, min/max calibration",
+                     **(int8.get("int8") or {})},
+        }
+        manifest["default_model"] = "int8" if int8.get("default") else "fp32"
+        manifest["default_model_reason"] = str(int8.get("reason") or "")
+        if int8.get("default"):  # model_file, model_sha256 and model_size_bytes always describe the same file
+            manifest.update(model_file="model.int8.onnx", model_sha256=manifest["models"]["int8"]["sha256"],
+                            model_size_bytes=manifest["models"]["int8"]["size_bytes"])
     if classify:
         r = [float(v) for v in (region or [0.0, 0.0, 1.0, 1.0])]
         if len(r) != 4 or not (0 <= r[0] < r[2] <= 1 and 0 <= r[1] < r[3] <= 1):
@@ -518,6 +604,8 @@ def build_package(
     tmp = out_zip.with_suffix(out_zip.suffix + ".tmp")
     with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(onnx_path, "model.onnx")
+        if int8 is not None:
+            zf.write(Path(int8["path"]), "model.int8.onnx")
         for name, content in text_files.items():
             zf.writestr(name, content)
     tmp.replace(out_zip)
@@ -526,5 +614,5 @@ def build_package(
         "path": str(out_zip.resolve()),
         "size_bytes": out_zip.stat().st_size,
         "sha256": _sha256(out_zip),
-        "files": ["model.onnx", *text_files],
+        "files": ["model.onnx", *(["model.int8.onnx"] if int8 is not None else []), *text_files],
     }

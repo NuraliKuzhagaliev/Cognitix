@@ -407,44 +407,97 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
     images = [Path(r["path"]) for r in db.all_rows("SELECT path FROM frames WHERE project_id=? ORDER BY frame_no", pid)]
     n = db.one("SELECT COUNT(*) n FROM runs WHERE project_id=? AND kind='package'", pid)["n"] + 1
     version = f"{n}.0.0"
-    ctx.progress(0, 3, "Building the package: model, preprocessing, classes, rules")
     out = service.project_dir(pid) / "packages" / f"cognitix-{pid}-{version}.zip"
     train_meta = {k: meta.get(k) for k in ("metrics", "epochs", "imgsz", "ultralytics_version", "duration_s")}
     train_meta["base_weights"] = Path(str(meta.get("base_weights", ""))).name  # no local paths in the package
+    if meta.get("task") in ("classification", "segmentation"):
+        ctx.progress(0, 3, "Building the package: model, preprocessing, classes, rules")
     if meta.get("task") == "classification":
         return _package_classifier(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta,
                                    params.get("newest_train"))
     if meta.get("task") == "segmentation":
         return _package_segmenter(pid, ctx, meta, train_id, project, photos, src, images, out, version, train_meta,
                                   params.get("newest_train"))
-    pkg = package.build_package(out, version=version, onnx_path=Path(meta["onnx"]), classes=meta["classes"],
-                                imgsz=int(meta["imgsz"]), zone=None if photos else project["zone"],
-                                rule=None, rules=None if photos else project["rules"],
-                                dataset_version=str(meta["dataset_version"]), train_meta=train_meta,
-                                tiling=meta.get("tiling"))
-    ctx.progress(1, 3, f"Measuring latency on this CPU (150 {'photos' if photos else 'frames of the project video'})")
     tiles = meta.get("tiling")
-    bench = runtime.benchmark(Path(meta["onnx"]), meta["classes"], src, imgsz=int(meta["imgsz"]), max_frames=150,
-                              images=images if photos else None, tiling=tiles)
-    if photos:
-        ctx.progress(2, 3, "Running the package on the project photos: detections per image")
-        run = runtime.run_images(Path(meta["onnx"]), meta["classes"], images, imgsz=int(meta["imgsz"]), tiling=tiles)
-        edge_run = {"events": [], "frames": run["images"], "detections": run["counts"], "latency": run["latency"]}
+    onnx, classes, imgsz = Path(meta["onnx"]), meta["classes"], int(meta["imgsz"])
+    what = f"150 {'photos' if photos else 'frames of the project video'}"
+    int8, int8_skipped = _int8_copy(pid, ctx, meta, out, src, images if photos else None, what)
+    run_onnx = Path(int8["path"]) if int8 and int8["default"] else onnx
+    if int8:
+        bench = int8["int8" if int8["default"] else "fp32"]["latency"]
     else:
-        ctx.progress(2, 3, "Running the package: detector → tracker → rules")
-        run = runtime.run_video(Path(meta["onnx"]), meta["classes"], src, zone=project["zone"], rules=project["rules"],
-                                imgsz=int(meta["imgsz"]), max_frames=None, tiling=tiles)
-        edge_run = {"events": run["events"], "frames": run["frames"], "latency": run["latency"]}
+        ctx.progress(3, 5, f"Measuring latency on this CPU ({what})")
+        bench = runtime.benchmark(onnx, classes, src, imgsz=imgsz, max_frames=150, images=images if photos else None,
+                                  tiling=tiles)
+    try:
+        pkg = package.build_package(out, version=version, onnx_path=onnx, classes=classes, imgsz=imgsz,
+                                    zone=None if photos else project["zone"],
+                                    rule=None, rules=None if photos else project["rules"],
+                                    dataset_version=str(meta["dataset_version"]), train_meta=train_meta,
+                                    tiling=tiles, int8=int8)
+        if photos:
+            ctx.progress(4, 5, "Running the package on the project photos: detections per image")
+            run = runtime.run_images(run_onnx, classes, images, imgsz=imgsz, tiling=tiles)
+            edge_run = {"events": [], "frames": run["images"], "detections": run["counts"],
+                        "latency": run["latency"]}
+        else:
+            ctx.progress(4, 5, "Running the package: detector → tracker → rules")
+            run = runtime.run_video(run_onnx, classes, src, zone=project["zone"], rules=project["rules"],
+                                    imgsz=imgsz, max_frames=None, tiling=tiles)
+            edge_run = {"events": run["events"], "frames": run["frames"], "latency": run["latency"]}
+    finally:
+        if int8:
+            Path(int8["path"]).unlink(missing_ok=True)  # inside the zip now, or the package failed
+    if int8:
+        models = {k: int8[k] for k in ("fp32", "int8", "reason", "why", "quantization")}
+        models["default"] = "int8" if int8["default"] else "fp32"
+    else:
+        models = {"default": "fp32", "reason": int8_skipped["reason"], "why": int8_skipped}
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
-              "benchmark": bench, "edge_run": edge_run,
+              "benchmark": bench, "edge_run": edge_run, "models": models,
               "train_run": train_id, "newest_train": params.get("newest_train"),
               "zone_version": project["zone_version"],
               "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
                rid, pid, "package", db.dumps({**result, "path": pkg["path"]}), db.now())
-    ctx.progress(3, 3, "Done")
+    ctx.progress(5, 5, "Done")
     return result
+
+
+def _int8_copy(pid: str, ctx: jobs.JobContext, meta: dict, out_zip: Path, src: Path | None,
+               photos: list[Path] | None, what: str) -> tuple[dict | None, dict]:
+    """An INT8 copy of the detector next to the package, with both models measured the same way: mAP50 on the
+    validation frames of the dataset the model was trained on and latency on this CPU. (None, why) when there is no
+    dataset to calibrate and check on, or quantization fails: the package then ships the FP32 model alone. why has
+    a code (no_dataset | failed) for the UI and the reason in English."""
+    from .ml import accel, runtime
+
+    onnx, classes, imgsz, tiles = Path(meta["onnx"]), meta["classes"], int(meta["imgsz"]), meta.get("tiling")
+    ds = service.dataset_dir(pid, int(meta["dataset_version"]))
+    if not (ds / "annotations.coco.json").is_file():
+        return None, {"code": "no_dataset",
+                      "reason": "the dataset version the model was trained on is gone: nothing to calibrate on"}
+    dst = out_zip.parent / (out_zip.stem + ".int8.onnx")
+    try:
+        ctx.progress(0, 5, "Making an INT8 copy of the model (calibration on training frames)")
+        quant = accel.quantize_detector(onnx, dst, accel.train_images(ds), imgsz)
+        ctx.progress(1, 5, "Checking both models on the validation frames (mAP50)")
+        scores = {name: accel.evaluate_detector(path, classes, ds, imgsz, tiling=tiles)
+                  for name, path in (("fp32", onnx), ("int8", dst))}
+        ctx.progress(2, 5, f"Measuring both models on this CPU ({what})")
+        for name, path in (("fp32", onnx), ("int8", dst)):
+            scores[name]["latency"] = runtime.benchmark(path, classes, src, imgsz=imgsz, max_frames=150,
+                                                        images=photos, tiling=tiles)
+    except Exception as exc:  # INT8 is an extra: a failure leaves the FP32 package as it was
+        dst.unlink(missing_ok=True)
+        detail = f"{type(exc).__name__}: {exc}"[:300].rstrip(" .")
+        return None, {"code": "failed", "detail": detail, "reason": f"INT8 copy failed: {detail}"}
+    why = accel.decide(scores["fp32"], scores["int8"])
+    keep = ("map50", "precision", "recall", "images", "objects", "latency")
+    return {"path": str(dst), "default": why["model"] == "int8", "reason": why["reason"], "why": why,
+            "quantization": quant,
+            "fp32": {k: scores["fp32"][k] for k in keep}, "int8": {k: scores["int8"][k] for k in keep}}, {}
 
 
 def _package_classifier(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str, project: dict, photos: bool,
