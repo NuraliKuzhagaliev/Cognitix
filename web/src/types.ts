@@ -211,6 +211,8 @@ export interface Frame {
   dispute_reason: string | null;
   note: string | null;
   url: string;
+  /** A frame a device sent back (the model was unsure on it): not part of the project's video timeline. */
+  origin?: FrameOrigin;
   counts?: { total: number; proposed: number; rejected: number };
   objects?: LabelObject[];
   history?: Revision[];
@@ -548,4 +550,12 @@ export interface PipelineStatus {
   next: PipelineStep | null;
   job: Job | null;
   done: boolean;
+}
+
+export interface FrameOrigin {
+  device: string;
+  camera: string;
+  time: string;
+  package_version: string;
+  reason: { cls: string; conf: number };
 }

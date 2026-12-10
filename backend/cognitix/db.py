@@ -135,7 +135,22 @@ CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value_json TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS devices (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_at REAL NOT NULL,
+  revoked_at REAL,
+  last_seen REAL,
+  version TEXT,
+  state TEXT,
+  status_json TEXT,
+  frames_received INTEGER NOT NULL DEFAULT 0,
+  history_json TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_frames_project ON frames(project_id);
+CREATE INDEX IF NOT EXISTS idx_devices_project ON devices(project_id);
 CREATE INDEX IF NOT EXISTS idx_objects_frame ON objects(frame_id);
 CREATE INDEX IF NOT EXISTS idx_objects_project ON objects(project_id);
 CREATE INDEX IF NOT EXISTS idx_revisions_project ON revisions(project_id);
@@ -195,6 +210,10 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE objects ADD COLUMN mask_json TEXT")
     if "rules_json" not in cols:  # list of rules (events.py RuleSet); NULL = the one zone-entry rule of rule_json
         conn.execute("ALTER TABLE projects ADD COLUMN rules_json TEXT")
+    if "origin_json" not in fcols:  # where a frame came from when not the project's own media (a device camera)
+        conn.execute("ALTER TABLE frames ADD COLUMN origin_json TEXT")
+    if "device_target" not in cols:  # package version the project's devices must run; NULL = the newest package
+        conn.execute("ALTER TABLE projects ADD COLUMN device_target TEXT")
     ecols = {r[1] for r in conn.execute("PRAGMA table_info(events)")}
     for col in ("rule_id", "type", "detail_json"):  # which rule fired, its kind and its numbers
         if col not in ecols:

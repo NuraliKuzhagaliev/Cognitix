@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
 import { AlertsSetup } from "../components/AlertsSetup";
+import { Devices } from "../components/Devices";
 import { JobPanel } from "../components/JobPanel";
 import { formatScore, runLabel } from "../components/RunsCompare";
 import { isActive } from "../hooks";
@@ -187,6 +188,8 @@ export function Deploy() {
   const [chosen, setChosen] = useState<string>("");
   const [error, setError] = useState<string | null>(null);
   const job = ws.latestJob("package");
+  // A training that ends while this page is open adds a model to pick: reload the list then too.
+  const trainJob = ws.latestJob("train")?.status;
   const t = useP();
   const locale = useLocale();
 
@@ -203,7 +206,7 @@ export function Deploy() {
   );
   useEffect(() => {
     void load();
-  }, [load, job?.status]);
+  }, [load, job?.status, trainJob]);
 
   async function build() {
     setError(null);
@@ -261,6 +264,7 @@ export function Deploy() {
           </details>
         )}
         {!(p.media_kind === "images" && !classify && !segment) && <AlertsSetup title={p.name} lang={locale === "ru-RU" ? "ru" : "en"} />}
+        {p.media_kind !== "images" && !classify && !segment && <Devices />}
         {!trained && <div className="notice warn">{t("deploy.trainFirst")}</div>}
         {choices.length > 1 && compare && pick && (
           <label className="field deploy-model">

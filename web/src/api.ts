@@ -71,6 +71,12 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
 type Mutation = { frame: Frame; counts: Project["counts"]; object?: LabelObject | null };
 
 export const api = {
+  devices: (pid: string) => request<DevicesInfo>("GET", `/api/projects/${pid}/devices`),
+  addDevice: (pid: string, name: string) =>
+    request<{ device: DeviceInfo; token: string }>("POST", `/api/projects/${pid}/devices`, { name }),
+  removeDevice: (pid: string, did: string) => request<DeviceInfo>("DELETE", `/api/projects/${pid}/devices/${did}`),
+  deviceTarget: (pid: string, version: string | null) =>
+    request<DevicesInfo>("PUT", `/api/projects/${pid}/devices/target`, { version }),
   projects: () => request<Project[]>("GET", "/api/projects"),
   createProject: (name: string, prompt: string) => request<Project>("POST", "/api/projects", { name, prompt }),
   project: (pid: string) => request<Project>("GET", `/api/projects/${pid}`),
@@ -198,10 +204,17 @@ function shortName(name: string): string {
 
 /** Frame caption: timecode, or clip name + time inside the clip, or the photo's file name. */
 export function frameLabel(
-  f: { t: number; frame_no: number; note: string | null },
+  f: { t: number; frame_no: number; note: string | null; origin?: { camera: string; time: string } },
   kind: MediaKind,
   clips?: VideoClip[],
 ): string {
+  if (f.origin) {
+    const when = new Date(f.origin.time);
+    const stamp = Number.isNaN(when.getTime())
+      ? f.origin.time
+      : `${when.toLocaleDateString(undefined, { day: "2-digit", month: "2-digit" })} ${when.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+    return `${f.origin.camera} · ${stamp}`;
+  }
   const clip = kind !== "images" ? clipAt(f.frame_no, clips) : null;
   if (clip) return `${shortName(clip.name)} · ${timecode(f.t - clip.start_s)}`;
   if (kind !== "images") return timecode(f.t);
@@ -231,4 +244,27 @@ export function isVideoFile(f: File): boolean {
 export function usd(v: number | null | undefined): string {
   if (v === null || v === undefined) return "—";
   return v < 1 ? `$${v.toFixed(3)}` : `$${v.toFixed(2)}`;
+}
+
+/** A device in the field (device.py on a camera box) and what it last reported. */
+export interface DeviceInfo {
+  id: string;
+  name: string;
+  created_at: number;
+  revoked: boolean;
+  last_seen: number | null;
+  version: string | null;
+  state: "running" | "updating" | "rolled_back" | "update_failed" | "stopped" | "starting" | null;
+  frames_received: number;
+  status: { failed_version?: string; reason?: string; stats?: { samples?: number; uncertain?: number; errors?: number } };
+  history: { at: number; state: string; version: string | null; reason: string | null }[];
+}
+
+export interface DevicesInfo {
+  devices: DeviceInfo[];
+  target: string | null;
+  newest: string | null;
+  packages: string[];
+  frames_waiting: number;
+  frames_reviewed: number;
 }

@@ -205,6 +205,8 @@ def test_build_package_contents_and_packaged_runner(tmp_path: Path) -> None:
         "cognitix_runtime/events.py",
         "cognitix_runtime/stream.py",
         "cognitix_runtime/alerts.py",
+        "cognitix_runtime/feedback.py",
+        "device.py",
         "alerts.example.json",
     }
     with zipfile.ZipFile(result["path"]) as zf:

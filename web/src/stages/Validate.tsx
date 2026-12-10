@@ -49,6 +49,7 @@ export function Validate() {
   const [drawCls, setDrawCls] = useState(classes[0]?.name ?? "");
   const labels = useMemo(() => Object.fromEntries(classes.map((c) => [c.name, c.label_ru])), [classes]);
   const duration = videoInfo(p.video)?.duration_s ?? Math.max(1, ...frames.map((f) => f.t));
+  const timelineFrames = frames.filter((f) => !f.origin); // device frames have no place on the video's timeline
   const currentId = ws.selection.frameId ?? ws.routeFrame;
   const t = useT();
   const s = useS();
@@ -385,7 +386,23 @@ export function Validate() {
             <Undo2 size={15} aria-hidden /> {s("validate.undo")} <span className="kbd">Ctrl+Z</span>
           </button>
         </div>
-        {frame && (frame.dispute_reason || frame.note) && (
+        {frame?.origin && (
+          <div className="notice" style={{ marginBottom: 10, fontSize: 14 }}>
+            <span className="icon" aria-hidden>
+              ↩
+            </span>
+            <span>
+              {s("validate.fromDevice", {
+                device: frame.origin.device,
+                camera: frame.origin.camera,
+                v: frame.origin.package_version || "?",
+                cls: frame.origin.reason.cls || "?",
+                conf: frame.origin.reason.conf.toFixed(2),
+              })}
+            </span>
+          </div>
+        )}
+        {frame && !frame.origin && (frame.dispute_reason || frame.note) && (
           <div className={`notice ${frame.disputed && frame.status !== "validated" ? "warn" : ""}`} style={{ marginBottom: 10, fontSize: 14 }}>
             <span className="icon" aria-hidden>
               {frame.disputed ? "⚠" : "ℹ"}
@@ -448,7 +465,7 @@ export function Validate() {
           />
         )}
         <div className="timeline" role="group" aria-label={s("validate.timeline")}>
-          {frames.map((f) => (
+          {timelineFrames.map((f) => (
             <button
               key={f.id}
               className={`tl-mark ${f.status === "validated" ? "validated" : f.disputed ? "disputed" : ""} ${f.id === currentId ? "current" : ""}`}

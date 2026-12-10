@@ -87,6 +87,9 @@ def _frame_dict(row, counts: dict | None = None) -> dict:
         "note": row["note"],
         "url": f"/api/projects/{row['project_id']}/frames/{row['id']}/image",
     }
+    origin = db.loads(row["origin_json"]) if "origin_json" in row.keys() else None
+    if origin:  # a frame a device sent: which device and camera, when, and why
+        d["origin"] = origin
     if counts is not None:
         d["counts"] = counts
     return d
@@ -293,7 +296,7 @@ def update_project(pid: str, *, name: str | None = None, prompt: str | None = No
 
 def delete_project(pid: str) -> None:
     _project_row(pid)
-    for table in ("objects", "frames", "revisions", "datasets", "jobs", "runs", "events"):
+    for table in ("objects", "frames", "revisions", "datasets", "jobs", "runs", "events", "devices"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
     db.execute("DELETE FROM projects WHERE id=?", pid)
     shutil.rmtree(project_dir(pid), ignore_errors=True)
@@ -705,7 +708,9 @@ def _discard_failed_clips(pid: str, params: dict, error: str) -> None:
             f.unlink(missing_ok=True)
     if params.get("append"):
         total = (vid.get("info") or {}).get("frame_count", 0)
-        for fr in db.all_rows("SELECT id, path FROM frames WHERE project_id=? AND frame_no>=?", pid, total):
+        # The failed clip's frames only: frames sent back by devices (origin_json) are numbered far above any clip.
+        for fr in db.all_rows("SELECT id, path FROM frames WHERE project_id=? AND frame_no>=? AND origin_json IS NULL",
+                              pid, total):
             db.execute("DELETE FROM objects WHERE frame_id=?", fr["id"])
             db.execute("DELETE FROM frames WHERE id=?", fr["id"])
             Path(fr["path"]).unlink(missing_ok=True)

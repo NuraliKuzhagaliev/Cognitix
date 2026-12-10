@@ -28,6 +28,7 @@ import cv2
 import numpy as np
 
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
+from .feedback import Feedback, FeedbackConfig
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, IouTracker, Segmenter, StateSmoother,
                       cpu_name, device_label, package_model, rules_of, zone_from_dict)
 
@@ -262,7 +263,10 @@ class FrameSource:
 
 
 class _Monitor:
-    """Turns one camera's frames into events. Subclasses keep only bounded state."""
+    """Turns one camera's frames into events. Subclasses keep only bounded state. `last_detections` is what the model
+    saw on the last frame (detection packages), for the uncertain-frame feedback."""
+
+    last_detections: list[dict[str, Any]] = []
 
     def update(self, frame: np.ndarray, n: int, t: float) -> list[dict[str, Any]]:
         raise NotImplementedError
@@ -279,7 +283,9 @@ class RulesMonitor(_Monitor):
         self.names = {r["id"]: r.get("name") or "" for r in parse_rules(rules, has_zone=zone is not None)}
 
     def update(self, frame: np.ndarray, n: int, t: float) -> list[dict[str, Any]]:
-        tracked = self.tracker.update(self.detector.detect(frame))
+        found = self.detector.detect(frame)
+        self.last_detections = found
+        tracked = self.tracker.update(found)
         conf = {d["track_id"]: float(d["conf"]) for d in tracked}
         objs = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"])) for d in tracked]
         out = []
@@ -364,6 +370,7 @@ class Package:
     new_monitor: Callable[[], _Monitor]
     zone: list[list[float]] | None = None  # normalised polygon, drawn on alert pictures
     lines: dict[str, list[list[float]]] | None = None  # rule id -> its line, drawn on that rule's alert pictures
+    version: str = ""  # manifest.json "version", sent with uncertain frames
 
 
 def load_package(package_dir: str | Path) -> Package:
@@ -373,6 +380,7 @@ def load_package(package_dir: str | Path) -> Package:
     infer = rules.get("inference", {})
     model_path = package_model(root, manifest)
     classes, imgsz = list(manifest["classes"]), int(manifest["imgsz"])
+    version = str(manifest.get("version", ""))
     task = rules.get("task") or "detection"
     zone_pts = (rules.get("zone") or {}).get("points") or None
     if task == "segmentation":
@@ -381,13 +389,13 @@ def load_package(package_dir: str | Path) -> Package:
         min_area, confirm = float(infer.get("min_area", 0.01)), int(infer.get("confirm", 3))
         AreaHysteresis(classes, min_area=min_area, confirm=confirm)  # fail on bad thresholds before any camera starts
         return Package(task, classes, float(infer.get("per_second", 2.0)),
-                       lambda: AreaMonitor(seg, classes, min_area, confirm), zone_pts)
+                       lambda: AreaMonitor(seg, classes, min_area, confirm), zone_pts, version=version)
     if task == "classification":
         clf = Classifier(model_path, classes, imgsz=imgsz, region=rules.get("region"),
                          polygon=(rules.get("zone") or {}).get("points"))
         confirm = int(infer.get("confirm", 3))
-        return Package(task, classes, float(infer.get("per_second", 10.0)), lambda: StateMonitor(clf, confirm),
-                       zone_pts)
+        return Package(task, classes, float(infer.get("per_second", 10.0)),
+                       lambda: StateMonitor(clf, confirm), zone_pts, version=version)
     rule_list = rules_of(rules)
     if not rule_list:
         raise ValueError("This package has no event rules (photo project): a camera needs a video project's package.")
@@ -398,7 +406,8 @@ def load_package(package_dir: str | Path) -> Package:
     det = Detector(model_path, classes, imgsz=imgsz, conf=float(infer.get("conf", 0.25)),
                    iou=float(infer.get("iou", 0.45)), tiling=infer.get("tiling"))
     lines = {r["id"]: r["line"] for r in parsed if r["type"] == "line_cross"}
-    return Package("detection", classes, None, lambda: RulesMonitor(det, zone, rule_list), zone_pts, lines or None)
+    return Package("detection", classes, None, lambda: RulesMonitor(det, zone, rule_list), zone_pts,
+                   lines or None, version=version)
 
 
 def rss_mb() -> float | None:
@@ -433,8 +442,10 @@ class _Camera:
 
     def __init__(self, spec: SourceSpec, package: Package, *, max_fps: float | None, loop: bool,
                  emit: Callable[[dict[str, Any]], None], started: float, source_options: dict[str, Any],
-                 alerter: Alerter | None = None, clips: ClipWriter | None = None) -> None:
+                 alerter: Alerter | None = None, clips: ClipWriter | None = None,
+                 feedback: Feedback | None = None) -> None:
         self.spec = spec
+        self.feedback = feedback
         self.package = package
         self.alerter = alerter
         self.recorder = ClipRecorder(spec.name, clips.cfg, clips) if alerter and clips else None
@@ -500,6 +511,8 @@ class _Camera:
                 self.latencies.append(ms)
                 self.samples += 1
                 self._window_samples += 1
+            if self.feedback is not None and self.monitor.last_detections:
+                self.feedback.offer(self.spec.name, frame, self.monitor.last_detections, time.monotonic())
             for ev in events:
                 self.events += 1
                 full = {"id": uuid.uuid4().hex[:12], "camera": self.spec.name,
@@ -560,12 +573,14 @@ def run_streams(
     alerts: AlertsConfig | None = None,
     on_alert_result: Callable[[dict[str, Any]], None] | None = None,
     alerts_drain_s: float = 10.0,
+    feedback: FeedbackConfig | None = None,
 ) -> dict[str, Any]:
     """Run the package on every camera until `duration_s` passes, `stop` is set, or every source is a file that
     ended. Events go to `on_event` as they happen; every `stats_every_s` the per-camera numbers and the process memory
     go to `on_stats`. With `alerts`, every event is also sent to the configured channels with its frame (and its
     clip, if the config asks for clips); each send or failure goes to `on_alert_result`. On stop, queued alerts and
-    clips get `alerts_drain_s` to go out. Returns the totals."""
+    clips get `alerts_drain_s` to go out. With `feedback` (detection packages), uncertain frames go to its outbox
+    and, if it has a server, to Cognitix for review (feedback.py). Returns the totals."""
     if not specs:
         raise ValueError("at least one camera is required")
     names = [s.name for s in specs]
@@ -574,6 +589,9 @@ def run_streams(
     if max_fps is not None and max_fps <= 0:
         raise ValueError("max_fps must be > 0")
     package = load_package(package_dir)
+    if feedback is not None and package.task != "detection":
+        raise ValueError("uncertain-frame feedback works with detection packages only")
+    fb = Feedback(feedback, package.version) if feedback is not None else None
     stop = stop or threading.Event()
     emit_lock = threading.Lock()
 
@@ -594,13 +612,15 @@ def run_streams(
         clips = ClipWriter(alerts.clip, clip_written)
     started = time.monotonic()
     cams = [_Camera(s, package, max_fps=max_fps, loop=loop_files, emit=emit, started=started,
-                    source_options=source_options or {}, alerter=alerter, clips=clips) for s in specs]
+                    source_options=source_options or {}, alerter=alerter, clips=clips, feedback=fb) for s in specs]
 
     def alert_stats() -> dict[str, Any]:
         out: dict[str, Any] = {"channels": alerter.stats() if alerter else []}
         if clips is not None:
             out["clips"] = {"written": clips.written, "failed": clips.failed, "last_error": clips.last_error}
         return out
+    if fb is not None:
+        fb.start()
     for cam in cams:
         cam.start()
     rss_start = rss_mb()
@@ -626,6 +646,8 @@ def run_streams(
                           "cameras": [c.snapshot(now - last) for c in cams]}
                     if alerter is not None:
                         st["alerts"] = alert_stats()
+                    if fb is not None:
+                        st["feedback"] = fb.stats()
                     on_stats(st)
                 last = now
     finally:
@@ -642,7 +664,9 @@ def run_streams(
             clips.close(max(0.0, drain_until - time.monotonic()))
         if alerter is not None:
             alerter.close(max(0.0, drain_until - time.monotonic()))
-    result = {"task": package.task, "uptime_s": round(time.monotonic() - started, 1), "cpu_name": cpu_name(),
+        if fb is not None:
+            fb.close(max(0.5, drain_until - time.monotonic()))
+    result = {"task": package.task, "package_version": package.version, "uptime_s": round(time.monotonic() - started, 1), "cpu_name": cpu_name(),
               "device": device_label(),
               "rss_start_mb": rss_start, "rss_peak_mb": rss_peak or None, "rss_end_mb": rss_mb(),
               "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
@@ -651,4 +675,6 @@ def run_streams(
                           for c in cams]}
     if alerter is not None:
         result["alerts"] = alert_stats()
+    if fb is not None:
+        result["feedback"] = fb.stats()
     return result

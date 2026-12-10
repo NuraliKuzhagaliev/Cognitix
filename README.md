@@ -362,6 +362,58 @@ is preprocessing + model + NMS, mean of 150 photos.
 - Jetson and Raspberry Pi were not tested. The package needs only Python, NumPy, OpenCV and ONNX Runtime, which
   have ARM64 wheels, but nothing was run there.
 
+### Retraining loop: devices send hard frames back and update themselves
+A device runs the package through `device.py` (in every package; Python standard library only):
+
+1. Frames where the model is unsure (a detection with confidence 0.25-0.5) go back to Cognitix, at most one per camera
+   every 30 s and 60 an hour.
+2. They wait in the device's `outbox/` while the server is unreachable.
+3. In Cognitix they appear in Validate with the model's boxes, marked "from device". Once reviewed they go to training
+   only, never to validation, so every model version is scored on the same frames of the project's own video.
+4. Each new package is downloaded, checked against its SHA-256, self-checked (the model loads and runs) and switched
+   to.
+5. If the new version exits, or processes no camera frame within 2 minutes, the device goes back to the previous one
+   and Cognitix shows "rolled back" with the reason.
+6. Deploy → Devices adds a device (the token is shown once and stored as a hash), shows each device's state, version
+   and frames sent, and pins all devices to an older version (a roll back by hand).
+
+Devices talk to a separate gateway, `python -m cognitix.device_api` (port 8010). It has only the device routes, each
+behind the device's token, and it listens on this computer only unless `COGNITIX_DEVICE_HOST=0.0.0.0`.
+
+Uncertain frames work with detection packages only; the agent runs classification and segmentation packages without
+them. The agent also survives a restart in the middle of an update: the version on trial is checked again and rolled
+back if it fails.
+
+Measured: one full loop on 2026-12-11, on a copy of the forklift project.
+- **Camera:** an RTSP stream (mediamtx, 1080p 25 fps) playing 16 held-out warehouse clips in a loop (109 s). This was
+  not an IP camera.
+- **Device:** this laptop, `--max-fps 2`, CPU, INT8 model. Inference took 65 ms a frame and the runner used about
+  250 MB of memory.
+- **Frames back:** 26 uncertain frames arrived in the first 11 minutes, 70 over the 75 minutes of the run.
+- **Review:** 2 boxes accepted, 24 corrected, 8 rejected. The model often boxed only the load or only the cab, while
+  the project's labels put one box around the forklift with its load.
+- **Retraining:** the dataset grew from 55 to 81 training frames, with the same 17 validation frames. YOLO11s at 960 px
+  trained in 410 s (123 epochs) on the RTX 4060.
+- **Updates:** a package built in Cognitix was running on the device 5 s after it was saved; the device checks every
+  60 s in this test (every 5 minutes by default). A pin to 1.0.0 in the UI switched the device in 1 s at its next
+  check; unpinning brought it back to 3.0.0.
+- **Score, same 17 validation frames:**
+
+  | | mAP50 at training | mAP50-95 at training | precision | recall | mAP50 at packaging (FP32 / INT8) |
+  |---|---|---|---|---|---|
+  | before (v1 model) | 0.955 | 0.736 | 0.990 | 0.882 | 0.969 / 0.968 |
+  | after (+26 device frames) | 0.958 | 0.706 | 0.870 | 0.882 | 0.994 / 0.994 |
+
+  The result is mixed: mAP50 went up, mAP50-95 and precision went down.
+- **What this does not show:** whether the device's own camera got better. The stream loops the same clips the
+  reviewed frames came from, so there is no independent test from that camera. A real camera needs a held-out day of
+  its frames for that.
+- **Rollback:** roll back after a crash and after a restart mid-update is covered by tests (`tests/test_devices.py`,
+  `tests/test_devices_robust.py`), not by this run.
+
+On a network you do not control, put the gateway behind HTTPS: the agent warns when it reaches a non-local gateway
+over plain HTTP, because packages carry code.
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
@@ -382,6 +434,10 @@ web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
   ml/             YOLO training, ONNX runtime (numpy + cv2 + onnxruntime only), package builder;
                   ml/stream.py: live RTSP / HTTP / USB cameras for the package (newest frame, reconnects, bounded state)
                   ml/alerts.py: event alerts for the package (Telegram, webhook, e-mail with the frame; event clips)
+                  ml/feedback.py: uncertain frames to the device outbox and on to Cognitix
+                  ml/device.py: device agent (updates, health window, roll back), shipped as device.py
+  devices.py      device tokens (hashed), frames back from devices, the version devices run, their reports
+  device_api.py   device gateway (port 8010): /device/v1 routes only, each behind the device's token
 data/ (git-ignored): SQLite, frames, datasets, runs, agent runs, packages, downloaded clips
 ```
 Environment variables: see `.env.example`. Keys stay on the server; the UI only sees slot numbers and spend.

@@ -16,6 +16,8 @@ _RUNTIME_SRC = _ML_DIR / "runtime.py"
 _EVENTS_SRC = _ML_DIR.parent / "events.py"
 _STREAM_SRC = _ML_DIR / "stream.py"
 _ALERTS_SRC = _ML_DIR / "alerts.py"
+_FEEDBACK_SRC = _ML_DIR / "feedback.py"
+_DEVICE_SRC = _ML_DIR / "device.py"
 
 RUNTIME_REQUIREMENTS = "numpy>=1.26\nopencv-python-headless>=4.8\nonnxruntime>=1.17\n"
 
@@ -85,7 +87,7 @@ os.environ.setdefault("OPENCV_LOG_LEVEL", "ERROR")  # no OpenCV warning per reco
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from cognitix_runtime.runtime import run_package_dir, set_device, set_model  # noqa: E402
+from cognitix_runtime.runtime import device_label, run_package_dir, set_device, set_model  # noqa: E402
 
 
 def load_alerts(path: str):
@@ -138,12 +140,25 @@ def test_alerts(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def feedback_config(args: argparse.Namespace):
+    """--outbox / --feedback-server -> FeedbackConfig, or None when neither is given."""
+    from cognitix_runtime.feedback import TOKEN_ENV, FeedbackConfig, parse_band
+
+    if not (args.outbox or args.feedback_server):
+        return None
+    low, high = parse_band(args.uncertain)
+    return FeedbackConfig(outbox=Path(args.outbox or "outbox"), server=args.feedback_server or None,
+                          token=os.environ.get(TOKEN_ENV) or None, low=low, high=high,
+                          min_gap_s=args.feedback_every, max_per_hour=args.feedback_per_hour)
+
+
 def run_cameras(args: argparse.Namespace) -> int:
     from cognitix_runtime.stream import parse_source, run_streams
 
     try:
         specs = [parse_source(s, i) for i, s in enumerate(args.stream)]
         alerts = load_alerts(args.alerts) if args.alerts else None
+        feedback = feedback_config(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -189,6 +204,11 @@ def run_cameras(args: argparse.Namespace) -> int:
             print(f"    alerts {ch['channel']}: sent {ch['sent']}, failed {ch['failed']}, queued {ch['queued']}, "
                   f"p95 {ch['latency_p95_s']} s" + (f", last error: {ch['last_error']}" if ch["last_error"] else ""),
                   flush=True)
+        fb = st.get("feedback")
+        if fb:
+            print(f"    uncertain frames: kept {fb['saved']}, queued {fb['queued']}"
+                  + (f", sent {fb['sent']}, rejected {fb['rejected']}" if "sent" in fb else "")
+                  + (f", last error: {fb['last_error']}" if fb["last_error"] else ""), flush=True)
         if stats_file:
             stats_file.write(json.dumps(st) + "\\n")
             stats_file.flush()
@@ -198,7 +218,7 @@ def run_cameras(args: argparse.Namespace) -> int:
         result = run_streams(HERE, specs, duration_s=args.duration, max_fps=args.max_fps,
                              stats_every_s=args.stats_every, on_event=on_event, on_stats=on_stats, stop=stop,
                              source_options={"decode_threads": args.decode_threads}, alerts=alerts,
-                             on_alert_result=on_alert_result)
+                             on_alert_result=on_alert_result, feedback=feedback, loop_files=args.loop)
     except (ValueError, RuntimeError, OSError) as exc:  # bad settings, a device or model that cannot load
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -214,6 +234,11 @@ def run_cameras(args: argparse.Namespace) -> int:
     for ch in result.get("alerts", {}).get("channels", []):
         print(f"alerts {ch['channel']}: {ch['sent']} sent, {ch['failed']} failed, {ch['dropped']} dropped; latency "
               f"p50 {ch['latency_p50_s']} s, p95 {ch['latency_p95_s']} s, max {ch['latency_max_s']} s")
+    fb = result.get("feedback")
+    if fb:
+        print(f"uncertain frames: {fb['saved']} kept, {fb['queued']} still in the outbox"
+              + (f", {fb['sent']} sent to Cognitix, {fb['rejected']} rejected" if "sent" in fb else "")
+              + (f" (last error: {fb['last_error']})" if fb["last_error"] else ""))
     if "clips" in result.get("alerts", {}):
         c = result["alerts"]["clips"]
         print(f"clips: {c['written']} written, {c['failed']} failed" + (f" ({c['last_error']})" if c["failed"] else ""))
@@ -232,6 +257,23 @@ def _run(*args, **kwargs):
     except (ValueError, RuntimeError, OSError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return None
+
+
+def self_check() -> int:
+    """Load the package for cameras and run it on one frame: what device.py checks before switching versions."""
+    import numpy as np
+    from cognitix_runtime.stream import load_package
+
+    try:
+        pkg = load_package(HERE)
+        monitor = pkg.new_monitor()
+        for n in range(2):
+            monitor.update(np.full((480, 640, 3), 114, np.uint8), n, float(n))
+    except Exception as exc:  # noqa: BLE001 - any failure means "do not switch to this version"
+        print(f"error: self-check failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return 2
+    print(f"self-check ok: package {pkg.version}, {pkg.task}, model on {device_label()}")
+    return 0
 
 
 def main() -> int:
@@ -258,6 +300,20 @@ def main() -> int:
     parser.add_argument("--alerts", help="alerts config (JSON): send every camera event to a webhook, Telegram or "
                                          "e-mail with its frame, and save event clips (--stream)")
     parser.add_argument("--alerts-log", help="append every alert sent or failed to this file, one JSON per line")
+    parser.add_argument("--loop", action="store_true",
+                        help="replay video files given to --stream from the start when they end (tests, demos)")
+    parser.add_argument("--self-check", action="store_true",
+                        help="load the package for cameras, run it on one frame and exit (used by device.py)")
+    parser.add_argument("--outbox", help="keep uncertain frames (the model was not sure) in this folder (--stream)")
+    parser.add_argument("--feedback-server", metavar="URL",
+                        help="send uncertain frames to this Cognitix device gateway for review, e.g. "
+                             "http://192.168.1.10:8010; the token goes in COGNITIX_DEVICE_TOKEN (--stream)")
+    parser.add_argument("--uncertain", default="0.25:0.5",
+                        help="confidence band of an uncertain detection, low:high (default 0.25:0.5)")
+    parser.add_argument("--feedback-every", type=float, default=30.0,
+                        help="at most one uncertain frame per camera every N seconds (default 30)")
+    parser.add_argument("--feedback-per-hour", type=int, default=60,
+                        help="at most N uncertain frames per camera per hour (default 60)")
     parser.add_argument("--device", default="cpu",
                         help="where the model runs: cpu (default), cuda or tensorrt (NVIDIA, needs onnxruntime-gpu), "
                              "openvino, openvino:GPU (Intel CPU / graphics, needs openvino); see README.txt")
@@ -271,6 +327,8 @@ def main() -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    if args.self_check:
+        return self_check()
     if args.test_alerts:
         return test_alerts(args)
     if args.stream and (args.video or args.images):
@@ -281,6 +339,8 @@ def main() -> int:
         parser.error("--alerts works with --stream")
     if args.alerts_log and not args.alerts:
         parser.error("--alerts-log needs --alerts")
+    if (args.outbox or args.feedback_server) and not args.stream:
+        parser.error("--outbox and --feedback-server work with --stream")
     if args.stream:
         return run_cameras(args)
 
@@ -362,6 +422,7 @@ Contents
                              missing object, proximity)
   cognitix_runtime/          runtime (ONNX Runtime or OpenVINO + OpenCV), the event rule engine and the camera reader
   run.py                     runner
+  device.py                  device agent: updates with roll back (see below)
 
 Run (Python 3.10+, on the CPU unless --device says otherwise)
   pip install -r requirements.txt
@@ -374,6 +435,19 @@ Run (Python 3.10+, on the CPU unless --device says otherwise)
       (every event to a webhook, Telegram or e-mail with its frame, plus a clip; see alerts.example.json.
        Secrets go in environment variables: COGNITIX_TELEGRAM_TOKEN, COGNITIX_SMTP_PASSWORD, ...)
   python run.py --test-alerts alerts.json             (one test message per channel)
+
+Uncertain frames back to Cognitix, updates with roll back (--stream, detection)
+  python run.py --stream dock=rtsp://... --outbox outbox
+      (frames where the model was unsure - a detection with confidence 0.25-0.5 - are kept in outbox/, at most one
+       per camera every 30 s and 60 per hour: --uncertain 0.25:0.5, --feedback-every 30, --feedback-per-hour 60)
+  python run.py --stream dock=rtsp://... --feedback-server http://COGNITIX_PC:8010
+      (and sent to Cognitix for review; the device token goes in COGNITIX_DEVICE_TOKEN; frames wait in outbox/
+       while the server is unreachable)
+  python device.py --root /opt/cognitix --server http://COGNITIX_PC:8010 -- --stream dock=rtsp://...
+      (keeps the device on the version Cognitix says: downloads a new package, checks its SHA-256 and runs its
+       self-check, switches, and goes back to the previous version if the new one exits or processes no camera
+       frame in its first 2 minutes; checks every 5 minutes; everything after -- goes to run.py.
+       Cognitix side: python -m cognitix.device_api, port 8010)
 
 Faster (--device and --model work with --video, --images and --stream)
   --model fp32 | int8          which model to run (default: manifest.json "default_model" on a CPU, FP32 on a
@@ -597,6 +671,8 @@ def build_package(
         "cognitix_runtime/events.py": _EVENTS_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/stream.py": _STREAM_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/alerts.py": _ALERTS_SRC.read_text(encoding="utf-8"),
+        "cognitix_runtime/feedback.py": _FEEDBACK_SRC.read_text(encoding="utf-8"),
+        "device.py": _DEVICE_SRC.read_text(encoding="utf-8"),
         "alerts.example.json": json.dumps(ALERTS_EXAMPLE, indent=2),
     }
 

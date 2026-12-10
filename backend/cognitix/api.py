@@ -13,8 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import (agent_audit, agent_events, agent_ml, config, db, demo, harness, jobs, llm, masks, metrics, ml_service,
-               pipeline, service, train_plan, video)
+from . import (agent_audit, agent_events, agent_ml, config, db, demo, devices, harness, jobs, llm, masks, metrics,
+               ml_service, pipeline, service, train_plan, video)
 
 
 @asynccontextmanager
@@ -568,6 +568,36 @@ def package(pid: str, body: Optional[PackageIn] = None) -> dict:
 def download_package(pid: str, rid: str) -> FileResponse:
     path = ml_service.package_zip(pid, rid)
     return FileResponse(path, media_type="application/zip", filename=path.name)
+
+
+# ---------- devices in the field (the devices themselves talk to device_api.py) ----------
+
+class DeviceIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+
+
+class DeviceTargetIn(BaseModel):
+    version: Optional[str] = Field(None, max_length=20)
+
+
+@app.get("/api/projects/{pid}/devices")
+def project_devices(pid: str) -> dict:
+    return devices.list_devices(pid)
+
+
+@app.post("/api/projects/{pid}/devices")
+def add_device(pid: str, body: DeviceIn) -> dict:
+    return devices.add_device(pid, body.name)
+
+
+@app.delete("/api/projects/{pid}/devices/{did}")
+def revoke_device(pid: str, did: str) -> dict:
+    return devices.revoke_device(pid, did)
+
+
+@app.put("/api/projects/{pid}/devices/target")
+def device_target(pid: str, body: DeviceTargetIn) -> dict:
+    return devices.set_target(pid, body.version)
 
 
 # ---------- agents ----------

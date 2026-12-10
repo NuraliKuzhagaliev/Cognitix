@@ -29,6 +29,16 @@ def split_by_time(frames: list[dict], val_ratio: float = 0.2, cuts: list[float] 
     return {f["id"]: ("val" if f["id"] in val_ids else "train") for f in ordered}
 
 
+def split_project_and_device_frames(frames: list[dict], cuts: list[float] | None = None) -> dict[str, str]:
+    """split_by_time on the project's own frames; frames sent back by devices (origin_json set) always go to train.
+    Validation stays the same block of the project's video from one dataset version to the next, so model versions
+    trained before and after device frames came in are scored on the same frames."""
+    own = [f for f in frames if not f.get("origin_json")]
+    split = split_by_time(own, cuts=cuts)
+    split.update({f["id"]: "train" for f in frames if f.get("origin_json")})
+    return split
+
+
 def keep_groups_together(split: dict[str, str], frames: list[dict], groups: dict[str, str] | None,
                          classes_of: dict[str, set[str]] | None = None) -> tuple[dict[str, str], str | None]:
     """Copies of one photo (near-duplicates, see dataset_health) must not sit in both train and val: a model is then
@@ -45,12 +55,14 @@ def keep_groups_together(split: dict[str, str], frames: list[dict], groups: dict
     if not groups:
         return split, None
     when = {f["id"]: f["t"] for f in frames}
+    # Frames sent back by devices stay in training (split_project_and_device_frames): each is a group of its own.
+    device = {f["id"] for f in frames if f.get("origin_json")}
     members: dict[str, list[str]] = {}
     for fid in sorted(split, key=lambda f: when.get(f, 0.0)):
-        members.setdefault(groups.get(fid, fid), []).append(fid)
+        members.setdefault(fid if fid in device else groups.get(fid, fid), []).append(fid)
     loose: set[str] = set()  # groups left split by time
     for _ in range(len(members) + 1):
-        out = _group_split(split, members, loose, when, classes_of or {})
+        out = _group_split(split, members, loose, when, classes_of or {}, device)
         lost = _classes_in_val(split, classes_of) - _classes_in_val(out, classes_of)
         straddling = {g for g, ms in members.items() if g not in loose and len({split[f] for f in ms}) > 1}
         culprits = {g for g in straddling if any(classes_of.get(f, set()) & lost for f in members[g])} if lost else set()
@@ -71,7 +83,8 @@ def _classes_in_val(split: dict[str, str], classes_of: dict[str, set[str]] | Non
 
 
 def _group_split(split: dict[str, str], members: dict[str, list[str]], loose: set[str],
-                 when: dict[str, float], classes_of: dict[str, set[str]]) -> dict[str, str]:
+                 when: dict[str, float], classes_of: dict[str, set[str]],
+                 train_only: frozenset[str] | set[str] = frozenset()) -> dict[str, str]:
     """Whole groups to the split of their earliest member (loose groups keep the time split), then validation
     refilled from the latest whole training groups; a group holding the last training images of a class stays."""
     out = {fid: split[fid] if g in loose else split[ms[0]] for g, ms in members.items() for fid in ms}
@@ -79,7 +92,8 @@ def _group_split(split: dict[str, str], members: dict[str, list[str]], loose: se
     have = sum(1 for part in out.values() if part == "val")
     n_train = len(out) - have
     in_train = Counter(c for fid, part in out.items() if part == "train" for c in classes_of.get(fid, ()))
-    latest_first = sorted((ms for g, ms in members.items() if g not in loose and out[ms[0]] == "train"),
+    latest_first = sorted((ms for g, ms in members.items() if g not in loose and out[ms[0]] == "train"
+                           and not train_only.intersection(ms)),
                           key=lambda ms: when.get(ms[0], 0.0), reverse=True)
     for ms in latest_first:
         if have >= want:
@@ -131,7 +145,7 @@ def build_dataset(
         shutil.rmtree(out_dir)
     classes_of = {f["id"]: {o["cls"] for o in objects_by_frame.get(f["id"], [])
                             if o["state"] in DATASET_STATES and o["cls"] in classes} for f in frames}
-    split, near_dups = keep_groups_together(split_by_time(frames, cuts=cuts), frames, groups, classes_of)
+    split, near_dups = keep_groups_together(split_project_and_device_frames(frames, cuts), frames, groups, classes_of)
     cls_index = {c: i for i, c in enumerate(classes)}
     coco = {"images": [], "annotations": [], "categories": [{"id": i, "name": c} for i, c in enumerate(classes)]}
     provenance = []
@@ -285,7 +299,8 @@ def build_classification_dataset(
     labeled = [f for f in frames if any(o["state"] in DATASET_STATES and o["cls"] in cls_index
                                         for o in objects_by_frame.get(f["id"], []))]
     classes_of = {f["id"]: {_frame_class(objects_by_frame[f["id"]], cls_index)} for f in labeled}
-    split, near_dups = keep_groups_together(split_by_time(labeled, cuts=cuts), labeled, groups, classes_of)
+    split, near_dups = keep_groups_together(split_project_and_device_frames(labeled, cuts), labeled, groups,
+                                            classes_of)
     counts: dict = {"train": 0, "val": 0, "images": 0, "unlabeled": 0, "corrected": 0, "added": 0, "rejected": 0,
                     "per_class": {c: {"train": 0, "val": 0} for c in classes}}
     rows, provenance = ["path,class_index,class,split,frame_no,t"], []
