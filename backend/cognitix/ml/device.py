@@ -40,6 +40,7 @@ import time
 import urllib.error
 import urllib.request
 import urllib.parse
+import uuid
 import zipfile
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -214,6 +215,7 @@ class Runner:
                 cmd += ["--feedback-server", server]
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if WIN else 0
         self.started = time.monotonic()
+        self.run_id = uuid.uuid4().hex[:16]  # counters restart with every run.py: Cognitix adds up per run
         self.proc = subprocess.Popen(cmd, cwd=root, creationflags=flags)
 
     def alive(self) -> bool:
@@ -256,7 +258,11 @@ def summary(st: dict[str, Any] | None) -> dict[str, Any]:
     fb = st.get("feedback") or {}
     return {"samples": sum(int(c.get("samples", 0)) for c in cams), "events": sum(int(c.get("events", 0)) for c in cams),
             "errors": sum(int(c.get("errors", 0)) for c in cams), "cameras": len(cams),
-            "uncertain": int(fb.get("saved", 0)), "uptime_s": float(st.get("uptime_s", 0.0))}
+            "uncertain": int(fb.get("saved", 0)), "uptime_s": float(st.get("uptime_s", 0.0)),
+            "detected": sum(int(c.get("detected", 0)) for c in cams),
+            "unsure": sum(int(c.get("unsure", 0)) for c in cams),
+            **({"band": st["band"]} if isinstance(st.get("band"), list) else {}),
+            **({"at": st["time"]} if isinstance(st.get("time"), str) else {})}
 
 
 class Agent:
@@ -324,8 +330,10 @@ class Agent:
     def report(self, state: str, **extra: Any) -> None:
         if self.gw is None:
             return
-        body = {"state": state, "version": self.state.current,
-                "stats": summary(self.runner.stats() if self.runner else None), **extra}
+        stats = summary(self.runner.stats() if self.runner else None)
+        if stats and self.runner:  # which run and version the counters belong to (drift per model version)
+            stats.update(run_id=self.runner.run_id, run_version=self.runner.version)
+        body = {"state": state, "version": self.state.current, "stats": stats, **extra}
         try:
             self.gw.status(body)
         except GatewayError as exc:
@@ -396,15 +404,16 @@ class Agent:
         if old and self.have(old):
             self.state.current, self.state.previous = old, None
             self.state.save()
+            self.failure = {"state": "rolled_back", "failed_version": version, "reason": why}
+            self.report_failure()  # still with the failed run's counters: its frames count for its version
             self.start(old)
             log(f"rolled back to {old}")
-            self.failure = {"state": "rolled_back", "failed_version": version, "reason": why}
         else:
             self.state.current = None
             self.state.save()
-            self.runner = None
             self.failure = {"state": "update_failed", "failed_version": version, "reason": why}
-        self.report_failure()
+            self.report_failure()
+            self.runner = None
 
     def report_failure(self) -> None:
         assert self.failure is not None
@@ -528,6 +537,8 @@ class Agent:
                     break
                 backoff = min(300.0, backoff * 2)
                 self.restarts += 1
+                # The ended run's last counters, before a new run starts from zero.
+                self.report_failure() if self.failure else self.report("starting")
                 self.start(self.runner.version)
             elif self.runner is not None and self.runner.processed() > 0:
                 backoff = 5.0
@@ -577,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", required=True, help="folder for versions, state, outbox and logs")
     parser.add_argument("--server", help="Cognitix device gateway, e.g. http://192.168.1.10:8010 "
                                          "(token in COGNITIX_DEVICE_TOKEN); without it the installed version runs")
-    parser.add_argument("--check-every", type=float, default=300.0, help="seconds between version checks (300)")
+    parser.add_argument("--check-every", type=float, default=300.0, help="seconds between version checks and reports (300; below 15 the gateway refuses some)")
     parser.add_argument("--health-window", type=float, default=120.0,
                         help="seconds a new version has to process camera frames before it counts as good (120)")
     parser.add_argument("--check-timeout", type=float, default=900.0,
@@ -586,6 +597,9 @@ def main(argv: list[str] | None = None) -> int:
     if "--stream" not in run_args and not any(a.startswith("--stream=") for a in run_args):
         parser.error("give run.py at least one camera after --, e.g. -- --stream rtsp://...")
     gateway = None
+    if args.check_every < 15:
+        log(f"warning: --check-every {args.check_every:g} s is short; the gateway takes at most 240 reports an hour "
+            "per device, so some will be refused (their counts arrive with the next one)")
     if args.server:
         token = os.environ.get(TOKEN_ENV)
         if not token:

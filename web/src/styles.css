@@ -497,3 +497,15 @@ h1, h2, h3 { margin: 0; line-height: 1.15; letter-spacing: -0.01em; }
 @media (max-width: 560px) {
   .wide-only { display: none; }
 }
+
+.chart-tip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-s);
+  padding: 6px 10px;
+  box-shadow: var(--shadow);
+  min-width: 150px;
+}
+@media (max-width: 480px) { .versions-table th, .versions-table td { padding: 5px 6px; font-size: 13px; } }

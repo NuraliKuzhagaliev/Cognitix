@@ -414,6 +414,52 @@ Measured: one full loop on 2026-12-11, on a copy of the forklift project.
 On a network you do not control, put the gateway behind HTTPS: the agent warns when it reaches a non-local gateway
 over plain HTTP, because packages carry code.
 
+### Model versions and drift: how often the model is unsure on the devices
+Deploy → Model versions lists every package built in the project:
+- the model inside (architecture, image size, INT8 or FP32), the dataset version and the training score;
+- ms per frame on this computer's CPU;
+- the devices that run it now, and the devices where it failed (a failure clears once that device runs the version);
+- the share of frames on the devices where the model was unsure.
+
+Below the table, a chart shows that share per day and per version for the last 30 days, with a table view.
+
+**Unsure frame:** a processed frame with at least one detection of confidence 0.25-0.5, the same band as the frames
+sent back for review (`run.py --uncertain` changes it). A share that rises over the days means the scene has changed
+and it is time to review frames and retrain.
+
+How it is counted:
+- `run.py` counts every unsure frame, before the send limits, and prints the share in its stats line. The agent
+  sends the running totals of each run.py run with its report. Only detection projects are counted.
+- The gateway adds only what is new since that run's last report, in the same transaction that stores the report.
+  - A repeated, late or empty report adds nothing.
+  - Two boxes sharing one token are counted apart.
+  - A version that is not one of the project's packages is dropped.
+  - Totals above what the run's uptime allows (60 frames a second per camera) are dropped.
+  - Status reports are limited to 240 an hour per device.
+- A run's last frames are not lost: run.py writes a final stats line when it stops, and the agent reports before a
+  crash restart and before a roll back.
+- Days follow this computer's clock. A device that could not reach the server sends what it counted with its next
+  report; that lands on the day of its stats line if it is at most 2 days old, else on the day it arrives.
+
+Measured on 2026-12-11, on the copy of the forklift project from the loop above. Same RTSP stream, same device:
+- **Setup:** the same 16 held-out clips looped at 1080p, `--max-fps 2`, CPU, INT8. Each model ran for 20 minutes:
+  package 6.0.0 (the v1 model), then the device was unpinned and switched itself to 7.0.0 (the model retrained with
+  26 reviewed device frames).
+
+  | | frames | with a detection | unsure | unsure share | inference | runner memory |
+  |---|---|---|---|---|---|---|
+  | 6.0.0, v1 model | 2,498 | 1,996 | 233 | **9.3%** | 64.6 ms | 204-267 MB |
+  | 7.0.0, after the loop | 2,370 | 2,297 | 94 | **4.0%** | 59.2 ms | 245-263 MB |
+
+- **Accuracy of the counts:** the server's totals matched the device's own stats files frame for frame, the
+  switch included (the old run's final line added its last 134 frames to 6.0.0).
+- **What this does not show:**
+  - The drop from 9.3% to 4.0% is on the clips the 26 reviewed frames came from, so it shows the model is surer on
+    footage it was trained on, not that it is more accurate.
+  - All data is from one day, so the chart has one point per version. A drift over days was not observed.
+- **Tests:** counting, races, odd reports, the registry and the chart's states are covered by
+  `tests/test_drift.py` and `tests/test_drift_qa.py`.
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
@@ -436,7 +482,8 @@ web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)
                   ml/alerts.py: event alerts for the package (Telegram, webhook, e-mail with the frame; event clips)
                   ml/feedback.py: uncertain frames to the device outbox and on to Cognitix
                   ml/device.py: device agent (updates, health window, roll back), shipped as device.py
-  devices.py      device tokens (hashed), frames back from devices, the version devices run, their reports
+  devices.py      device tokens (hashed), frames back from devices, the version devices run, their reports,
+                  unsure-frame counts per run and per day (drift)
   device_api.py   device gateway (port 8010): /device/v1 routes only, each behind the device's token
 data/ (git-ignored): SQLite, frames, datasets, runs, agent runs, packages, downloaded clips
 ```

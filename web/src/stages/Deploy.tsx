@@ -4,6 +4,7 @@ import { ApiError, api, timecode } from "../api";
 import { useWs } from "../components/context";
 import { AlertsSetup } from "../components/AlertsSetup";
 import { Devices } from "../components/Devices";
+import { ModelVersions } from "../components/ModelVersions";
 import { JobPanel } from "../components/JobPanel";
 import { formatScore, runLabel } from "../components/RunsCompare";
 import { isActive } from "../hooks";
@@ -291,6 +292,7 @@ export function Deploy() {
       </section>
       {job && job.status !== "done" && <JobPanel job={job} onChanged={() => void ws.refreshJobs()} />}
       {error && <div className="notice error">{error}</div>}
+      <ModelVersions refreshKey={job?.status} />
       {packages.map((r) => {
         const m = r.meta as unknown as PackageMeta;
         return (

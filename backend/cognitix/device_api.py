@@ -116,10 +116,11 @@ def download(version: str, request: Request) -> Any:
 @app.post("/device/v1/status")
 async def status(request: Request) -> Any:
     device = devices.authenticate(request.headers.get("authorization"))
+    devices.count_request(device["id"], kind="status")
     body = await _json_body(request)
     if body is None:
         return _error(413, "status too large")
-    return devices.record_status(device, body)
+    return await run_in_threadpool(devices.record_status, device, body)
 
 
 def main() -> None:

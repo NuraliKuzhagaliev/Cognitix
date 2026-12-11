@@ -140,6 +140,16 @@ def test_alerts(args: argparse.Namespace) -> int:
     return 0 if ok else 1
 
 
+def unsure_band(args: argparse.Namespace) -> tuple[float, float]:
+    """--uncertain: the band counted as unsure in the stats (and picked for review with --outbox)."""
+    from cognitix_runtime.feedback import parse_band
+
+    low, high = parse_band(args.uncertain)
+    if not 0.0 <= low < high <= 1.0:
+        raise ValueError("--uncertain must be low:high with 0 <= low < high <= 1, e.g. 0.25:0.5")
+    return low, high
+
+
 def feedback_config(args: argparse.Namespace):
     """--outbox / --feedback-server -> FeedbackConfig, or None when neither is given."""
     from cognitix_runtime.feedback import TOKEN_ENV, FeedbackConfig, parse_band
@@ -159,6 +169,7 @@ def run_cameras(args: argparse.Namespace) -> int:
         specs = [parse_source(s, i) for i, s in enumerate(args.stream)]
         alerts = load_alerts(args.alerts) if args.alerts else None
         feedback = feedback_config(args)
+        band = unsure_band(args)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -181,6 +192,7 @@ def run_cameras(args: argparse.Namespace) -> int:
     events_file = open(args.events, "a", encoding="utf-8") if args.events else None
     stats_file = open(args.stats, "a", encoding="utf-8") if args.stats else None
     alerts_file = open(args.alerts_log, "a", encoding="utf-8") if args.alerts_log else None
+    st_task = str(json.loads((HERE / "manifest.json").read_text(encoding="utf-8")).get("task") or "detection")
 
     def on_alert_result(rec: dict) -> None:
         state = f"sent in {rec['latency_s']:.2f} s" if rec["ok"] else f"FAILED: {rec['error']}"
@@ -196,9 +208,15 @@ def run_cameras(args: argparse.Namespace) -> int:
             events_file.write(json.dumps(ev) + "\\n")
             events_file.flush()
 
+    def unsure_text(c: dict) -> str:
+        """Detection packages: the share of frames the model was unsure of (see the drift chart in Cognitix)."""
+        if st_task != "detection" or not c.get("samples"):
+            return ""
+        return f", unsure {100.0 * c.get('unsure', 0) / c['samples']:.1f}%"
+
     def on_stats(st: dict) -> None:
         cams = "; ".join(f"{c['camera']} {c['status']} {c['fps']} FPS {c['mean_ms']} ms, dropped {c['dropped']}, "
-                         f"reconnects {c['reconnects']}, events {c['events']}" for c in st["cameras"])
+                         f"reconnects {c['reconnects']}, events {c['events']}" + unsure_text(c) for c in st["cameras"])
         print(f"{st['time']}  up {st['uptime_s']:.0f} s, memory {st['rss_mb']} MB  |  {cams}", flush=True)
         for ch in st.get("alerts", {}).get("channels", []):
             print(f"    alerts {ch['channel']}: sent {ch['sent']}, failed {ch['failed']}, queued {ch['queued']}, "
@@ -218,7 +236,8 @@ def run_cameras(args: argparse.Namespace) -> int:
         result = run_streams(HERE, specs, duration_s=args.duration, max_fps=args.max_fps,
                              stats_every_s=args.stats_every, on_event=on_event, on_stats=on_stats, stop=stop,
                              source_options={"decode_threads": args.decode_threads}, alerts=alerts,
-                             on_alert_result=on_alert_result, feedback=feedback, loop_files=args.loop)
+                             on_alert_result=on_alert_result, feedback=feedback, loop_files=args.loop,
+                             unsure_band=band)
     except (ValueError, RuntimeError, OSError) as exc:  # bad settings, a device or model that cannot load
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -228,7 +247,7 @@ def run_cameras(args: argparse.Namespace) -> int:
                 f.close()
     for c in result["cameras"]:
         print(f"{c['camera']}: {c['samples']} frames processed, {c['events']} event(s), {c['dropped']} dropped, "
-              f"{c['reconnects']} reconnect(s), {c['errors']} error(s)")
+              f"{c['reconnects']} reconnect(s), {c['errors']} error(s)" + unsure_text(c))
         if c["last_error"]:
             print(f"  last error: {c['last_error']}")
     for ch in result.get("alerts", {}).get("channels", []):
@@ -309,7 +328,8 @@ def main() -> int:
                         help="send uncertain frames to this Cognitix device gateway for review, e.g. "
                              "http://192.168.1.10:8010; the token goes in COGNITIX_DEVICE_TOKEN (--stream)")
     parser.add_argument("--uncertain", default="0.25:0.5",
-                        help="confidence band of an uncertain detection, low:high (default 0.25:0.5)")
+                        help="confidence band of an uncertain detection, low:high (default 0.25:0.5); the "
+                             "detector keeps boxes from 0.25 up, so a lower low changes nothing")
     parser.add_argument("--feedback-every", type=float, default=30.0,
                         help="at most one uncertain frame per camera every N seconds (default 30)")
     parser.add_argument("--feedback-per-hour", type=int, default=60,
@@ -446,7 +466,9 @@ Uncertain frames back to Cognitix, updates with roll back (--stream, detection)
   python device.py --root /opt/cognitix --server http://COGNITIX_PC:8010 -- --stream dock=rtsp://...
       (keeps the device on the version Cognitix says: downloads a new package, checks its SHA-256 and runs its
        self-check, switches, and goes back to the previous version if the new one exits or processes no camera
-       frame in its first 2 minutes; checks every 5 minutes; everything after -- goes to run.py.
+       frame in its first 2 minutes; checks every 5 minutes; everything after -- goes to run.py. With each check
+       it reports how many frames were processed and how many the model was unsure of: Deploy > Model versions
+       draws that share per day and version, the first sign the scene has drifted from what the model learned.
        Cognitix side: python -m cognitix.device_api, port 8010)
 
 Faster (--device and --model work with --video, --images and --stream)

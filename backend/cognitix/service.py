@@ -296,7 +296,8 @@ def update_project(pid: str, *, name: str | None = None, prompt: str | None = No
 
 def delete_project(pid: str) -> None:
     _project_row(pid)
-    for table in ("objects", "frames", "revisions", "datasets", "jobs", "runs", "events", "devices"):
+    for table in ("objects", "frames", "revisions", "datasets", "jobs", "runs", "events", "devices", "device_runs",
+                  "drift_days"):
         db.execute(f"DELETE FROM {table} WHERE project_id=?", pid)
     db.execute("DELETE FROM projects WHERE id=?", pid)
     shutil.rmtree(project_dir(pid), ignore_errors=True)

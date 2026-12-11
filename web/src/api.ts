@@ -75,6 +75,8 @@ export const api = {
   addDevice: (pid: string, name: string) =>
     request<{ device: DeviceInfo; token: string }>("POST", `/api/projects/${pid}/devices`, { name }),
   removeDevice: (pid: string, did: string) => request<DeviceInfo>("DELETE", `/api/projects/${pid}/devices/${did}`),
+  registry: (pid: string) => request<RegistryInfo>("GET", `/api/projects/${pid}/registry`),
+  drift: (pid: string, days: number) => request<DriftInfo>("GET", `/api/projects/${pid}/drift?days=${days}`),
   deviceTarget: (pid: string, version: string | null) =>
     request<DevicesInfo>("PUT", `/api/projects/${pid}/devices/target`, { version }),
   projects: () => request<Project[]>("GET", "/api/projects"),
@@ -258,6 +260,50 @@ export interface DeviceInfo {
   frames_received: number;
   status: { failed_version?: string; reason?: string; stats?: { samples?: number; uncertain?: number; errors?: number } };
   history: { at: number; state: string; version: string | null; reason: string | null }[];
+}
+
+export interface RegistryVersion {
+  version: string;
+  created_at: number;
+  train_run: string | null;
+  arch: string | null;
+  imgsz: number | null;
+  dataset_version: number | null;
+  metric: string;
+  score: number | null;
+  model: string;
+  map50: number | null;
+  mean_ms: number | null;
+  size_bytes: number | null;
+  downloadable: boolean;
+  running_on: string[];
+  failed_on: string[];
+  field: { samples: number; unsure: number; share: number | null } | null;
+}
+
+export interface RegistryInfo {
+  metric: string;
+  target: string | null;
+  versions: RegistryVersion[];
+}
+
+export interface DriftPoint {
+  day: string;
+  version: string;
+  samples: number;
+  detected: number;
+  unsure: number;
+  devices: number;
+  share: number | null;
+}
+
+export interface DriftInfo {
+  days: number;
+  since: string;
+  today: string;
+  bands: string[];
+  points: DriftPoint[];
+  totals: Record<string, { samples: number; unsure: number }>;
 }
 
 export interface DevicesInfo {

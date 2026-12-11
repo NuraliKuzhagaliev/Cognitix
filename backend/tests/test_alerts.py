@@ -409,6 +409,26 @@ def test_run_streams_sends_events_with_frames_and_clips(tmp_path: Path, http: Fa
     assert result["alerts"]["channels"][0]["sent"] == len(sent) and all(r["ok"] for r in results)
 
 
+
+class _Broken(_EveryFew):
+    """A monitor whose detections cannot be read: the camera worker dies outside the model call."""
+
+    @property
+    def last_detections(self) -> list[dict]:
+        raise RuntimeError("broken monitor")
+
+
+def test_a_camera_whose_worker_dies_ends_the_run_with_its_error(tmp_path: Path,
+                                                               monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = Package("detection", ["forklift"], None, _Broken, [[0.6, 0.0], [1.0, 0.0], [1.0, 1.0], [0.6, 1.0]])
+    monkeypatch.setattr(stream_mod, "load_package", lambda _: fake)
+    video = write_video(tmp_path / "in.mp4", frames=200, size=(320, 180))
+    started = time.monotonic()
+    result = run_streams(_package(tmp_path), [SourceSpec("dock", str(video))], max_fps=50, stats_every_s=60)
+    assert time.monotonic() - started < 20  # it used to wait forever for a camera that had died
+    cam = result["cameras"][0]
+    assert cam["errors"] == 1 and "camera stopped: RuntimeError" in cam["last_error"]
+
 # ---------- the packaged runner ----------
 
 def test_packaged_runner_alert_flags(tmp_path: Path, http: FakeHttp) -> None:

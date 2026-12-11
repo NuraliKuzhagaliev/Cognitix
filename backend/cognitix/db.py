@@ -149,6 +149,31 @@ CREATE TABLE IF NOT EXISTS devices (
   frames_received INTEGER NOT NULL DEFAULT 0,
   history_json TEXT
 );
+CREATE TABLE IF NOT EXISTS device_runs (
+  device_id TEXT NOT NULL,
+  run_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  version TEXT NOT NULL,
+  band TEXT NOT NULL,
+  samples INTEGER NOT NULL DEFAULT 0,
+  detected INTEGER NOT NULL DEFAULT 0,
+  unsure INTEGER NOT NULL DEFAULT 0,
+  created_at REAL NOT NULL,
+  updated_at REAL NOT NULL,
+  PRIMARY KEY (device_id, run_id)
+);
+CREATE TABLE IF NOT EXISTS drift_days (
+  project_id TEXT NOT NULL,
+  device_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  version TEXT NOT NULL,
+  band TEXT NOT NULL,
+  samples INTEGER NOT NULL DEFAULT 0,
+  detected INTEGER NOT NULL DEFAULT 0,
+  unsure INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (project_id, device_id, day, version, band)
+);
+CREATE INDEX IF NOT EXISTS idx_drift_days_project ON drift_days(project_id, day);
 CREATE INDEX IF NOT EXISTS idx_frames_project ON frames(project_id);
 CREATE INDEX IF NOT EXISTS idx_devices_project ON devices(project_id);
 CREATE INDEX IF NOT EXISTS idx_objects_frame ON objects(frame_id);

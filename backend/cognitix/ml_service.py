@@ -314,6 +314,67 @@ def _rank_key(run: dict) -> tuple[float, float, float]:
     return round(float(run["score"]), 4), -float(ms) if ms is not None else -1e9, float(run["created_at"])
 
 
+DEVICE_SILENT_S = 3600.0  # a device that has not reported for this long is not counted as running a version
+
+
+def registry(pid: str) -> dict:
+    """Every package version of the project, newest first: the model behind it, its scores and speed, whether it can
+    still be downloaded, the devices that run it now, the devices it failed on, and its unsure share in the field."""
+    from . import devices
+
+    project = service.get_project(pid)
+    metric = RANK_METRIC.get(project["task"], "map50_95")
+    trains = {r["id"]: db.loads(r["meta_json"]) or {} for r in db.all_rows(
+        "SELECT id, meta_json FROM runs WHERE project_id=? AND kind='train'", pid)}
+    devs = db.all_rows("SELECT name, version, state, last_seen, status_json, history_json FROM devices "
+                       "WHERE project_id=? AND revoked_at IS NULL", pid)
+    recent = time.time() - DEVICE_SILENT_S
+    running: dict[str, list[str]] = {}
+    failed: dict[str, set[str]] = {}
+    for d in devs:
+        now_on = d["version"] if d["state"] != "stopped" and (d["last_seen"] or 0) >= recent else None
+        if now_on:
+            running.setdefault(now_on, []).append(d["name"])
+        # In time order: a failure counts until the device later runs that version. A network or disk error on the
+        # way ("next try in ...") says nothing about the version itself.
+        failed_here: set[str] = set()
+        for h in [*(db.loads(d["history_json"]) or []), db.loads(d["status_json"]) or {}]:
+            v = h.get("failed_version")
+            if v and "next try in" not in str(h.get("reason") or ""):
+                failed_here.add(str(v))
+            if h.get("state") == "running" and h.get("version"):
+                failed_here.discard(str(h["version"]))
+        for v in failed_here - {now_on}:
+            failed.setdefault(v, set()).add(d["name"])
+    field = devices.drift_totals(pid)
+    rows = []
+    for r in db.all_rows("SELECT id, meta_json, created_at FROM runs WHERE project_id=? AND kind='package' "
+                         "ORDER BY created_at DESC", pid):
+        m = db.loads(r["meta_json"]) or {}
+        if not m.get("version"):
+            continue
+        t = trains.get(str(m.get("train_run") or ""), {})
+        models = m.get("models") or {}
+        default = models.get("default")
+        chosen = models.get(default) or {} if default else {}
+        f = field.get(str(m["version"]))
+        rows.append({
+            "version": str(m["version"]), "created_at": r["created_at"], "train_run": m.get("train_run"),
+            "arch": t.get("arch") or Path(str(t.get("base_weights") or "")).stem or None, "imgsz": t.get("imgsz"),
+            "dataset_version": t.get("dataset_version"), "metric": metric,
+            "score": _score((t.get("metrics") or {}).get(metric)) if isinstance(t.get("metrics"), dict) else None,
+            "model": default or "fp32", "map50": chosen.get("map50"),
+            "mean_ms": (m.get("benchmark") or {}).get("mean_ms"),
+            "size_bytes": (m.get("package") or {}).get("size_bytes"),
+            "downloadable": Path(str(m.get("path") or "")).is_file(),
+            "running_on": sorted(running.get(str(m["version"]), [])),
+            "failed_on": sorted(failed.get(str(m["version"]), set())),
+            "field": {"samples": f["samples"], "unsure": f["unsure"],
+                      "share": round(f["unsure"] / f["samples"], 5) if f["samples"] else None} if f else None,
+        })
+    return {"metric": metric, "target": devices.target_version(pid), "versions": rows}
+
+
 def compare_runs(pid: str) -> dict:
     """The project's trained models side by side: the score they are ranked by, what they were trained on, and the
     latency and size of their latest package. `best` is the top run of the current dataset version and task, and the

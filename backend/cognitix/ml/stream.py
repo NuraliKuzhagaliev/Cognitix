@@ -46,6 +46,7 @@ LATENCY_WINDOW = 2000  # latency samples kept per camera for the p95 of a stats 
 # FFmpeg decodes with one thread per core by default: on a 16-thread laptop that is ~140 MB per 1080p camera.
 # Two threads decode 1080p at 25 FPS in real time on it with ~50 MB; 0 keeps FFmpeg's default.
 DECODE_THREADS = 2
+UNSURE_BAND = (0.25, 0.5)  # a detection this sure counts the frame as uncertain (see feedback.py)
 STOP_GRACE_S = 3.0  # how long a stop waits for the camera threads; a reader stuck in OpenCV is left behind
 
 
@@ -443,7 +444,7 @@ class _Camera:
     def __init__(self, spec: SourceSpec, package: Package, *, max_fps: float | None, loop: bool,
                  emit: Callable[[dict[str, Any]], None], started: float, source_options: dict[str, Any],
                  alerter: Alerter | None = None, clips: ClipWriter | None = None,
-                 feedback: Feedback | None = None) -> None:
+                 feedback: Feedback | None = None, band: tuple[float, float] = UNSURE_BAND) -> None:
         self.spec = spec
         self.feedback = feedback
         self.package = package
@@ -458,6 +459,11 @@ class _Camera:
         self.samples = 0
         self.events = 0
         self.errors = 0
+        # Detection packages: frames with any detection, and with one the model was unsure of (the feedback band,
+        # 0.25-0.5 by default). Counted on every processed frame, before any sending limit: the drift signal.
+        self.detected = 0
+        self.unsure = 0
+        self.band = band
         self.latencies: deque[float] = deque(maxlen=LATENCY_WINDOW)
         self._window_samples = 0
         self._lock = threading.Lock()
@@ -479,9 +485,17 @@ class _Camera:
 
     @property
     def ended(self) -> bool:
-        return self.source.status == "ended" and not self._thread.is_alive()
+        """The source ran out, or the worker died: either way this camera will not process another frame."""
+        return self._thread.ident is not None and not self._thread.is_alive()
 
     def _work(self) -> None:
+        try:
+            self._work_loop()
+        except Exception as exc:  # noqa: BLE001 - a dead camera is reported and ends; it must not hang the run
+            self.errors += 1
+            self.source.last_error = f"camera stopped: {type(exc).__name__}: {exc}"
+
+    def _work_loop(self) -> None:
         next_at = 0.0
         while not self._stop.is_set():
             if self.interval:
@@ -511,8 +525,15 @@ class _Camera:
                 self.latencies.append(ms)
                 self.samples += 1
                 self._window_samples += 1
-            if self.feedback is not None and self.monitor.last_detections:
-                self.feedback.offer(self.spec.name, frame, self.monitor.last_detections, time.monotonic())
+            dets = getattr(self.monitor, "last_detections", None) or []
+            if dets:
+                low, high = self.band
+                unsure = any(isinstance(d, dict) and low <= float(d.get("conf", 1.0)) < high for d in dets)
+                with self._lock:
+                    self.detected += 1
+                    self.unsure += unsure
+            if self.feedback is not None and dets:
+                self.feedback.offer(self.spec.name, frame, dets, time.monotonic())
             for ev in events:
                 self.events += 1
                 full = {"id": uuid.uuid4().hex[:12], "camera": self.spec.name,
@@ -555,7 +576,7 @@ class _Camera:
                 "fps": round(n / seconds, 2) if seconds > 0 else 0.0, "mean_ms": round(mean, 2), "p95_ms": round(p95, 2),
                 "samples": self.samples, "frames_in": src.frames_in, "dropped": src.dropped,
                 "reconnects": src.reconnects, "events": self.events, "errors": self.errors,
-                "last_error": src.last_error}
+                "detected": self.detected, "unsure": self.unsure, "last_error": src.last_error}
 
 
 def run_streams(
@@ -574,6 +595,7 @@ def run_streams(
     on_alert_result: Callable[[dict[str, Any]], None] | None = None,
     alerts_drain_s: float = 10.0,
     feedback: FeedbackConfig | None = None,
+    unsure_band: tuple[float, float] | None = None,
 ) -> dict[str, Any]:
     """Run the package on every camera until `duration_s` passes, `stop` is set, or every source is a file that
     ended. Events go to `on_event` as they happen; every `stats_every_s` the per-camera numbers and the process memory
@@ -592,6 +614,7 @@ def run_streams(
     if feedback is not None and package.task != "detection":
         raise ValueError("uncertain-frame feedback works with detection packages only")
     fb = Feedback(feedback, package.version) if feedback is not None else None
+    band = (feedback.low, feedback.high) if feedback is not None else unsure_band or UNSURE_BAND
     stop = stop or threading.Event()
     emit_lock = threading.Lock()
 
@@ -612,7 +635,8 @@ def run_streams(
         clips = ClipWriter(alerts.clip, clip_written)
     started = time.monotonic()
     cams = [_Camera(s, package, max_fps=max_fps, loop=loop_files, emit=emit, started=started,
-                    source_options=source_options or {}, alerter=alerter, clips=clips, feedback=fb) for s in specs]
+                    source_options=source_options or {}, alerter=alerter, clips=clips, feedback=fb,
+                    band=band) for s in specs]
 
     def alert_stats() -> dict[str, Any]:
         out: dict[str, Any] = {"channels": alerter.stats() if alerter else []}
@@ -626,6 +650,21 @@ def run_streams(
     rss_start = rss_mb()
     rss_peak = rss_start or 0.0
     last = started
+
+    def send_stats(now: float) -> None:
+        if on_stats is None:
+            return
+        st = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+              "uptime_s": round(now - started, 1), "rss_mb": rss_mb(), "threads": threading.active_count(),
+              "cameras": [c.snapshot(now - last) for c in cams]}
+        if package.task == "detection":
+            st["band"] = list(band)
+        if alerter is not None:
+            st["alerts"] = alert_stats()
+        if fb is not None:
+            st["feedback"] = fb.stats()
+        on_stats(st)
+
     try:
         while not stop.is_set():
             now = time.monotonic()
@@ -638,17 +677,8 @@ def run_streams(
                 break
             now = time.monotonic()
             if now - last >= stats_every_s:
-                rss = rss_mb()
-                rss_peak = max(rss_peak, rss or 0.0)
-                if on_stats is not None:
-                    st = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                          "uptime_s": round(now - started, 1), "rss_mb": rss, "threads": threading.active_count(),
-                          "cameras": [c.snapshot(now - last) for c in cams]}
-                    if alerter is not None:
-                        st["alerts"] = alert_stats()
-                    if fb is not None:
-                        st["feedback"] = fb.stats()
-                    on_stats(st)
+                rss_peak = max(rss_peak, rss_mb() or 0.0)
+                send_stats(now)
                 last = now
     finally:
         for cam in cams:  # every camera is told at once, then all get one shared grace period
@@ -656,6 +686,10 @@ def run_streams(
         deadline = time.monotonic() + STOP_GRACE_S
         for cam in cams:
             cam.join(deadline)
+        try:  # a last stats line, so the frames counted since the previous one are not lost
+            send_stats(time.monotonic())
+        except Exception:  # noqa: BLE001 - a stats writer failing must not keep alerts and clips from draining
+            pass
         drain_until = time.monotonic() + alerts_drain_s
         if clips is not None:  # clips cut short by the stop are written with what they have, then sent
             for cam in cams:
@@ -671,7 +705,8 @@ def run_streams(
               "rss_start_mb": rss_start, "rss_peak_mb": rss_peak or None, "rss_end_mb": rss_mb(),
               "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
                            "frames_in": c.source.frames_in, "dropped": c.source.dropped,
-                           "reconnects": c.source.reconnects, "errors": c.errors, "last_error": c.source.last_error}
+                           "reconnects": c.source.reconnects, "errors": c.errors, "detected": c.detected,
+                           "unsure": c.unsure, "last_error": c.source.last_error}
                           for c in cams]}
     if alerter is not None:
         result["alerts"] = alert_stats()

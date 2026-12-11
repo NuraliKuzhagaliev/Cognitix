@@ -585,6 +585,16 @@ def project_devices(pid: str) -> dict:
     return devices.list_devices(pid)
 
 
+@app.get("/api/projects/{pid}/registry")
+def project_registry(pid: str) -> dict:
+    return ml_service.registry(pid)
+
+
+@app.get("/api/projects/{pid}/drift")
+def project_drift(pid: str, days: int = Query(30, ge=1, le=365)) -> dict:
+    return devices.drift(pid, days)
+
+
 @app.post("/api/projects/{pid}/devices")
 def add_device(pid: str, body: DeviceIn) -> dict:
     return devices.add_device(pid, body.name)
