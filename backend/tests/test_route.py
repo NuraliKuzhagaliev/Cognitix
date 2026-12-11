@@ -4,7 +4,10 @@ Then zone -> tracks -> events, and a zone change re-checks events on cached trac
 
 from __future__ import annotations
 
+import functools
 import json
+import shutil
+import tempfile
 import time
 import zipfile
 from pathlib import Path
@@ -24,12 +27,26 @@ SPEC = {
 }
 
 
+@functools.lru_cache(maxsize=1)
+def _rendered_demo() -> Path:
+    """The demo video is rendered once per test process (about 20 s) and copied for each test."""
+    return demo.render(Path(tempfile.mkdtemp(prefix="cognitix-demo-")) / "warehouse_demo.mp4")
+
+
+def _demo_copy(folder: Path) -> Path:
+    src = _rendered_demo()
+    folder.mkdir(parents=True, exist_ok=True)
+    for f in (src, src.with_suffix(".gt.json")):
+        shutil.copy2(f, folder / f.name)
+    return folder / src.name
+
+
 @pytest.fixture()
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.sqlite3")
     db.init(tmp_path / "test.sqlite3")
-    video_path = demo.render(tmp_path / "demo" / "warehouse_demo.mp4")
+    video_path = _demo_copy(tmp_path / "demo")
     truth = {r["frame"]: r["boxes"] for r in json.loads(video_path.with_suffix(".gt.json").read_text())}
     monkeypatch.setattr(demo, "ensure_demo_video", lambda _p: video_path)
 
