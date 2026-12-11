@@ -195,7 +195,7 @@ def test_union_find_groups_equal_connected_components(seed: int, monkeypatch: py
     rnd.shuffle(hashes)
     keys = [f"k{i}" for i in range(len(hashes))]
     lookup = dict(zip(keys, hashes))
-    monkeypatch.setattr(H, "dhash", lambda p, crop=None: lookup[p.name])
+    monkeypatch.setattr(H, "dhash_all", lambda p, crop=None: [lookup[p.name]] * 8)  # no mirrored copies here
     groups = H.duplicate_groups({k: Path(k) for k in keys})
     got = {frozenset(k for k, g in groups.items() if g == root) for root in set(groups.values())}
     want = {frozenset(keys[i] for i in comp) for comp in _components(len(hashes), _pairs(hashes))}
@@ -210,7 +210,7 @@ def test_a_chain_of_slowly_changing_photos_becomes_one_group(monkeypatch: pytest
         hashes.append(h)
         h ^= 0b11 << (2 * (i % 32))
     lookup = {f"p{i}": hv for i, hv in enumerate(hashes)}
-    monkeypatch.setattr(H, "dhash", lambda p, crop=None: lookup[p.name])
+    monkeypatch.setattr(H, "dhash_all", lambda p, crop=None: [lookup[p.name]] * 8)  # no mirrored copies here
     groups = H.duplicate_groups({k: Path(k) for k in lookup})
     assert len(groups) == 30 and len(set(groups.values())) == 1
     assert bin(hashes[0] ^ hashes[-1]).count("1") > 4 * H.NEAR_DUP_BITS

@@ -82,30 +82,57 @@ def dhash_gray(gray: np.ndarray) -> int:
     return int(sum(1 << i for i, b in enumerate(bits) if b))
 
 
-def dhash(path: Path, crop: Callable[[np.ndarray], np.ndarray] | None = None) -> int | None:
-    """dHash of an image file (JPEG decoded at 1/8 size, cheap), or of `crop(image)` when only a part of it is what
-    the dataset keeps (a classification project's region)."""
+def dhash_variants(gray: np.ndarray) -> list[int]:
+    """dHash of the image and of its 7 mirrored / rotated versions (the 8 symmetries of a rectangle), the original
+    first. Dataset exports (Roboflow and others) often add flipped or rotated copies of a photo; a copy made that
+    way has the plain hash of one of these variants."""
+    out = []
+    for k in range(4):
+        r = np.rot90(gray, k)
+        out += [dhash_gray(np.ascontiguousarray(r)), dhash_gray(np.ascontiguousarray(r[:, ::-1]))]
+    return out
+
+
+def _read_gray(path: Path, crop: Callable[[np.ndarray], np.ndarray] | None) -> np.ndarray | None:
+    """The image in grey (JPEG decoded at 1/8 size, cheap), or `crop(image)` when only a part of it is what the
+    dataset keeps (a classification project's region)."""
     if crop is not None:
         img = cv2.imread(str(path), cv2.IMREAD_COLOR)
         if img is None:
             return None
         part = crop(img)
-        return dhash_gray(cv2.cvtColor(part, cv2.COLOR_BGR2GRAY)) if part.size else None
+        return cv2.cvtColor(part, cv2.COLOR_BGR2GRAY) if part.size else None
     gray = cv2.imread(str(path), cv2.IMREAD_REDUCED_GRAYSCALE_8)
     if gray is None:
         gray = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    return gray
+
+
+def dhash(path: Path, crop: Callable[[np.ndarray], np.ndarray] | None = None) -> int | None:
+    """dHash of an image file, or of `crop(image)`."""
+    gray = _read_gray(path, crop)
     return None if gray is None else dhash_gray(gray)
 
 
+def dhash_all(path: Path, crop: Callable[[np.ndarray], np.ndarray] | None = None) -> list[int] | None:
+    """dHash of an image file and of its mirrored / rotated versions (dhash_variants)."""
+    gray = _read_gray(path, crop)
+    return None if gray is None else dhash_variants(gray)
+
+
 def scan(hashes: list[int], max_bits: int = NEAR_DUP_BITS, val: list[bool] | None = None,
-         components: bool = False) -> dict[str, Any]:
+         components: bool = False, variants: list[list[int]] | None = None) -> dict[str, Any]:
     """Near-duplicates (hashes within `max_bits` bits) without listing the pairs, whose number grows with the square
     of the images (a fixed camera's frames are nearly all alike): one vectorised row at a time.
 
     Returns the pair count, which images have a near-duplicate, with `val` (True = validation image) the validation
     images that have one in training and up to 5 example index pairs, and with `components` a component label per
-    image (the smallest index of its connected group; transitive: a chain of small changes is one group)."""
+    image (the smallest index of its connected group; transitive: a chain of small changes is one group).
+
+    With `variants` (per image, the hashes of its mirrored / rotated versions, dhash_variants) a mirrored or rotated
+    copy counts as a copy too."""
     h = np.array(hashes, dtype=np.uint64)
+    alt = np.array(variants, dtype=np.uint64) if variants is not None else None
     n = len(h)
     is_val = np.array(val, dtype=bool) if val is not None else None
     has_dup = np.zeros(n, dtype=bool)
@@ -114,7 +141,11 @@ def scan(hashes: list[int], max_bits: int = NEAR_DUP_BITS, val: list[bool] | Non
     pairs = 0
     examples: list[tuple[int, int]] = []
     for i in range(n - 1):
-        nb = np.nonzero(np.bitwise_count(h[i + 1:] ^ h[i]) <= max_bits)[0] + i + 1
+        if alt is None:
+            dist = np.bitwise_count(h[i + 1:] ^ h[i])
+        else:  # the nearest of image i's 8 versions to each later image as it is
+            dist = np.bitwise_count(h[i + 1:, None] ^ alt[i][None, :]).min(axis=1)
+        nb = np.nonzero(dist <= max_bits)[0] + i + 1
         if not len(nb):
             continue
         pairs += len(nb)
@@ -142,29 +173,29 @@ def duplicate_groups(paths: dict[str, Path], max_bits: int = NEAR_DUP_BITS,
                      crop: Callable[[np.ndarray], np.ndarray] | None = None) -> dict[str, str]:
     """Near-duplicate groups as {key: group key} (the group key is one of its members); images without a
     near-duplicate, and unreadable ones, are left out. `crop`: hash only that part of each image."""
-    hashes, kept = [], []
+    variants, kept = [], []
     for k, path in paths.items():
-        hv = dhash(path, crop)
+        hv = dhash_all(path, crop)
         if hv is not None:
-            hashes.append(hv)
+            variants.append(hv)
             kept.append(k)
-    comp = scan(hashes, max_bits, components=True)["components"]
+    comp = scan([v[0] for v in variants], max_bits, components=True, variants=variants)["components"]
     sizes = Counter(comp.tolist())
     return {kept[i]: kept[int(c)] for i, c in enumerate(comp) if sizes[int(c)] > 1}
 
 
 def _duplicates(ds_dir: Path, items: list[dict[str, Any]]) -> dict[str, Any]:
-    hashes: list[int] = []
+    variants: list[list[int]] = []
     kept: list[dict[str, Any]] = []
     unreadable = 0
     for it in items:
-        hv = dhash(ds_dir / it["path"])
+        hv = dhash_all(ds_dir / it["path"])
         if hv is None:
             unreadable += 1
             continue
-        hashes.append(hv)
+        variants.append(hv)
         kept.append(it)
-    found = scan(hashes, val=[it["split"] == "val" for it in kept])
+    found = scan([v[0] for v in variants], val=[it["split"] == "val" for it in kept], variants=variants)
     return {"images": len(kept), "unreadable": unreadable, "pairs": found["pairs"],
             "exact_pairs": found["exact_pairs"], "images_with_duplicate": int(found["has_dup"].sum()),
             "val_with_train_duplicate": int(found["leak"].sum()),

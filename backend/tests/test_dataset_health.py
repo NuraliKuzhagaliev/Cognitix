@@ -85,6 +85,32 @@ def test_groups_join_chains_of_copies_and_leave_singles_out(tmp_path: Path) -> N
     assert found["pairs"] == 1 and found["leak"].tolist() == [False, True, False] and found["examples"] == [(0, 1)]
 
 
+
+def test_mirrored_and_rotated_copies_are_copies_too(tmp_path: Path) -> None:
+    """Dataset exports add flipped and rotated copies of a photo; a split must keep them with the original."""
+    pic = _picture(7)
+    paths = {"a": _save(tmp_path / "a.jpg", pic), "flip": _save(tmp_path / "f.jpg", np.ascontiguousarray(pic[:, ::-1])),
+             "rot": _save(tmp_path / "r.jpg", np.ascontiguousarray(np.rot90(pic))),
+             "flipud": _save(tmp_path / "u.jpg", np.ascontiguousarray(pic[::-1])),
+             "solo": _save(tmp_path / "s.jpg", _picture(8))}
+    groups = H.duplicate_groups(paths)
+    assert set(groups) == {"a", "flip", "rot", "flipud"} and len(set(groups.values())) == 1
+    plain = H.scan([H.dhash(paths[k]) for k in ("a", "flip", "rot")])  # the plain hash alone misses them
+    assert plain["pairs"] == 0
+    variants = [H.dhash_all(paths[k]) for k in ("a", "flip", "rot", "solo")]
+    found = H.scan([v[0] for v in variants], val=[False, True, True, True], variants=variants)
+    assert found["pairs"] == 3 and found["leak"].tolist() == [False, True, True, False]
+
+
+def test_the_mirror_aware_scan_stays_fast() -> None:
+    import time
+
+    rng = np.random.default_rng(0)
+    variants = [[int(x) for x in rng.integers(0, 2**63, 8, dtype=np.uint64)] for _ in range(6000)]
+    t = time.perf_counter()
+    H.scan([v[0] for v in variants], val=[i % 5 == 0 for i in range(6000)], components=True, variants=variants)
+    assert time.perf_counter() - t < 20  # 6000 photos, every one against every other in 8 orientations
+
 def test_a_fixed_camera_does_not_make_the_scan_quadratic_in_memory() -> None:
     """3000 identical frames are 4.5 million pairs: counted, not listed."""
     found = H.scan([42] * 3000, val=[i >= 2400 for i in range(3000)], components=True)
