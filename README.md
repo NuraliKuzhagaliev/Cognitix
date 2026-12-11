@@ -474,6 +474,27 @@ Measured on 2026-12-11, on the copy of the forklift project from the loop above.
 - **Tests:** counting, races, odd reports, the registry and the chart's states are covered by
   `tests/test_drift.py` and `tests/test_drift_qa.py`.
 
+### Quality gate: a worse model does not reach the devices on its own
+Every new package is compared with the version the devices run now, on the same validation frames, before devices
+that follow the newest version may get it:
+- **Detection:** both packages' default models (FP32 or INT8, the files devices actually run) are run on the new
+  package's validation frames, exactly as the package runs them. The new package is held if its mAP50 is more than
+  1 point lower, or its precision or recall at confidence 0.25 more than 5 points lower.
+- **Classification and segmentation:** the training scores (balanced accuracy, mean IoU) are compared, but only
+  when both models were trained on the same dataset version. Otherwise the package is held as not comparable.
+- **Also held:** a package whose classes changed, or whose dataset is gone.
+
+A held package is marked in Deploy → Model versions with the numbers it was compared on. "Send to the devices"
+releases it, and a pin still puts any version on the devices by hand. Packages built before the gate go out as
+before. Tests: `tests/test_gate.py` runs real ONNX models on real frames.
+
+On the retraining-loop project the gate passes 7.0.0 against 6.0.0 on its 17 validation frames:
+- mAP50 0.994 vs 0.968, recall 1.00 vs 0.94;
+- precision 0.895 vs 0.941, one more false box, within the 5-point margin.
+
+On 17 frames one box moves precision or recall by about 6 points, so the gate cannot tell a small gain from noise
+there. It needs a validation set of hundreds of frames, which is the next step (an event benchmark on new datasets).
+
 ## Architecture
 ```
 web/ (Vite + React + TS)  --/api-->  backend/cognitix (FastAPI)

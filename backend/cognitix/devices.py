@@ -15,8 +15,8 @@ else the newest package. The device reports what it runs and whether it had to r
 from __future__ import annotations
 
 import base64
-from datetime import datetime
 import binascii
+from datetime import datetime
 import hashlib
 import math
 import re
@@ -117,13 +117,16 @@ def _packages(pid: str) -> list[dict[str, Any]]:
         if meta.get("version") and path.is_file():
             out.append({"run": r["id"], "version": str(meta["version"]), "path": path,
                         "sha256": (meta.get("package") or {}).get("sha256"),
-                        "size_bytes": (meta.get("package") or {}).get("size_bytes"), "created_at": r["created_at"]})
+                        "size_bytes": (meta.get("package") or {}).get("size_bytes"), "created_at": r["created_at"],
+                        "gate": meta.get("gate")})
     return out
 
 
 def _newest_package(pid: str) -> dict[str, Any] | None:
-    pkgs = _packages(pid)
-    return pkgs[-1] if pkgs else None
+    """The newest package devices may follow: the quality gate let it through, or a person released it."""
+    from .gate import allows
+
+    return next((p for p in reversed(_packages(pid)) if allows(p.get("gate"))), None)
 
 
 def set_target(pid: str, version: Any) -> dict[str, Any]:
@@ -472,8 +475,11 @@ def _target_package(pid: str) -> dict[str, Any] | None:
     if not pkgs:
         return None
     pinned = project["device_target"]
-    pkg = next((p for p in pkgs if p["version"] == pinned), None) if pinned else pkgs[-1]
-    return pkg or pkgs[-1]  # a pinned package whose file was deleted: follow the newest
+    pkg = next((p for p in pkgs if p["version"] == pinned), None) if pinned else None
+    if pkg is not None:
+        return pkg  # a person chose this version: the quality gate does not apply
+    # A pinned package whose file was deleted falls back to this too.
+    return _newest_package(pid)
 
 
 def package_path(device: Any, version: str) -> Path:

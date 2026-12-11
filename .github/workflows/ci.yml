@@ -31,7 +31,24 @@ jobs:
         run: pip install -r backend/requirements.txt onnx==1.23.2
       - name: Run tests
         working-directory: backend
-        run: python -m pytest -q
+        run: python -m pytest -q -o faulthandler_timeout=180 --junitxml=report.xml
+      - name: Show failed tests as annotations
+        # Annotations are readable on the run page and through the public API, unlike the raw log.
+        if: failure()
+        working-directory: backend
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          if not Path("report.xml").is_file():
+              print("::error title=pytest::no report.xml (the run stopped before writing it)")
+              raise SystemExit
+          for case in ET.parse("report.xml").iter("testcase"):
+              for bad in [*case.iter("failure"), *case.iter("error")]:
+                  name = f"{case.get('classname')}.{case.get('name')}"
+                  text = (bad.get("message") or bad.text or "").replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+                  print(f"::error title={name}::{text[:1500]}")
+          PY
 
   web:
     name: Web typecheck and build

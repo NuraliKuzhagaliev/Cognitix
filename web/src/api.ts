@@ -76,6 +76,8 @@ export const api = {
     request<{ device: DeviceInfo; token: string }>("POST", `/api/projects/${pid}/devices`, { name }),
   removeDevice: (pid: string, did: string) => request<DeviceInfo>("DELETE", `/api/projects/${pid}/devices/${did}`),
   registry: (pid: string) => request<RegistryInfo>("GET", `/api/projects/${pid}/registry`),
+  releasePackage: (pid: string, version: string) =>
+    request<{ version: string; gate: PackageGate }>("POST", `/api/projects/${pid}/packages/${version}/release`),
   drift: (pid: string, days: number) => request<DriftInfo>("GET", `/api/projects/${pid}/drift?days=${days}`),
   deviceTarget: (pid: string, version: string | null) =>
     request<DevicesInfo>("PUT", `/api/projects/${pid}/devices/target`, { version }),
@@ -279,6 +281,19 @@ export interface RegistryVersion {
   running_on: string[];
   failed_on: string[];
   field: { samples: number; unsure: number; share: number | null } | null;
+  /** The quality gate's verdict; null for packages built before it (they go out as before). */
+  gate: PackageGate | null;
+}
+
+export interface PackageGate {
+  status: "first" | "passed" | "held" | "released";
+  code: "first" | "not_worse" | "worse" | "classes_changed" | "no_dataset" | "no_boxes" | "not_comparable" | "no_score";
+  against: string | null;
+  reason: string;
+  images?: number | null;
+  objects?: number | null;
+  candidate?: Record<string, number | string | null>;
+  current?: Record<string, number | string | null>;
 }
 
 export interface RegistryInfo {

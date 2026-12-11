@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from pydantic import BaseModel, Field
 
-from . import (agent_audit, agent_events, agent_ml, config, db, demo, devices, harness, jobs, llm, masks, metrics,
+from . import (agent_audit, agent_events, agent_ml, config, db, demo, devices, gate, harness, jobs, llm, masks, metrics,
                ml_service, pipeline, service, train_plan, video)
 
 
@@ -588,6 +588,13 @@ def project_devices(pid: str) -> dict:
 @app.get("/api/projects/{pid}/registry")
 def project_registry(pid: str) -> dict:
     return ml_service.registry(pid)
+
+
+@app.post("/api/projects/{pid}/packages/{version}/release")
+def release_package(pid: str, version: str) -> dict:
+    """Let a package the quality gate held go to the devices that follow the newest version."""
+    service._project_row(pid)
+    return gate.release(pid, version)
 
 
 @app.get("/api/projects/{pid}/drift")

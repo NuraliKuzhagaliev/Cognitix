@@ -8,7 +8,7 @@ import math
 import time
 from pathlib import Path
 
-from . import config, dataset_health, db, events, jobs, service, tiling, train_plan
+from . import config, dataset_health, db, events, gate, jobs, service, tiling, train_plan
 
 
 def _latest_dataset(pid: str) -> dict:
@@ -367,6 +367,7 @@ def registry(pid: str) -> dict:
             "mean_ms": (m.get("benchmark") or {}).get("mean_ms"),
             "size_bytes": (m.get("package") or {}).get("size_bytes"),
             "downloadable": Path(str(m.get("path") or "")).is_file(),
+            "gate": m.get("gate"),
             "running_on": sorted(running.get(str(m["version"]), [])),
             "failed_on": sorted(failed.get(str(m["version"]), set())),
             "field": {"samples": f["samples"], "unsure": f["unsure"],
@@ -514,9 +515,11 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
         models["default"] = "int8" if int8["default"] else "fp32"
     else:
         models = {"default": "fp32", "reason": int8_skipped["reason"], "why": int8_skipped}
+    ctx.progress(4, 5, "Quality gate: comparing with the version the devices run, on the same validation frames")
+    result_gate = gate.check(pid, Path(pkg["path"]), {**meta, "task": "detection"})
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
-              "benchmark": bench, "edge_run": edge_run, "models": models,
+              "benchmark": bench, "edge_run": edge_run, "models": models, "gate": result_gate,
               "train_run": train_id, "newest_train": params.get("newest_train"),
               "zone_version": project["zone_version"],
               "rule_version": project["rule_version"]}
@@ -586,9 +589,10 @@ def _package_classifier(pid: str, ctx: jobs.JobContext, meta: dict, train_id: st
         run = runtime.run_classifier_video(onnx, classes, src, region=region, polygon=polygon, imgsz=imgsz)
         edge_run = {"task": "classification", "events": [], "frames": run["frames"], "changes": run["changes"],
                     "seconds_per_class": run["seconds_per_class"], "latency": run["latency"]}
+    result_gate = gate.check(pid, Path(pkg["path"]), {**meta, "task": "classification"})
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
-              "benchmark": bench, "edge_run": edge_run, "task": "classification",
+              "benchmark": bench, "edge_run": edge_run, "task": "classification", "gate": result_gate,
               "train_run": train_id, "newest_train": newest_train, "zone_version": project["zone_version"],
               "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",
@@ -638,9 +642,10 @@ def _package_segmenter(pid: str, ctx: jobs.JobContext, meta: dict, train_id: str
                     "seconds_present": run["seconds_present"], "measure": run["measure"],
                     "min_area": run["min_area"], "per_second": infer["per_second"], "confirm": infer["confirm"],
                     "latency": run["latency"]}
+    result_gate = gate.check(pid, Path(pkg["path"]), {**meta, "task": "segmentation"})
     rid = db.new_id("run")
     result = {"version": version, "package": {k: pkg[k] for k in ("size_bytes", "sha256", "files")},
-              "benchmark": bench, "edge_run": edge_run, "task": "segmentation",
+              "benchmark": bench, "edge_run": edge_run, "task": "segmentation", "gate": result_gate,
               "train_run": train_id, "newest_train": newest_train, "zone_version": project["zone_version"],
               "rule_version": project["rule_version"]}
     db.execute("INSERT INTO runs(id, project_id, kind, meta_json, created_at) VALUES(?,?,?,?,?)",

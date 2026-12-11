@@ -4,6 +4,7 @@ import {
   api,
   type DriftInfo,
   type DriftPoint,
+  type PackageGate,
   type RegistryInfo,
 } from "../api";
 import { useLocale, useP } from "../i18n.parts";
@@ -24,6 +25,7 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
   const [reg, setReg] = useState<RegistryInfo | null>(null);
   const [drift, setDrift] = useState<DriftInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [releasing, setReleasing] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +53,19 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
     }, POLL_MS);
     return () => window.clearInterval(id);
   }, [load, refreshKey]);
+
+  const release = async (version: string) => {
+    if (!window.confirm(t("versions.releaseConfirm", { version }))) return;
+    setReleasing(version);
+    try {
+      await api.releasePackage(pid, version);
+      await load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setReleasing(null);
+    }
+  };
 
   if (!reg) return error ? <div className="notice warn">{error}</div> : null;
   if (reg.versions.length === 0) return null;
@@ -118,6 +133,16 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
                       {t("versions.current")}
                     </span>
                   )}
+                  {v.gate?.status === "held" && (
+                    <span className="pill warn" style={{ marginLeft: 6 }}>
+                      {t("versions.held")}
+                    </span>
+                  )}
+                  {v.gate?.status === "released" && (
+                    <span className="pill" style={{ marginLeft: 6 }}>
+                      {t("versions.released")}
+                    </span>
+                  )}
                 </th>
                 <td className="wide-only" style={{ textAlign: "left" }}>
                   <span className="mono">
@@ -157,12 +182,63 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
           </tbody>
         </table>
       </div>
+      {reg.versions
+        .filter((v) => v.gate?.status === "held")
+        .map((v) => (
+          <div key={v.version} className="notice warn row wrap" style={{ gap: 10, alignItems: "center" }}>
+            <span style={{ flex: "1 1 280px" }}>
+              {t("versions.heldWhy", { version: v.version, why: gateText(v.gate as PackageGate, t) })}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              disabled={releasing !== null}
+              onClick={() => void release(v.version)}
+            >
+              {releasing === v.version ? t("versions.releasing") : t("versions.release", { version: v.version })}
+            </button>
+          </div>
+        ))}
       <p className="faint" style={{ margin: 0, fontSize: 13 }}>
-        {t("versions.scoreNote", { metric: metricName })}
+        {t("versions.scoreNote", { metric: metricName })} {t("versions.gateNote")}
       </p>
       {drift && <DriftChart drift={drift} current={current} pct={pct} />}
     </section>
   );
+}
+
+const METRIC_LABEL: Record<string, string> = {
+  map50: "mAP50",
+  precision: "precision",
+  recall: "recall",
+  balanced_accuracy: "balanced accuracy",
+  miou: "mIoU",
+};
+
+/** Why the gate held a package, in the reader's language, with the numbers it compared. */
+function gateText(g: PackageGate, t: ReturnType<typeof useP>): string {
+  const against = g.against ?? "?";
+  if (g.code === "worse") {
+    const keys = Object.keys(g.candidate ?? {}).filter((k) => k !== "images" && k !== "objects" && k !== "model");
+    const nums = keys
+      .map((k) => {
+        const a = g.candidate?.[k];
+        const b = g.current?.[k];
+        const label = METRIC_LABEL[k] ?? k;
+        return typeof a === "number" && typeof b === "number" ? `${label} ${a.toFixed(3)} / ${b.toFixed(3)}` : null;
+      })
+      .filter(Boolean)
+      .join(", ");
+    return t("versions.gateWorse", { against, frames: g.images ?? "?", nums });
+  }
+  const key = {
+    classes_changed: "versions.gateClasses",
+    no_dataset: "versions.gateNoDataset",
+    no_boxes: "versions.gateNoBoxes",
+    not_comparable: "versions.gateNotComparable",
+    no_score: "versions.gateNoScore",
+  }[g.code as string];
+  return key ? t(key as Parameters<typeof t>[0], { against }) : g.reason;
 }
 
 const H = 220;
