@@ -478,15 +478,17 @@ Measured on 2026-12-11, on the copy of the forklift project from the loop above.
 Every new package is compared with the version the devices run now, on the same validation frames, before devices
 that follow the newest version may get it:
 - **Detection:** both packages' default models (FP32 or INT8, the files devices actually run) are run on the new
-  package's validation frames, exactly as the package runs them. The new package is held if its mAP50 is more than
+  package's validation frames, exactly as the package runs them (with its tiling, if it has one). The new package is held if its mAP50 is more than
   1 point lower, or its precision or recall at confidence 0.25 more than 5 points lower.
 - **Classification and segmentation:** the training scores (balanced accuracy, mean IoU) are compared, but only
   when both models were trained on the same dataset version. Otherwise the package is held as not comparable.
-- **Also held:** a package whose classes changed, or whose dataset is gone.
+- **Also held:** a package whose classes changed, whose dataset is gone, or whose check failed with an error (the
+  build itself never fails because of the gate).
 
 A held package is marked in Deploy → Model versions with the numbers it was compared on. "Send to the devices"
-releases it, and a pin still puts any version on the devices by hand. Packages built before the gate go out as
-before. Tests: `tests/test_gate.py` runs real ONNX models on real frames.
+releases it, and a pin still puts any version on the devices by hand. A pin does not change what later packages are
+compared with: always the newest package the gate let out. Packages built before the gate go out as before. Tests: `tests/test_gate.py` and `tests/test_gate_qa.py` run real ONNX models on real frames, including through the
+package job. The check takes about 15 s per build on 200 validation frames (CPU), about 90 s with tiling.
 
 On the retraining-loop project the gate passes 7.0.0 against 6.0.0 on its 17 validation frames:
 - mAP50 0.994 vs 0.968, recall 1.00 vs 0.94;

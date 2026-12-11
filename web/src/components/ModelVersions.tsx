@@ -26,6 +26,7 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
   const [drift, setDrift] = useState<DriftInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [releasing, setReleasing] = useState<string | null>(null);
+  const [releaseError, setReleaseError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -57,13 +58,14 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
   const release = async (version: string) => {
     if (!window.confirm(t("versions.releaseConfirm", { version }))) return;
     setReleasing(version);
+    setReleaseError(null);
     try {
       await api.releasePackage(pid, version);
-      await load();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setReleaseError(t("versions.releaseFailed", { version, error: e instanceof ApiError ? e.message : String(e) }));
     } finally {
       setReleasing(null);
+      await load(); // what the server says now, whether the release went through or not
     }
   };
 
@@ -71,6 +73,8 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
   if (reg.versions.length === 0) return null;
   const newest = reg.versions[0]?.version ?? null;
   const current = reg.target ?? newest;
+  // A held package older than the version devices follow is superseded: releasing it would change nothing.
+  const currentAt = reg.versions.find((v) => v.version === current)?.created_at ?? 0;
   const pct = (v: number | null | undefined) =>
     v === null || v === undefined ? "—" : `${(v * 100).toFixed(1)}%`;
   const metricName =
@@ -182,21 +186,31 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
           </tbody>
         </table>
       </div>
+      {releaseError && (
+        <div className="notice warn" role="alert">
+          {releaseError}
+        </div>
+      )}
       {reg.versions
-        .filter((v) => v.gate?.status === "held")
+        .filter((v) => v.gate?.status === "held" && (v.version === current || v.created_at > currentAt))
         .map((v) => (
           <div key={v.version} className="notice warn row wrap" style={{ gap: 10, alignItems: "center" }}>
             <span style={{ flex: "1 1 280px" }}>
-              {t("versions.heldWhy", { version: v.version, why: gateText(v.gate as PackageGate, t) })}
+              {t(v.version === current ? "versions.heldPinned" : "versions.heldWhy", {
+                version: v.version,
+                why: gateText(v.gate as PackageGate, t),
+              })}
             </span>
-            <button
-              type="button"
-              className="btn"
-              disabled={releasing !== null}
-              onClick={() => void release(v.version)}
-            >
-              {releasing === v.version ? t("versions.releasing") : t("versions.release", { version: v.version })}
-            </button>
+            {v.version !== current && (
+              <button
+                type="button"
+                className="btn"
+                disabled={releasing !== null}
+                onClick={() => void release(v.version)}
+              >
+                {releasing === v.version ? t("versions.releasing") : t("versions.release", { version: v.version })}
+              </button>
+            )}
           </div>
         ))}
       <p className="faint" style={{ margin: 0, fontSize: 13 }}>
@@ -207,12 +221,12 @@ export function ModelVersions({ refreshKey }: { refreshKey?: string }) {
   );
 }
 
-const METRIC_LABEL: Record<string, string> = {
-  map50: "mAP50",
-  precision: "precision",
-  recall: "recall",
-  balanced_accuracy: "balanced accuracy",
-  miou: "mIoU",
+const METRIC_LABEL: Record<string, Parameters<ReturnType<typeof useP>>[0]> = {
+  map50: "versions.mMap50",
+  precision: "versions.mPrecision",
+  recall: "versions.mRecall",
+  balanced_accuracy: "versions.mBalanced",
+  miou: "versions.mMiou",
 };
 
 /** Why the gate held a package, in the reader's language, with the numbers it compared. */
@@ -224,7 +238,7 @@ function gateText(g: PackageGate, t: ReturnType<typeof useP>): string {
       .map((k) => {
         const a = g.candidate?.[k];
         const b = g.current?.[k];
-        const label = METRIC_LABEL[k] ?? k;
+        const label = METRIC_LABEL[k] ? t(METRIC_LABEL[k]) : k;
         return typeof a === "number" && typeof b === "number" ? `${label} ${a.toFixed(3)} / ${b.toFixed(3)}` : null;
       })
       .filter(Boolean)
@@ -237,6 +251,7 @@ function gateText(g: PackageGate, t: ReturnType<typeof useP>): string {
     no_boxes: "versions.gateNoBoxes",
     not_comparable: "versions.gateNotComparable",
     no_score: "versions.gateNoScore",
+    no_baseline: "versions.gateNoBaseline",
   }[g.code as string];
   return key ? t(key as Parameters<typeof t>[0], { against }) : g.reason;
 }

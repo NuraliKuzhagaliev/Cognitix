@@ -287,7 +287,17 @@ export interface RegistryVersion {
 
 export interface PackageGate {
   status: "first" | "passed" | "held" | "released";
-  code: "first" | "not_worse" | "worse" | "classes_changed" | "no_dataset" | "no_boxes" | "not_comparable" | "no_score";
+  code:
+    | "first"
+    | "not_worse"
+    | "worse"
+    | "classes_changed"
+    | "no_dataset"
+    | "no_boxes"
+    | "not_comparable"
+    | "no_score"
+    | "no_baseline"
+    | "gate_error";
   against: string | null;
   reason: string;
   images?: number | null;

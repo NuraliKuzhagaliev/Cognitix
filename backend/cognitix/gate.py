@@ -33,21 +33,39 @@ def allows(gate: dict[str, Any] | None) -> bool:
 
 
 def check(pid: str, candidate_zip: Path, train_meta: dict[str, Any]) -> dict[str, Any]:
-    """The gate verdict for a package just built (before it is stored): {status, code, against, reason, ...}."""
-    current = devices.target_version(pid)
-    if current is None:
+    """The gate verdict for a package just built (before it is stored): {status, code, against, reason, ...}.
+
+    The baseline is the newest package the gate let out (what devices that follow the newest version get), not a
+    version pinned by hand: a pin is a person's temporary choice and must not lower the bar for later packages.
+    The gate never fails a package build: an error in it holds the package with the error as the reason."""
+    try:
+        return _check(pid, candidate_zip, train_meta)
+    except Exception as exc:  # noqa: BLE001 - any failure holds the package for a person, never passes it
+        detail = f"{type(exc).__name__}: {exc}"[:300]
+        return _held("gate_error", None, f"the quality check failed: {detail}")
+
+
+def _check(pid: str, candidate_zip: Path, train_meta: dict[str, Any]) -> dict[str, Any]:
+    pkgs = devices._packages(pid)
+    base = next((p for p in reversed(pkgs) if allows(p.get("gate"))), None)
+    if base is None:
+        if pkgs:  # only held packages are left on disk: nothing approved to compare with, a person decides
+            return _held("no_baseline", None, "no package the gate let out is left to compare with")
         return {"status": "first", "code": "first", "against": None,
                 "reason": "the project's first package: nothing to compare with"}
-    cur = next((p for p in devices._packages(pid) if p["version"] == current), None)
-    if cur is None:  # cannot happen (target_version reads the same list), but never block on it
-        return {"status": "first", "code": "first", "against": None, "reason": "no current package on disk"}
     task = train_meta.get("task") or "detection"
     if task == "detection":
-        return _check_detection(pid, candidate_zip, Path(cur["path"]), current, train_meta)
-    return _check_score(pid, cur, current, train_meta, task)
+        return _check_detection(pid, candidate_zip, Path(base["path"]), base["version"], train_meta)
+    return _check_score(pid, base, base["version"], train_meta, task)
 
 
-def _held(code: str, against: str, reason: str, **extra: Any) -> dict[str, Any]:
+def is_worse(new: float, cur: float, tolerance: float) -> bool:
+    """Lower by more than `tolerance` (a drop of exactly the tolerance is allowed; rounded so that float noise
+    such as 0.2 - 0.15 = 0.05000000000000002 does not hold a package)."""
+    return round(cur - new, 4) > tolerance
+
+
+def _held(code: str, against: str | None, reason: str, **extra: Any) -> dict[str, Any]:
     return {"status": "held", "code": code, "against": against, "reason": reason, **extra}
 
 
@@ -60,6 +78,8 @@ def _check_detection(pid: str, new_zip: Path, cur_zip: Path, current: str, train
     if list(new_man.get("classes") or []) != list(cur_man.get("classes") or []):
         return _held("classes_changed", current,
                      f"the classes changed since {current}: the two models answer different questions")
+    if train_meta.get("dataset_version") is None:
+        return _held("no_dataset", current, "the new model's dataset version is unknown: nothing to check on")
     ds = service.dataset_dir(pid, int(train_meta["dataset_version"]))
     if not (ds / "annotations.coco.json").is_file():
         return _held("no_dataset", current, "the dataset the new model was trained on is gone: nothing to check on")
@@ -68,7 +88,7 @@ def _check_detection(pid: str, new_zip: Path, cur_zip: Path, current: str, train
         for name, zpath, man in (("candidate", new_zip, new_man), ("current", cur_zip, cur_man)):
             model = _extract_model(zpath, man, Path(tmp) / name)
             s = accel.evaluate_detector(model, list(man["classes"]), ds, int(man["imgsz"]),
-                                        tiling=man.get("tiling"))
+                                        tiling=_tiling(zpath))
             scores[name] = {k: s.get(k) for k in ("map50", "precision", "recall", "images", "objects")}
             scores[name]["model"] = man.get("model_file", "model.onnx")
     new, cur = scores["candidate"], scores["current"]
@@ -79,7 +99,7 @@ def _check_detection(pid: str, new_zip: Path, cur_zip: Path, current: str, train
     worse = [f"{name} {new[key]:.3f} < {cur[key]:.3f}" for key, name, tol in
              (("map50", "mAP50", MAP50_TOLERANCE), ("precision", "precision", RATE_TOLERANCE),
               ("recall", "recall", RATE_TOLERANCE))
-             if new.get(key) is not None and cur.get(key) is not None and new[key] < cur[key] - tol]
+             if new.get(key) is not None and cur.get(key) is not None and is_worse(new[key], cur[key], tol)]
     on = f"on the same {new.get('images')} validation frames ({new.get('objects')} objects)"
     if worse:
         return _held("worse", **common, reason=f"worse than {current} {on}: " + ", ".join(worse))
@@ -103,7 +123,7 @@ def _check_score(pid: str, cur: dict[str, Any], current: str, train_meta: dict[s
               "dataset_version": train_meta.get("dataset_version")}
     if new_s is None or cur_s is None:
         return _held("no_score", **common, reason=f"no {metric} to compare")
-    if new_s < cur_s - SCORE_TOLERANCE:
+    if is_worse(new_s, cur_s, SCORE_TOLERANCE):
         return _held("worse", **common, reason=f"worse than {current} on the same validation frames: "
                                                 f"{metric} {new_s:.3f} < {cur_s:.3f}")
     return {"status": "passed", "code": "not_worse", **common,
@@ -113,6 +133,14 @@ def _check_score(pid: str, cur: dict[str, Any], current: str, train_meta: dict[s
 def _manifest(zpath: Path) -> dict[str, Any]:
     with zipfile.ZipFile(zpath) as zf:
         return json.loads(zf.read("manifest.json"))
+
+
+def _tiling(zpath: Path) -> dict[str, Any] | None:
+    """The tiling the package runs with (rules.json "inference"), so both models are run as on the device."""
+    with zipfile.ZipFile(zpath) as zf:
+        if "rules.json" not in zf.namelist():
+            return None
+        return (json.loads(zf.read("rules.json")).get("inference") or {}).get("tiling")
 
 
 def _extract_model(zpath: Path, manifest: dict[str, Any], folder: Path) -> Path:
