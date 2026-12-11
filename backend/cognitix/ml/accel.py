@@ -88,6 +88,10 @@ def quantize_detector(src: Path, dst: Path, calib_images: list[Path], imgsz: int
             str(prepared), str(dst), _Calibration(input_name, picked, imgsz),
             quant_format=QuantFormat.QDQ, activation_type=QuantType.QUInt8, weight_type=QuantType.QInt8,
             per_channel=True, nodes_to_exclude=keep_float, calibrate_method=CalibrationMethod.MinMax,
+            # 7-bit weights: on x86 CPUs without VNNI (older Intel / AMD, GitHub's runners) onnxruntime multiplies
+            # uint8 x int8 with an instruction that saturates, and full-range weights then lose accuracy on the
+            # device even though the build machine (with VNNI) measured them fine.
+            reduce_range=True,
         )
     return {"calibration_images": len(picked), "kept_in_float": len(keep_float),
             "size_bytes": dst.stat().st_size, "fp32_size_bytes": src.stat().st_size,

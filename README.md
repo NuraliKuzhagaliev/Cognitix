@@ -343,7 +343,12 @@ match the database), but most were measured on small samples from the cameras th
 
 ### Edge package: INT8 and devices
 Every detection package now carries the FP32 model and an INT8 copy (ONNX Runtime static quantization, QDQ,
-per-channel weights, 128 training frames for calibration; the detection head's decoding stays in float). When the
+per-channel 7-bit weights, 128 training frames for calibration; the detection head's decoding stays in float). The
+weights use 7 bits because on x86 CPUs without VNNI (older Intel and AMD) ONNX Runtime's uint8 x int8 kernel saturates:
+with 8-bit weights a test model's INT8 output was off by 12% on GitHub's runners and by 2.7% here (i7-13650HX,
+with VNNI), so a device could run a worse model than the build measured. 7-bit weights cost a little everywhere
+(4.7% on the same test model here) but cannot saturate. On the retraining-loop model (17 validation
+frames) 7-bit weights score mAP50 0.997 / precision 0.944 vs 0.994 / 0.895 with 8 bits. When the
 package is built, both models are checked on the validation frames of the dataset they were trained on and timed on
 this CPU; INT8 becomes the default only if it loses at most 1 point of mAP50 and is at least 1.1x faster, otherwise
 FP32 stays the default. The Deploy page shows both rows. `run.py --device cpu | openvino | openvino:GPU | cuda |
