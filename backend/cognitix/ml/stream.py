@@ -15,6 +15,7 @@ import json
 import os
 import re
 import sys
+import statistics
 import threading
 import time
 import uuid
@@ -48,6 +49,9 @@ LATENCY_WINDOW = 2000  # latency samples kept per camera for the p95 of a stats 
 DECODE_THREADS = 2
 UNSURE_BAND = (0.25, 0.5)  # a detection this sure counts the frame as uncertain (see feedback.py)
 STOP_GRACE_S = 3.0  # how long a stop waits for the camera threads; a reader stuck in OpenCV is left behind
+STALL_S = 5.0  # a live frame arriving this long after the previous one (and STALL_FACTOR times its usual pace)
+STALL_FACTOR = 4.0  # starts a new stretch of time (see `gap`); a slow but steady camera is not stalled
+STALL_PACE = 9  # recent frame intervals the usual pace is the median of
 
 
 @dataclass(frozen=True)
@@ -105,6 +109,14 @@ class FrameSource:
     `read_timeout_s`; a stream that drops soon after it opened backs off the same way. A file is read frame by
     frame on demand and ends at its last frame, unless `loop` is set.
 
+    Time of the frame `read` returned (`last_t`, seconds): for a file its position in the video (frame number / FPS,
+    as the offline run counts it; a loop continues the count), for a live source when it reached the reader, counted
+    from when the source was made (a camera of `run_streams` counts from the start of the run instead, the same for
+    every camera). `gap` is set when the frame does not continue the previous one: the first frame after a reconnect,
+    of a file's next loop, or after a stall — at least `STALL_S` and `STALL_FACTOR` times the stream's usual interval
+    between frames, so a camera that sends a frame every few seconds is not stalled. Rules must not count the missing
+    stretch as time an object stayed.
+
     OpenCV opens FFmpeg sources one at a time per process, so a camera that does not answer holds up the
     (re)connection of the others for `open_timeout_s`: hence a short open timeout and a long back-off."""
 
@@ -127,6 +139,13 @@ class FrameSource:
         self._frame: np.ndarray | None = None
         self._frame_at = 0.0
         self.last_frame_at = 0.0  # monotonic time the frame `read` returned last reached the reader
+        self.last_t = 0.0  # time of that frame (see the class docstring)
+        self.gap = False  # that frame does not continue the previous one
+        self._origin = time.monotonic()  # live: last_t counts from here
+        self._frame_gap = False
+        self._pending_gap = False  # a reconnect or a file loop: the next frame starts a new stretch
+        self._intervals: deque[float] = deque(maxlen=STALL_PACE)  # live: recent intervals between frames
+        self._file_idx = 0  # frames of the file read so far, over every loop
         self._seq = 0
         self._taken = 0
         self._cond = threading.Condition()
@@ -170,6 +189,8 @@ class FrameSource:
                 return None
             self._taken = self._seq
             self.last_frame_at = self._frame_at
+            self.last_t = self._frame_at - self._origin
+            self.gap, self._frame_gap = self._frame_gap, False
             return self._frame
 
     def _open(self) -> cv2.VideoCapture | None:
@@ -207,11 +228,15 @@ class FrameSource:
         if not ok or frame is None:
             self._release()
             if self.loop and self.frames_in:
+                self._pending_gap = True
                 return self._read_file()
             self.status = "ended"
             return None
         self.frames_in += 1
         self.last_frame_at = time.monotonic()
+        self.last_t = self._file_idx / (self.fps or 25.0)
+        self.gap, self._pending_gap = self._pending_gap, False
+        self._file_idx += 1
         self._hook(frame)
         return frame
 
@@ -241,6 +266,7 @@ class FrameSource:
                     self.status = "reconnecting"
                     self.reconnects += 1
                     self.last_error = f"{self.spec.shown}: stream dropped or stalled"
+                    self._pending_gap = True
                     if time.monotonic() - opened_at >= 60:  # it ran a while: retry at once, back-off starts over
                         backoff = 1.0
                     self._stop.wait(backoff)
@@ -256,8 +282,19 @@ class FrameSource:
         with self._cond:
             if self._seq != self._taken:
                 self.dropped += 1
+            now = time.monotonic()
+            stalled = False
+            if self._frame_at and not self._pending_gap:
+                dt = now - self._frame_at
+                pace = statistics.median(self._intervals) if self._intervals else None
+                stalled = pace is not None and dt >= max(STALL_S, STALL_FACTOR * pace)
+                if not stalled:
+                    self._intervals.append(dt)
+            # Kept until the worker takes a frame: it may skip the one that started the gap (it takes the newest).
+            if self._pending_gap or stalled:
+                self._frame_gap, self._pending_gap = True, False
             self._frame = frame
-            self._frame_at = time.monotonic()
+            self._frame_at = now
             self._seq += 1
             self.frames_in += 1
             self._cond.notify_all()
@@ -272,6 +309,9 @@ class _Monitor:
     def update(self, frame: np.ndarray, n: int, t: float) -> list[dict[str, Any]]:
         raise NotImplementedError
 
+    def gap(self) -> None:
+        """The next frame does not continue the last one (reconnect, stall, file loop): drop what spans time."""
+
 
 class RulesMonitor(_Monitor):
     """Detector -> tracker -> the package's rules (zone entry, dwell, line, count, missing, proximity); the state of
@@ -282,6 +322,12 @@ class RulesMonitor(_Monitor):
         self.tracker = MotionTracker()  # follows fast objects at a few samples per second (event benchmark)
         self.rules = RuleSet(zone_from_dict(zone) if zone else None, rules)
         self.names = {r["id"]: r.get("name") or "" for r in parse_rules(rules, has_zone=zone is not None)}
+
+    def gap(self) -> None:
+        """Tracks do not carry over a gap (objects moved meanwhile) and no visit lasts through it: an object seen in
+        the zone before a 10-minute outage has not stayed there 10 minutes."""
+        self.tracker.restart()
+        self.rules.gap()
 
     def update(self, frame: np.ndarray, n: int, t: float) -> list[dict[str, Any]]:
         found = self.detector.detect(frame)
@@ -511,7 +557,10 @@ class _Camera:
                 continue
             frame_at = self.source.last_frame_at
             next_at = time.monotonic() + self.interval
-            t = time.monotonic() - self.started
+            # Time of the frame, not of its processing: a file's position in the video, a live frame's arrival.
+            t = self.source.last_t if not self.source.live else frame_at - self.started
+            if self.source.gap and self.samples:
+                self.monitor.gap()
             start = time.perf_counter()
             try:
                 events = self.monitor.update(frame, self.samples, t)

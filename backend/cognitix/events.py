@@ -396,6 +396,11 @@ class _Base:
     def forget_except(self, live: set[str]) -> None:
         pass
 
+    def gap(self) -> None:
+        """The stream broke off (reconnect, stall, file loop): nothing that spans time carries over. Guards against
+        re-identified objects that work by place stay."""
+        self.forget_except(set())
+
 
 class _ZoneEntry(_Base):
     def __init__(self, rule: dict, zone: Zone | None) -> None:
@@ -535,6 +540,9 @@ class _Count(_Base):
                          area=self.rule["area"],
                          track_ids=sorted(o.track_id for o in inside), boxes=[list(o.box) for o in inside])]
 
+    def gap(self) -> None:
+        self.pending_since = None  # a count not confirmed before the gap is not confirmed by the time it lasted
+
 
 DEDUPE_RADIUS = 0.08  # a new track id this close to a recent event is the same object re-identified
 MAX_RECENT = 500
@@ -634,6 +642,10 @@ class _Proximity(_Base):
         for pair in [k for k in self.last_event if k[0] not in live or k[1] not in live]:
             del self.last_event[pair]
 
+    def gap(self) -> None:
+        self.since.clear()  # pairs still close after the gap start their confirm time over
+        self.last_event.clear()
+
 
 _KINDS = {"zone_entry": _ZoneEntry, "dwell": _Dwell, "line_cross": _LineCross, "count": _Count,
           "missing": _Missing, "proximity": _Proximity}
@@ -655,6 +667,10 @@ class RuleSet:
     def forget_except(self, live: set[str]) -> None:
         for rule in self.rules:
             rule.forget_except(live)
+
+    def gap(self) -> None:
+        for rule in self.rules:
+            rule.gap()
 
 
 def detect_rule_events(tracks: Iterable[Track], zone: Zone | None, rules: list[dict]) -> list[RuleEvent]:

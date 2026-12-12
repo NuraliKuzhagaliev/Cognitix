@@ -137,7 +137,7 @@ tracks), since with them the reference itself changes:
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).
   - A track seen once may take a similar object next to it if its own detection drops on the next sample.
 - `band` is in normalised units, so on 16:9 video the same value is wider in pixels across than up and down.
-- One sampling rate (5/s) for the model runs. The detection cache holds only those frames.
+- One sampling rate (5/s) for the model runs. The detection cache holds only those frames. A cache folder is tied to the model that made it (SHA-256 of the ONNX, classes, input size, thresholds, sampling step): `detect` refuses a folder made by another model or settings, `evaluate` refuses boxes cached at another step or class list and records the cache key in the report (null for folders made before 2026-12-13).
 - The warehouse set is synthetic. No real warehouse video with per-frame tracks is publicly available (see
   `docs/DATASETS.md`).
 - MOT17 (people, static cameras) was downloaded, but only 72 s of it is static-camera video, so it is not used here.

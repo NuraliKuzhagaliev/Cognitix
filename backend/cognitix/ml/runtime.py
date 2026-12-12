@@ -943,6 +943,11 @@ class MotionTracker:
         self._tracks: list[_MTrack] = []
         self._next_id = 1
 
+    def restart(self) -> None:
+        """Drop every track (the stream broke off: objects moved meanwhile). Ids keep counting, so an object seen
+        after the break never gets the id of one seen before it."""
+        self._tracks = []
+
     def _score(self, tr: _MTrack, box: list[float]) -> float | None:
         """How well a detection fits a track (higher is better), None when it may not match it."""
         pred = tr.predicted()

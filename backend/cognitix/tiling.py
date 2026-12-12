@@ -41,11 +41,18 @@ def _dataset_boxes(dataset_dir: Path) -> list[dict[str, Any]]:
     return list(by_img.values())
 
 
+def _split_of(file_name: str) -> str:
+    """images/<split>/<name> in the COCO export (see export.py)."""
+    parts = Path(file_name).parts
+    return parts[1] if len(parts) > 2 else "train"
+
+
 def plan(dataset_dir: Path, imgsz: int, mode: str = "auto") -> dict[str, Any] | None:
-    """Tiling settings for this dataset, or None. mode: auto (decide from the boxes) | on | off."""
+    """Tiling settings for this dataset, or None. mode: auto (decide from the boxes) | on | off. Decided from the
+    training images only: the validation images judge the result and must not shape it."""
     if mode == "off":
         return None
-    images = _dataset_boxes(dataset_dir)
+    images = [im for im in _dataset_boxes(dataset_dir) if _split_of(im["file"]) == "train"]
     shorts, tiny_px, sides = [], [], []
     for im in images:
         side = max(im["w"], im["h"])

@@ -18,6 +18,7 @@ every UA-DETRAC camera is judged by a model that never saw it.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -235,13 +236,69 @@ def _cache_name(clip: B.Clip) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]", "_", clip.name) + ".jsonl"
 
 
+DETECT_CONF, DETECT_IOU = 0.1, 0.45
+CACHE_VERSION = 2  # bump when detect() changes what it writes or how it runs the model
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int) -> dict[str, Any]:
+    """What the cached boxes depend on. The model is identified by its bytes, not its path: a new ONNX written over
+    the old one must not reuse the old boxes."""
+    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    meta = {"version": CACHE_VERSION, "set": set_name, "model": str(model), "model_sha256": file_sha256(model),
+            "classes": classes, "imgsz": imgsz, "conf": DETECT_CONF, "iou": DETECT_IOU,
+            "step": load_config(kind)["step"], "tiling": None}
+    meta["key"] = hashlib.sha256(json.dumps({k: v for k, v in meta.items() if k != "model"},
+                                            sort_keys=True).encode()).hexdigest()[:16]
+    return meta
+
+
+def claim_cache(out: Path, meta: dict[str, Any]) -> None:
+    """Use `out` for these boxes: a new folder is stamped with meta.json; a folder with boxes of another model or
+    other settings (or from before the key existed) is refused rather than mixed or silently reused."""
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / "meta.json"
+    if not path.is_file() and any(out.glob("*.jsonl")):
+        raise SystemExit(f"{out} holds boxes without a meta.json: their model is unknown; use a new --out folder")
+    try:
+        with open(path, "x", encoding="utf-8") as fh:  # one shard creates it; the others find it and compare
+            fh.write(json.dumps(meta, indent=1))
+        return
+    except FileExistsError:
+        pass
+    old = _read_meta(path)
+    if old.get("key") != meta["key"]:
+        changed = sorted(k for k in meta if k not in ("key", "model") and old.get(k) != meta[k])
+        raise SystemExit(f"{out} holds boxes of another model or settings ({', '.join(changed) or 'no key'}); "
+                         f"use a new --out folder")
+
+
+def _read_meta(path: Path) -> dict[str, Any]:
+    """meta.json, waiting briefly while another shard is still writing it (Windows locks it meanwhile)."""
+    for _ in range(50):
+        try:
+            text = path.read_text(encoding="utf-8")
+            if text.strip():
+                return json.loads(text)
+        except (PermissionError, json.JSONDecodeError):
+            pass
+        time.sleep(0.1)
+    raise SystemExit(f"cannot read {path}")
+
+
 def detect(set_name: str, model: Path, classes: list[str], imgsz: int, out: Path, shard: tuple[int, int] = (0, 1)
            ) -> None:
     from cognitix.ml.runtime import Detector
 
-    det = Detector(model, classes, imgsz=imgsz, conf=0.1, iou=0.45)
-    out.mkdir(parents=True, exist_ok=True)
-    (out / "meta.json").write_text(json.dumps({"model": str(model), "classes": classes, "imgsz": imgsz, "conf": 0.1}))
+    claim_cache(out, cache_meta(set_name, model, classes, imgsz))
+    det = Detector(model, classes, imgsz=imgsz, conf=DETECT_CONF, iou=DETECT_IOU)
     i, n = shard
     clips = test_clips(set_name)[i::n]  # several processes can split the clips between them
     started = time.perf_counter()
@@ -289,6 +346,17 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
     examples: list[dict[str, Any]] = []
     if step is not None and dets_dir is not None:
         raise ValueError("--step works only for the oracle run: detections are cached at the configured step")
+    cache = None
+    if dets_dir is not None:
+        meta_path = dets_dir / "meta.json"
+        cache = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+        if cache.get("set") not in (None, set_name):
+            raise SystemExit(f"{dets_dir} holds boxes of {cache['set']}, not {set_name}")
+        if cache.get("key"):  # folders from before the key do not say; their report carries null
+            for k, want in (("step", cfg["step"]), ("classes", cfg["classes"])):
+                if cache.get(k) != want:
+                    raise SystemExit(f"{dets_dir}: boxes cached with {k}={cache.get(k)}, the config now has {want}; "
+                                     f"run detect again into a new folder")
     for clip, _ in test_clips(set_name, step):
         ref = B.reference_events(clip, zone, rules, min_h=cfg["min_h"])
         if dets_dir is None:
@@ -308,6 +376,9 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
                           "track": e.track_id, "anchor": e.anchor,
                           **({"direction": e.detail["direction"]} if "direction" in e.detail else {})} for e in evs]
     return {"set": set_name, "detector": "oracle (dataset boxes)" if dets_dir is None else str(dets_dir),
+            # which model and settings the boxes came from; null for folders made before the key existed
+            "detections": None if cache is None else {k: cache.get(k) for k in ("key", "model", "model_sha256",
+                                                                                   "imgsz", "conf", "iou", "version")},
             "conf": conf, "step": step or cfg["step"], "tracker": tracker, "overall": B.summarize(overall),
             "rules": {rid: B.summarize(rs) for rid, rs in per_rule.items()},
             "clips": [r.__dict__ for r in overall], "errors": examples}
