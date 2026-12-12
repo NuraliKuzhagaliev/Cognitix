@@ -145,10 +145,27 @@ def video_frames(path: Path, wanted: set[int]) -> Iterator[tuple[int, np.ndarray
         cap.release()
 
 
+def scene_split(scene: str) -> str:
+    """train / val / test / excluded of a warehouse scene ("train/Warehouse_017") by its building and the excluded
+    scenes (re-renders) of benchmarks/splits.json."""
+    import dataset_manifest as M
+
+    rule = json.loads(M.SPLITS.read_text(encoding="utf-8"))["datasets"]["nvidia-2026"]
+    sid = f"nvidia/{scene}"
+    if sid in rule.get("excluded", {}) or sid in rule.get("rerenders", {}):
+        return "excluded"
+    cal = json.loads((PAISS / scene / "calibration.json").read_text(encoding="utf-8"))
+    place = M.building_key(cal)
+    return next((s for s in M.SPLIT_NAMES if place in rule.get(s, [])), "none")
+
+
 def prepare_warehouse(every: int) -> Path:
     out = WORK / "warehouse"
     n = {"train": 0, "val": 0}
     classes = ["person", "forklift", "pallet_truck"]
+    for scene in WAREHOUSE_TRAIN:  # the closed test building must never reach training
+        if scene_split(scene) != "train":  # its validation cameras too: only the training buildings
+            raise SystemExit(f"{scene} is not a training building (benchmarks/splits.json): {scene_split(scene)}")
     for scene, cams in WAREHOUSE_TRAIN.items():
         gt = warehouse_gt(scene)
         for cam in cams:
@@ -170,6 +187,8 @@ def warehouse_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
     cfg = load_config("warehouse")
     out = []
     for scene in WAREHOUSE_TEST:
+        if scene_split(scene) != "test":
+            raise SystemExit(f"{scene} is not in the closed test building (benchmarks/splits.json)")
         gt = warehouse_gt(scene)
         for cam, boxes in gt.items():
             video = PAISS / scene / "videos" / f"{cam}.mp4"

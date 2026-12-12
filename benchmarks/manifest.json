@@ -1,0 +1,1614 @@
+{
+ "splits_file": "benchmarks/splits.json",
+ "places": {
+  "admin/G329": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "bus/G340": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "bus/G505": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "hospital/G301": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "hospital/G436": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "map-14.421-74.67-41.47": {
+   "dataset": "nvidia-2026",
+   "split": "val",
+   "items": 2,
+   "seconds": 600.0,
+   "objects": {
+    "AgilityDigit": 18,
+    "Forklift": 6,
+    "FourierGR1T2": 17,
+    "NovaCarter": 7,
+    "Person": 43,
+    "Transporter": 21
+   }
+  },
+  "map-21.586-102.85-100.25": {
+   "dataset": "nvidia-2026",
+   "split": "train",
+   "items": 1,
+   "seconds": 309.0,
+   "objects": {
+    "Forklift": 1,
+    "NovaCarter": 2,
+    "Person": 24,
+    "Transporter": 2
+   }
+  },
+  "map-27.795-34.52-18.04": {
+   "dataset": "nvidia-2026",
+   "split": "train",
+   "items": 5,
+   "seconds": 1500.0,
+   "objects": {
+    "AgilityDigit": 34,
+    "Forklift": 2,
+    "FourierGR1T2": 34,
+    "NovaCarter": 16,
+    "Person": 54,
+    "Transporter": 32
+   }
+  },
+  "map-49.046-19.56-21.02": {
+   "dataset": "nvidia-2026",
+   "split": "train",
+   "items": 2,
+   "seconds": 600.0,
+   "objects": {
+    "AgilityDigit": 12,
+    "FourierGR1T2": 12,
+    "Person": 19,
+    "Transporter": 4
+   }
+  },
+  "map-49.51-19.29-21": {
+   "dataset": "nvidia-2026",
+   "split": "train",
+   "items": 3,
+   "seconds": 900.0,
+   "objects": {
+    "Forklift": 4,
+    "PalletTruck": 2,
+    "Person": 4
+   }
+  },
+  "map-9.556-143.48-106.55": {
+   "dataset": "nvidia-2026",
+   "split": "test",
+   "items": 5,
+   "seconds": 1500.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 10,
+    "Person": 60
+   }
+  },
+  "school/G328": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1799.0,
+   "objects": {}
+  },
+  "school/G421": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1800.0,
+   "objects": {}
+  },
+  "school/G638": {
+   "dataset": "meva",
+   "split": "test",
+   "items": 6,
+   "seconds": 1798.0,
+   "objects": {}
+  }
+ },
+ "entries": [
+  {
+   "id": "nvidia/train/Warehouse_000",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0019"
+   ],
+   "videos": 19,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 10,
+    "Person": 60
+   },
+   "split": "test"
+  },
+  {
+   "id": "nvidia/train/Warehouse_002",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 20,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 9,
+    "Person": 60
+   },
+   "split": "test"
+  },
+  {
+   "id": "nvidia/train/Warehouse_003",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 20,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 9,
+    "Person": 60
+   },
+   "split": "excluded",
+   "why": "re-render of 002 (same 3D tracks, other lighting): its events are not independent of 002's"
+  },
+  {
+   "id": "nvidia/train/Warehouse_004",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 19,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 10,
+    "Person": 60
+   },
+   "split": "test"
+  },
+  {
+   "id": "nvidia/train/Warehouse_005",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 19,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 10,
+    "Person": 60
+   },
+   "split": "excluded",
+   "why": "re-render of 004 (same 3D tracks, other lighting): its events are not independent of 004's"
+  },
+  {
+   "id": "nvidia/train/Warehouse_006",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0014",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 18,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 8,
+    "PalletTruck": 8,
+    "Person": 52
+   },
+   "split": "test"
+  },
+  {
+   "id": "nvidia/train/Warehouse_008",
+   "dataset": "nvidia-2026",
+   "place": "map-49.046-19.56-21.02",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011"
+   ],
+   "videos": 12,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 6,
+    "FourierGR1T2": 8,
+    "Person": 10,
+    "Transporter": 3
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_009",
+   "dataset": "nvidia-2026",
+   "place": "map-49.046-19.56-21.02",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011"
+   ],
+   "videos": 12,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 6,
+    "FourierGR1T2": 6,
+    "Person": 13,
+    "Transporter": 3
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_010",
+   "dataset": "nvidia-2026",
+   "place": "map-14.421-74.67-41.47",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010"
+   ],
+   "videos": 11,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 8,
+    "Forklift": 3,
+    "FourierGR1T2": 8,
+    "NovaCarter": 4,
+    "Person": 25,
+    "Transporter": 12
+   },
+   "split": "val"
+  },
+  {
+   "id": "nvidia/train/Warehouse_011",
+   "dataset": "nvidia-2026",
+   "place": "map-14.421-74.67-41.47",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009"
+   ],
+   "videos": 10,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 10,
+    "Forklift": 3,
+    "FourierGR1T2": 10,
+    "NovaCarter": 3,
+    "Person": 20,
+    "Transporter": 9
+   },
+   "split": "val"
+  },
+  {
+   "id": "nvidia/train/Warehouse_012",
+   "dataset": "nvidia-2026",
+   "place": "map-27.795-34.52-18.04",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007"
+   ],
+   "videos": 8,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 8,
+    "FourierGR1T2": 6,
+    "NovaCarter": 4,
+    "Person": 15,
+    "Transporter": 9
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_013",
+   "dataset": "nvidia-2026",
+   "place": "map-27.795-34.52-18.04",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009"
+   ],
+   "videos": 10,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 5,
+    "FourierGR1T2": 8,
+    "NovaCarter": 5,
+    "Person": 16,
+    "Transporter": 10
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_014",
+   "dataset": "nvidia-2026",
+   "place": "map-27.795-34.52-18.04",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010"
+   ],
+   "videos": 11,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 7,
+    "FourierGR1T2": 9,
+    "NovaCarter": 4,
+    "Person": 20,
+    "Transporter": 7
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_015",
+   "dataset": "nvidia-2026",
+   "place": "map-27.795-34.52-18.04",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009"
+   ],
+   "videos": 10,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 8,
+    "FourierGR1T2": 7,
+    "NovaCarter": 5,
+    "Person": 22,
+    "Transporter": 7
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_016",
+   "dataset": "nvidia-2026",
+   "place": "map-27.795-34.52-18.04",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0006",
+    "Camera_0007",
+    "Camera_0008",
+    "Camera_0009",
+    "Camera_0010"
+   ],
+   "videos": 11,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "AgilityDigit": 7,
+    "Forklift": 2,
+    "FourierGR1T2": 5,
+    "NovaCarter": 3,
+    "Person": 18,
+    "Transporter": 4
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_017",
+   "dataset": "nvidia-2026",
+   "place": "map-49.51-19.29-21",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002"
+   ],
+   "videos": 3,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 2,
+    "PalletTruck": 1,
+    "Person": 2
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_018",
+   "dataset": "nvidia-2026",
+   "place": "map-49.51-19.29-21",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002"
+   ],
+   "videos": 3,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 2,
+    "PalletTruck": 1,
+    "Person": 1
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/train/Warehouse_019",
+   "dataset": "nvidia-2026",
+   "place": "map-49.51-19.29-21",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002"
+   ],
+   "videos": 3,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 1,
+    "PalletTruck": 1,
+    "Person": 3
+   },
+   "split": "train"
+  },
+  {
+   "id": "nvidia/val/Warehouse_020",
+   "dataset": "nvidia-2026",
+   "place": "map-9.556-143.48-106.55",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003",
+    "Camera_0004",
+    "Camera_0005",
+    "Camera_0009",
+    "Camera_0010",
+    "Camera_0011",
+    "Camera_0012",
+    "Camera_0013",
+    "Camera_0015",
+    "Camera_0016",
+    "Camera_0017",
+    "Camera_0018",
+    "Camera_0019"
+   ],
+   "videos": 16,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9000,
+   "seconds": 300.0,
+   "objects": {
+    "Forklift": 9,
+    "PalletTruck": 10,
+    "Person": 60
+   },
+   "split": "test"
+  },
+  {
+   "id": "nvidia/val/Warehouse_022",
+   "dataset": "nvidia-2026",
+   "place": "map-21.586-102.85-100.25",
+   "cameras": [
+    "Camera_0000",
+    "Camera_0001",
+    "Camera_0002",
+    "Camera_0003"
+   ],
+   "videos": 4,
+   "fps": 30.0,
+   "source": "NVIDIA PhysicalAI-SmartSpaces, MTMC_Tracking_2026 (huggingface.co/datasets/nvidia/PhysicalAI-SmartSpaces)",
+   "licence": "CC BY 4.0",
+   "kind": "synthetic warehouse",
+   "frames": 9270,
+   "seconds": 309.0,
+   "objects": {
+    "Forklift": 1,
+    "NovaCarter": 2,
+    "Person": 24,
+    "Transporter": 2
+   },
+   "split": "train"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-00.16-19-59.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 299.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-15-00",
+   "annotated": true,
+   "activities": 19,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-00.16-20-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-15-00",
+   "annotated": true,
+   "activities": 6,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-00.16-20-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-15-00",
+   "annotated": true,
+   "activities": 11,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-01.16-20-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-15-01",
+   "annotated": true,
+   "activities": 7,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-01.16-20-01.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-15-01",
+   "annotated": true,
+   "activities": 12,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-08.16-20-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-15-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-08.16-20-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-15-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-15-08.16-20-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-15-08",
+   "annotated": true,
+   "activities": 47,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-00.16-25-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-20-00",
+   "annotated": true,
+   "activities": 2,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-00.16-25-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-20-00",
+   "annotated": true,
+   "activities": 12,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-00.16-25-01.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 301.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-20-00",
+   "annotated": true,
+   "activities": 24,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-01.16-25-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-20-01",
+   "annotated": true,
+   "activities": 14,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-01.16-25-01.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-20-01",
+   "annotated": true,
+   "activities": 33,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-08.16-25-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-20-08",
+   "annotated": true,
+   "activities": 5,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-08.16-25-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-20-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-20-08.16-25-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-20-08",
+   "annotated": true,
+   "activities": 22,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-00.16-30-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-25-00",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-00.16-30-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-25-00",
+   "annotated": true,
+   "activities": 3,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-01.16-30-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-25-01",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-01.16-30-01.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-25-01",
+   "annotated": true,
+   "activities": 10,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-02.16-30-01.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 299.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-25-02",
+   "annotated": true,
+   "activities": 8,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-08.16-30-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-25-08",
+   "annotated": true,
+   "activities": 4,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-08.16-30-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-25-08",
+   "annotated": true,
+   "activities": 2,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-25-08.16-30-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-25-08",
+   "annotated": true,
+   "activities": 4,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-00.16-35-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-30-00",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-00.16-35-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-30-00",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-01.16-35-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-30-01",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-01.16-35-01.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-30-01",
+   "annotated": true,
+   "activities": 4,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-02.16-35-01.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 299.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-30-02",
+   "annotated": true,
+   "activities": 6,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-08.16-35-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-30-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-08.16-35-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-30-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-30-08.16-35-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-30-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-00.16-40-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-35-00",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-00.16-40-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-35-00",
+   "annotated": true,
+   "activities": 2,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-01.16-40-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-35-01",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-01.16-40-01.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-35-01",
+   "annotated": true,
+   "activities": 28,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-01.16-40-01.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-35-01",
+   "annotated": true,
+   "activities": 36,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-08.16-40-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-35-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-08.16-40-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-35-08",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-35-08.16-40-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-35-08",
+   "annotated": true,
+   "activities": 51,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-00.16-45-00.bus.G505",
+   "dataset": "meva",
+   "place": "bus/G505",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G505"
+   ],
+   "start": "2018-03-11 16-40-00",
+   "annotated": true,
+   "activities": 5,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-00.16-45-00.school.G421",
+   "dataset": "meva",
+   "place": "school/G421",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G421"
+   ],
+   "start": "2018-03-11 16-40-00",
+   "annotated": true,
+   "activities": 1,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-01.16-45-00.school.G328",
+   "dataset": "meva",
+   "place": "school/G328",
+   "seconds": 299.0,
+   "site": "school",
+   "cameras": [
+    "G328"
+   ],
+   "start": "2018-03-11 16-40-01",
+   "annotated": true,
+   "activities": 11,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-01.16-45-01.admin.G329",
+   "dataset": "meva",
+   "place": "admin/G329",
+   "seconds": 300.0,
+   "site": "admin",
+   "cameras": [
+    "G329"
+   ],
+   "start": "2018-03-11 16-40-01",
+   "annotated": true,
+   "activities": 5,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-01.16-45-01.school.G638",
+   "dataset": "meva",
+   "place": "school/G638",
+   "seconds": 300.0,
+   "site": "school",
+   "cameras": [
+    "G638"
+   ],
+   "start": "2018-03-11 16-40-01",
+   "annotated": true,
+   "activities": 7,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-08.16-45-08.bus.G340",
+   "dataset": "meva",
+   "place": "bus/G340",
+   "seconds": 300.0,
+   "site": "bus",
+   "cameras": [
+    "G340"
+   ],
+   "start": "2018-03-11 16-40-08",
+   "annotated": true,
+   "activities": 2,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-08.16-45-08.hospital.G301",
+   "dataset": "meva",
+   "place": "hospital/G301",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G301"
+   ],
+   "start": "2018-03-11 16-40-08",
+   "annotated": true,
+   "activities": 3,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  },
+  {
+   "id": "meva/2018-03-11.16-40-08.16-45-08.hospital.G436",
+   "dataset": "meva",
+   "place": "hospital/G436",
+   "seconds": 300.0,
+   "site": "hospital",
+   "cameras": [
+    "G436"
+   ],
+   "start": "2018-03-11 16-40-08",
+   "annotated": true,
+   "activities": 15,
+   "source": "MEVA, Kitware / IARPA (mevadata.org; videos s3://mevadata-public-01/drops-123-r13, annotations meva-data-repo annotation/DIVA-phase-2/MEVA/kitware)",
+   "licence": "CC BY 4.0",
+   "kind": "real fixed cameras, scripted activities",
+   "split": "test"
+  }
+ ]
+}

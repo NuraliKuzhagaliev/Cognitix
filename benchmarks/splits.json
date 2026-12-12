@@ -1,0 +1,44 @@
+{
+  "about": "Split of the benchmark datasets by place (plan v4, stage 0). A place is a warehouse building (its map frame in calibration.json; confirmed by identical map.png and shared camera poses) or a MEVA camera. The closed test is measured once per decision and never used for training, thresholds or INT8 calibration. Decided 2026-12-13: building A (scenes 000, 002, 004, 006, 020; 003 and 005 are re-renders of 002 and 004 and are excluded) is the test building — it was the test building of the first benchmark and has the longest video and the most pallet trucks; distinct objects per building are in benchmarks/manifest.json (places). Forklifts and pallet trucks for training come mostly from LOCO (real, CC0).",
+  "datasets": {
+    "nvidia-2026": {
+      "test": [
+        "map-9.556-143.48-106.55"
+      ],
+      "val": [
+        "map-14.421-74.67-41.47"
+      ],
+      "train": [
+        "map-49.046-19.56-21.02",
+        "map-27.795-34.52-18.04",
+        "map-49.51-19.29-21",
+        "map-21.586-102.85-100.25"
+      ],
+      "rerenders": {
+        "nvidia/train/Warehouse_001": "nvidia/train/Warehouse_000",
+        "nvidia/train/Warehouse_007": "nvidia/train/Warehouse_006",
+        "nvidia/val/Warehouse_021": "nvidia/val/Warehouse_020",
+        "nvidia/train/Warehouse_003": "nvidia/train/Warehouse_002",
+        "nvidia/train/Warehouse_005": "nvidia/train/Warehouse_004"
+      },
+      "excluded": {
+        "nvidia/train/Warehouse_003": "re-render of 002 (same 3D tracks, other lighting): its events are not independent of 002's",
+        "nvidia/train/Warehouse_005": "re-render of 004 (same 3D tracks, other lighting): its events are not independent of 004's"
+      }
+    },
+    "meva": {
+      "about": "Independent real-camera measurement only: never trained on.",
+      "test": [
+        "hospital/G301",
+        "hospital/G436",
+        "school/G328",
+        "school/G638",
+        "bus/G505",
+        "bus/G340",
+        "school/G421",
+        "admin/G329"
+      ],
+      "excluded": {}
+    }
+  }
+}
