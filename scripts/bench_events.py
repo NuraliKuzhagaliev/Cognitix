@@ -277,8 +277,8 @@ def load_detections(path: Path) -> dict[int, list[dict[str, Any]]]:
     return out
 
 
-def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None, step: int | None = None
-             ) -> dict[str, Any]:
+def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None, step: int | None = None,
+             tracker: str = "motion") -> dict[str, Any]:
     kind = "warehouse" if set_name == "warehouse" else "detrac"
     cfg = load_config(kind)
     zone = zone_from_dict(cfg["zone"])
@@ -298,7 +298,7 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
             if not path.is_file():
                 raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
             dets = load_detections(path)
-        got = B.pipeline_events(clip, dets, zone, rules, min_h=cfg["min_h"], conf=conf)
+        got = B.pipeline_events(clip, dets, zone, rules, min_h=cfg["min_h"], conf=conf, tracker=tracker)
         m = B.match_events(ref, got, tol_s=cfg["tol_s"], radius=cfg["radius"])
         overall.append(B.clip_result(clip, m))
         for rid in per_rule:
@@ -308,7 +308,7 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
                           "track": e.track_id, "anchor": e.anchor,
                           **({"direction": e.detail["direction"]} if "direction" in e.detail else {})} for e in evs]
     return {"set": set_name, "detector": "oracle (dataset boxes)" if dets_dir is None else str(dets_dir),
-            "conf": conf, "step": step or cfg["step"], "overall": B.summarize(overall),
+            "conf": conf, "step": step or cfg["step"], "tracker": tracker, "overall": B.summarize(overall),
             "rules": {rid: B.summarize(rs) for rid, rs in per_rule.items()},
             "clips": [r.__dict__ for r in overall], "errors": examples}
 
@@ -316,14 +316,14 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
 def summary(reports: list[Path]) -> str:
     """A markdown table of evaluation reports, plus the UA-DETRAC folds together (every camera judged once)."""
     rows = []
-    detrac: list[B.ClipResult] = []
+    detrac: dict[str, list[B.ClipResult]] = {}  # tracker -> clips of the UA-DETRAC model runs
     for path in reports:
         rep = json.loads(path.read_text(encoding="utf-8"))
-        rows.append((path.stem, rep["overall"]))
+        rows.append((f"{path.stem} ({rep.get('tracker', 'iou')})", rep["overall"]))
         if rep["set"].startswith("detrac") and rep["detector"] != "oracle (dataset boxes)" and rep.get("step") == 5:
-            detrac += [B.ClipResult(**c) for c in rep["clips"]]
-    if detrac:
-        rows.append(("UA-DETRAC A+B, model", B.summarize(detrac)))
+            detrac.setdefault(rep.get("tracker", "iou"), []).extend(B.ClipResult(**c) for c in rep["clips"])
+    for tracker, clips in detrac.items():
+        rows.append((f"UA-DETRAC A+B, model ({tracker})", B.summarize(clips)))
     out = ["| Run | Cameras | Hours | Reference events | False alarms / h (95%: Poisson; cameras) | "
            "Missed (95%: Wilson; cameras) |", "|---|---|---|---|---|---|"]
     for name, o in rows:
@@ -360,6 +360,8 @@ def main() -> None:
     p.add_argument("--dets", type=Path, help="detections from `detect`; without it the dataset boxes (oracle)")
     p.add_argument("--conf", type=float)
     p.add_argument("--step", type=int, help="oracle only: use every step-th frame instead of the configured one")
+    p.add_argument("--tracker", choices=["iou", "motion"], default="motion",
+                   help="motion: the tracker cameras run (default); iou: the earlier one, for comparison")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("summary")
     p.add_argument("reports", type=Path, nargs="+")
@@ -386,7 +388,7 @@ def main() -> None:
             raise SystemExit("--shard must be i/n with 0 <= i < n")
         detect(a.set, a.model, classes, a.imgsz, a.out, (i, n))
     elif a.cmd == "evaluate":
-        report = evaluate(a.set, a.dets, conf=a.conf, step=a.step)
+        report = evaluate(a.set, a.dets, conf=a.conf, step=a.step, tracker=a.tracker)
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(report, indent=1, default=list))
         print(json.dumps({"overall": report["overall"], "rules": report["rules"]}, indent=1, default=list))

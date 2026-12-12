@@ -78,6 +78,28 @@ def test_line_cross_ignores_the_line_extension_and_jitter() -> None:
     jitter = [(0.49, 0.5), (0.51, 0.5)] * 10  # back and forth on the line every 0.2 s
     evs = run([track("a", "person", jitter)], [rule], None)
     assert 1 <= len(evs) <= 3  # the per-track cooldown keeps a wobble from counting 19 times
+    assert run([track("a", "person", jitter)], [{**rule, "band": 0.02}], None) == []  # inside the band: never a side
+
+
+def test_line_cross_band_counts_a_real_crossing_once() -> None:
+    rule = {"type": "line_cross", "object_class": "person", "line": [[0.5, 0.1], [0.5, 0.9]], "band": 0.03}
+    # walks over, wobbles inside the band on the far side, then walks on: one crossing
+    path = [(0.40, 0.6), (0.45, 0.6), (0.49, 0.6), (0.52, 0.6), (0.51, 0.6), (0.52, 0.6), (0.56, 0.6), (0.6, 0.6)]
+    evs = run([track("a", "person", path)], [rule], None)
+    assert len(evs) == 1 and evs[0].t == pytest.approx(6 / FPS)  # counted where it left the band
+
+
+def test_line_cross_skips_boxes_cut_by_the_frame() -> None:
+    # A car coming into view at the bottom edge: its box is cut, its bottom sits on the frame border and jumps.
+    rule = {"type": "line_cross", "object_class": "car", "line": [[0.0, 0.7], [1.0, 0.7]], "skip_cut": True,
+            "band": 0.02}
+    boxes = [(0.4, 0.5, 0.5, 1.0), (0.4, 0.55, 0.5, 1.0), (0.4, 0.62, 0.5, 0.69), (0.4, 0.58, 0.5, 0.66)]
+    tr = Track("a", "car", [TrackPoint(i, i / FPS, b) for i, b in enumerate(boxes)])
+    assert run([tr], [rule], None) == []  # the first two are cut: no "backward" crossing from y=1.0 to 0.69
+    assert len(run([tr], [{**rule, "skip_cut": False}], None)) == 1
+    assert parse_rule({k: v for k, v in rule.items() if k not in ("skip_cut", "band")})["skip_cut"] is False
+    with pytest.raises(ValueError):
+        parse_rule({**rule, "skip_cut": "yes"})
 
 
 # ---------- count ----------

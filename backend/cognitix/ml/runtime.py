@@ -1,4 +1,4 @@
-"""Inference runtime: ONNX detector -> IoU tracker -> event rules; image classifier -> state timeline; semantic
+"""Inference runtime: ONNX detector -> tracker -> event rules; image classifier -> state timeline; semantic
 segmenter -> area per class and its timeline.
 
 This module ships inside the edge package, so it may import only numpy, cv2, onnxruntime and the standard library
@@ -904,6 +904,116 @@ class IouTracker:
         return track
 
 
+@dataclass
+class _MTrack:
+    id: str
+    cls: str
+    box: list[float]
+    vx: float = 0.0  # centre shift per sample, normalised
+    vy: float = 0.0
+    hits: int = 1
+    missed: int = 0
+
+    def predicted(self) -> list[float]:
+        """The box moved on by its velocity for every sample since it was last seen."""
+        k = self.missed + 1
+        dx, dy = self.vx * k, self.vy * k
+        x1, y1, x2, y2 = self.box
+        return [x1 + dx, y1 + dy, x2 + dx, y2 + dy]
+
+
+class MotionTracker:
+    """Tracker for low frame rates: matches each detection to where a track is expected to be now, not to where it
+    was last seen. Same interface and ids as IouTracker.
+
+    - A track's centre velocity (per sample) is learned from its matches; its predicted box moves on by it, also
+      while the object is not seen, so the stale box of a vehicle that drove on does not take over the next one.
+    - A pair matches when the detection overlaps the predicted box (IoU >= iou_threshold) or its centre is close to
+      the predicted centre: within `gate` times the track's size for a track with a known velocity, `new_gate` for a
+      track seen once (its direction is unknown yet), with a similar size (ratio <= max_ratio per side). At 5 samples
+      per second a fast vehicle's box overlaps its previous box by less than 0.3 most of the time (UA-DETRAC).
+    - Tracks seen in the previous sample choose first; tracks that were lost pick from what is left, and only by
+      overlap with their predicted box (a coasting track must not grab a different object nearby).
+    """
+
+    def __init__(self, iou_threshold: float = 0.3, max_age: int = 15, gate: float = 0.5, new_gate: float = 1.0,
+                 max_ratio: float = 1.6, smooth: float = 0.5) -> None:
+        self.iou_threshold, self.max_age = iou_threshold, max_age
+        self.gate, self.new_gate, self.max_ratio, self.smooth = gate, new_gate, max_ratio, smooth
+        self._tracks: list[_MTrack] = []
+        self._next_id = 1
+
+    def _score(self, tr: _MTrack, box: list[float]) -> float | None:
+        """How well a detection fits a track (higher is better), None when it may not match it."""
+        pred = tr.predicted()
+        overlap = box_iou(pred, box)
+        if overlap >= self.iou_threshold:
+            return 1.0 + overlap
+        if tr.missed > 0:
+            return None
+        tw, th = tr.box[2] - tr.box[0], tr.box[3] - tr.box[1]
+        dw, dh = box[2] - box[0], box[3] - box[1]
+        if min(tw, th, dw, dh) <= 0 or max(tw / dw, dw / tw, th / dh, dh / th) > self.max_ratio:
+            return None
+        size = (tw * th) ** 0.5
+        dist = (((pred[0] + pred[2]) - (box[0] + box[2])) ** 2 + ((pred[1] + pred[3]) - (box[1] + box[3])) ** 2
+                ) ** 0.5 / 2
+        limit = (self.gate if tr.hits > 1 else self.new_gate) * size
+        if dist > limit:
+            return None
+        return 1.0 - dist / limit  # below any overlap match
+
+    def update(self, detections: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        assigned: dict[int, str] = {}
+        matched: set[int] = set()
+        for stage in (0, 1):  # 0: tracks seen in the previous sample, 1: lost tracks
+            pairs = []
+            for ti, tr in enumerate(self._tracks):
+                if ti in matched or (tr.missed > 0) != bool(stage):
+                    continue
+                for di, det in enumerate(detections):
+                    if di in assigned or tr.cls != det["cls"]:
+                        continue
+                    s = self._score(tr, det["box"])
+                    if s is not None:
+                        pairs.append((s, -ti, di))
+            for s, nti, di in sorted(pairs, reverse=True):
+                ti = -nti
+                if ti in matched or di in assigned:
+                    continue
+                self._move(self._tracks[ti], list(detections[di]["box"]))
+                matched.add(ti)
+                assigned[di] = self._tracks[ti].id
+        for ti, tr in enumerate(self._tracks):
+            if ti not in matched:
+                tr.missed += 1
+        self._tracks = [t for t in self._tracks if t.missed <= self.max_age]
+        out: list[dict[str, Any]] = []
+        for di, det in enumerate(detections):
+            if di not in assigned:
+                tr = _MTrack(id=f"t{self._next_id}", cls=det["cls"], box=list(det["box"]))
+                self._next_id += 1
+                self._tracks.append(tr)
+                assigned[di] = tr.id
+            out.append({**det, "track_id": assigned[di]})
+        return out
+
+    def _move(self, tr: _MTrack, box: list[float]) -> None:
+        steps = tr.missed + 1
+        vx = ((box[0] + box[2]) - (tr.box[0] + tr.box[2])) / 2 / steps
+        vy = ((box[1] + box[3]) - (tr.box[1] + tr.box[3])) / 2 / steps
+        a = 1.0 if tr.hits == 1 else self.smooth
+        tr.vx, tr.vy = a * vx + (1 - a) * tr.vx, a * vy + (1 - a) * tr.vy
+        tr.box, tr.missed, tr.hits = box, 0, tr.hits + 1
+
+    def live_ids(self) -> set[str]:
+        """Ids of the tracks still followed (seen within max_age samples)."""
+        return {t.id for t in self._tracks}
+
+
+TRACKERS = {"iou": IouTracker, "motion": MotionTracker}
+
+
 def zone_from_dict(zone: dict[str, Any]) -> Zone:
     points = tuple((float(x), float(y)) for x, y in zone["points"])
     if len(points) < 3:
@@ -961,7 +1071,7 @@ def run_video(
     """Run detector -> tracker -> the project's rules over a video file, offline on CPU. `rule` is the one
     zone-entry rule of older callers; `rules` the list."""
     detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
-    tracker = IouTracker()
+    tracker = MotionTracker()
     rule_list = rules if rules is not None else rules_of({"rule": rule})
     rule_set = RuleSet(zone_from_dict(zone) if zone else None, rule_list)
     cap = _open_video(video_path)

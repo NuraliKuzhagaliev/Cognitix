@@ -29,7 +29,7 @@ import numpy as np
 
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .feedback import Feedback, FeedbackConfig
-from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, IouTracker, Segmenter, StateSmoother,
+from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, MotionTracker, Segmenter, StateSmoother,
                       cpu_name, device_label, package_model, rules_of, zone_from_dict)
 
 try:  # inside the repo: cognitix.ml.stream -> cognitix.events
@@ -279,7 +279,7 @@ class RulesMonitor(_Monitor):
 
     def __init__(self, detector: Detector, zone: dict[str, Any] | None, rules: list[dict[str, Any]]) -> None:
         self.detector = detector
-        self.tracker = IouTracker()
+        self.tracker = MotionTracker()  # follows fast objects at a few samples per second (event benchmark)
         self.rules = RuleSet(zone_from_dict(zone) if zone else None, rules)
         self.names = {r["id"]: r.get("name") or "" for r in parse_rules(rules, has_zone=zone is not None)}
 

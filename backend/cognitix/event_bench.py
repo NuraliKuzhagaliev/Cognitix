@@ -2,8 +2,9 @@
 
 The reference events come from a dataset's own per-frame boxes and track ids, run through the same rules
 (`events.RuleSet`) at the same sampled frames as the pipeline. The pipeline is what a camera runs: the detector's boxes
--> `runtime.IouTracker` -> the rules, with the rule state of lost tracks dropped. A pipeline event that has no reference
-event of the same rule close in time (and place) is a false alarm; a reference event with no pipeline event is a miss.
+-> the tracker (`runtime.MotionTracker`, as in `stream.RulesMonitor`; `IouTracker` for comparison) -> the rules, with
+the rule state of lost tracks dropped. A pipeline event that has no reference event of the same rule close in time
+(and place) is a false alarm; a reference event with no pipeline event is a miss.
 
 Pure computation: loading frames and running the detector live in `scripts/bench_events.py`.
 """
@@ -18,7 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from .events import Box, Obj, RuleEvent, RuleSet, Zone
-from .ml.runtime import IouTracker
+from .ml.runtime import TRACKERS
 
 # --------------------------------------------------------------------------------------------------------------------
 # Clips: a stretch of one camera with reference boxes on every sampled frame
@@ -148,7 +149,7 @@ def keep_box(box: Box | list[float], ignore: list[Box], min_h: float) -> bool:
 # --------------------------------------------------------------------------------------------------------------------
 
 
-MAX_AGE = 15  # samples a lost track is kept: runtime.IouTracker's default, used for the reference too
+MAX_AGE = 15  # samples a lost track is kept: the trackers' default, used for the reference too
 
 
 class _Recent:
@@ -181,22 +182,22 @@ def reference_events(clip: Clip, zone: Zone | None, rules: list[dict], *, min_h:
 
 
 def pipeline_events(clip: Clip, detections: dict[int, list[dict[str, Any]]], zone: Zone | None, rules: list[dict], *,
-                    min_h: float, conf: float = 0.25, iou_threshold: float = 0.3, max_age: int = MAX_AGE
-                    ) -> list[RuleEvent]:
+                    min_h: float, conf: float = 0.25, iou_threshold: float = 0.3, max_age: int = MAX_AGE,
+                    tracker: str = "motion") -> list[RuleEvent]:
     """What a camera reports: detections (conf) -> IoU tracker -> rules, the rule state of tracks the tracker dropped
     is forgotten, as `stream.RulesMonitor` does. The tracker sees every box, as on a camera; only the rules skip the
     boxes the reference leaves out (too small, in an unannotated area), so both sides judge the same objects, and a
     track the rules have not seen for max_age samples is forgotten like on the reference side."""
-    tracker = IouTracker(iou_threshold=iou_threshold, max_age=max_age)
+    trk = TRACKERS[tracker](iou_threshold=iou_threshold, max_age=max_age)
     rs = RuleSet(zone, rules)
     recent = _Recent(max_age)
     events: list[RuleEvent] = []
     for k, f in enumerate(clip.frames):
-        tracked = tracker.update([d for d in detections.get(f, []) if float(d["conf"]) >= conf])
+        tracked = trk.update([d for d in detections.get(f, []) if float(d["conf"]) >= conf])
         objs = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"]))  # type: ignore[misc]
                 for d in tracked if keep_box(d["box"], clip.ignore, min_h)]
         events.extend(rs.step(f, clip.t(f), objs))
-        rs.forget_except(tracker.live_ids() & recent.update(k, (o.track_id for o in objs)))
+        rs.forget_except(trk.live_ids() & recent.update(k, (o.track_id for o in objs)))
     return events
 
 

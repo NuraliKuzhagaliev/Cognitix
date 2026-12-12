@@ -343,28 +343,45 @@ match the database), but most were measured on small samples from the cameras th
 ### Events on cameras the model never saw: false alarms per hour and misses (2026-12-12)
 The reference events come from the datasets' own per-frame boxes and track ids, run through the same rules at the same
 5 samples per second. Neither our model nor Claude produces them. The pipeline is what a camera runs: the packaged
-ONNX detector on the CPU → IoU tracker → rules. Every camera is judged by a model trained elsewhere with the app's own
-trainer (YOLO11n, 640). The oracle row feeds the dataset's boxes to the same tracker and rules: a perfect detector.
+ONNX detector on the CPU → tracker → rules. Every camera is judged by a model trained elsewhere with the app's own
+trainer (YOLO11n, 640). The oracle rows feed the dataset's boxes to the same tracker and rules: a perfect detector.
 Method, splits, per-rule numbers and limitations: [docs/BENCHMARK_EVENTS.md](docs/BENCHMARK_EVENTS.md).
 
-| Test set | Cameras | Hours | Reference events | False alarms / camera-hour (95%, bootstrap over cameras) | Missed (95%) |
-|---|---|---|---|---|---|
-| UA-DETRAC roads (real), model | 51 | 1.55 | 6273 | **687** (507–888) | **52%** (38–63%) |
-| UA-DETRAC fold A (19 places), model / oracle | 19 | 0.63 | 1584 | 435 (322–557) / 89 (42–162) | 15% / 9% |
-| UA-DETRAC fold B (32 places), model / oracle | 32 | 0.93 | 4689 | 858 (569–1132) / 709 (413–1001) | 65% / 62% |
-| Warehouse, new building (synthetic), model / oracle | 38 | 3.17 | 3539 | 195 (113–294) / 298 (178–435) | 92% / 19% |
+The first run used the IoU tracker. What it showed led to a motion-predicting tracker, now the default on cameras.
+Both are listed:
 
-- **The tracker comes first.** With perfect boxes, the IoU tracker at 5 samples/s gives 709 false alarms per hour on
-  the faster roads and misses 62% of events. A vehicle's box barely overlaps its previous one, so every sample starts
-  a new track. At 25 samples/s the same tracker and rules give 1 per hour and 0%. A lost track's stale box also takes
-  over the next vehicle at the line (a false "backward" crossing).
-- **The detector adds 346 false alarms per hour on fold A.** Sampled false alarms are genuine: box jitter at the line,
-  objects cut by the frame edge.
+| Test set | Cameras | Hours | Reference events | False alarms / camera-hour, IoU → motion tracker (95%, bootstrap over cameras) | Missed, IoU → motion (95%) |
+|---|---|---|---|---|---|
+| UA-DETRAC roads (real), model | 51 | 1.55 | 6273 | 687 → **445** (365–527) | 52% → **14%** (10–19%) |
+| UA-DETRAC fold A (19 places), oracle | 19 | 0.63 | 1584 | 89 → **10** (3–19) | 9.4% → **1.1%** |
+| UA-DETRAC fold B (32 places, faster roads), oracle | 32 | 0.93 | 4689 | 709 → **99** (45–168) | 62% → **10%** |
+| Warehouse, new building (synthetic), model | 38 | 3.17 | 3539 | 195 → 206 (123–308) | 92% → 90% |
+| Warehouse, new building, oracle | 38 | 3.17 | 3539 | 298 → 253 (153–363) | 19% → **7.8%** |
+
+- **The tracker was the first problem.** At 5 samples/s a fast vehicle's box barely overlaps its previous one, so
+  the IoU tracker started a new track on almost every sample. A lost track's stale box also took over the next
+  vehicle at the line, giving a false "backward" crossing. `MotionTracker` matches each detection to where a track
+  should be now, not where it was last seen. Lost tracks coast on and may only take a box that overlaps their
+  predicted place. Its parameters were set once before its first run and
+  not swept, but its design came from these test sets; no third dataset confirms the gain yet. At 25 samples/s even
+  the IoU tracker makes almost no errors (1 per hour, 0%).
+- **The detector is now the larger share.** On fold A the model gives 409 false alarms per hour against 10 with the
+  oracle; 15% of the pipeline's events on unseen roads are wrong (10% on fold B). Sampled false alarms are genuine:
+  box jitter at the line, objects cut by the frame edge, false "vehicles" on a fence with pedestrians.
+- **Two optional line settings exist** (`band`, `skip_cut`), off by default. They do not help overall:
+  - Skipping boxes cut by the frame edge cut false crossings from 257 to 42 per hour on fold A. But it missed 18% of
+    real crossings instead of 5%, because vehicles entering at the sides cross a full-width line while still cut.
+  - A band around the line did not help on fast roads.
 - **The warehouse model does not carry over to a new building.** Validation mAP50 was 0.956, but on the test building
-  it finds 15% of people, 14% of forklifts and no pallet trucks. The training buildings hold only 4–5 distinct
-  objects. Validation on the same objects says nothing about a new site.
+  it finds 15% of people, 14% of forklifts and no pallet trucks. The training buildings hold only 6 people,
+  5 forklifts and 3 pallet trucks. Validation on the same objects says nothing about a new site. With perfect boxes,
+  most warehouse false alarms come from "person next to a forklift" firing again after an id switch.
 - **Distance to the target.** The target of 2–3 false alarms per camera per day is about 0.1 per hour. These roads
-  carry 2500–5000 events per hour; on them 17–32% of the pipeline's events are wrong.
+  carry 2500–5000 events per hour, so the share of wrong events (10–15%) is the fairer figure. The next steps:
+  - verify an event (its frame or clip) before alerting;
+  - a stronger detector;
+  - more varied training data;
+  - measure on a calm scene.
 
 ### Edge package: INT8 and devices
 Every detection package now carries the FP32 model and an INT8 copy (ONNX Runtime static quantization, QDQ,

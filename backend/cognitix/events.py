@@ -258,7 +258,7 @@ def _cls(d: dict, key: str) -> str:
 _ALLOWED = {
     "zone_entry": {"anchor", "min_outside_frames", "min_inside_frames", "min_motion", "cooldown_s", "dedupe_radius"},
     "dwell": {"anchor", "min_seconds"},
-    "line_cross": {"anchor", "line", "direction", "cooldown_s"},
+    "line_cross": {"anchor", "line", "direction", "cooldown_s", "band", "skip_cut"},
     "count": {"min_count", "area", "confirm_s"},
     "missing": {"required_class", "part", "area", "anchor", "confirm_s", "cooldown_s"},
     "proximity": {"other_class", "max_distance", "area", "anchor", "confirm_s", "cooldown_s"},
@@ -306,10 +306,14 @@ def parse_rule(d: dict, index: int = 0) -> dict:
         (x1, y1), (x2, y2) = line
         if ((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5 < 0.02:
             raise ValueError("the line is too short: draw it across the passage")
+        skip_cut = d.get("skip_cut", False)
+        if not isinstance(skip_cut, bool):
+            raise ValueError("skip_cut must be true or false")
         out.update(anchor=_choice(d, "anchor", "bottom_center", anchors),
                    line=[[float(x1), float(y1)], [float(x2), float(y2)]],
                    direction=_choice(d, "direction", "both", ("both", "forward", "backward")),
-                   cooldown_s=_num(d, "cooldown_s", 2.0, 0, 600))
+                   cooldown_s=_num(d, "cooldown_s", 2.0, 0, 600), band=_num(d, "band", LINE_BAND, 0, 0.2),
+                   skip_cut=skip_cut)
     elif kind == "count":
         out.update(min_count=_num(d, "min_count", 2, 1, 1000, integer=True),
                    area=_choice(d, "area", "zone", ("zone", "frame")), confirm_s=_num(d, "confirm_s", 2.0, 0, 600))
@@ -441,31 +445,49 @@ class _Dwell(_Base):
         self.fired &= live
 
 
+LINE_BAND = 0.0  # share of the frame the anchor must get past the line for a crossing to count (off by default)
+CUT_EDGE = 0.005  # a box this close to the frame border is cut by it: its bottom and centre are not the object's
+
+
+def _cut_by_frame(box: Box) -> bool:
+    x1, y1, x2, y2 = box
+    return x1 <= CUT_EDGE or y1 <= CUT_EDGE or x2 >= 1 - CUT_EDGE or y2 >= 1 - CUT_EDGE
+
+
 class _LineCross(_Base):
-    """The anchor moves from one side of the drawn line to the other between two observations of a track (a point
-    exactly on the line counts for neither side), and the step crosses the segment itself (not its extension).
-    forward = from the left of point 1 -> point 2 to its right (image coordinates); totals per direction are
-    counted. After a reported crossing the same track is not counted again for cooldown_s (someone standing on the
-    line)."""
+    """The anchor moves from one side of the drawn line to the other between two observations of a track, and the
+    step crosses the segment itself (not its extension). forward = from the left of point 1 -> point 2 to its right
+    (image coordinates); totals per direction are counted.
+    - With `band` > 0 a side counts only once the anchor is more than `band` (share of the frame) away from the
+      line: a box whose bottom jitters on the line does not cross back and forth.
+    - With `skip_cut`, a box cut by the frame border does not move the track: its anchor jumps while the object comes
+      into view, which is not the object moving.
+    - After a reported crossing the same track is not counted again for cooldown_s (someone standing on the line).
+    Both options are off by default: on the event benchmark (docs/BENCHMARK_EVENTS.md) skip_cut cut false crossings
+    from 257 to 42 per hour on unseen roads but missed 18% of real crossings instead of 5% (a line across the whole
+    frame: vehicles coming in at the sides cross it while still cut), and band 0.02 did not help on fast roads."""
 
     def __init__(self, rule: dict, zone: Zone | None) -> None:
         super().__init__(rule, zone)
         (ax, ay), (bx, by) = rule["line"]
         self.a, self.b = (ax, ay), (bx, by)
-        self.last: dict[str, Point] = {}
+        self.length = math.dist(self.a, self.b)
+        self.band = float(rule.get("band", 0.0))
+        self.skip_cut = bool(rule.get("skip_cut", False))
+        self.last: dict[str, Point] = {}  # the last position clearly on one side
         self.last_event: dict[str, float] = {}
         self.totals = {"forward": 0, "backward": 0}
 
     def step(self, frame: int, t: float, objs: list[Obj]) -> list[RuleEvent]:
         out = []
         for o in objs:
-            if o.object_class != self.cls:
+            if o.object_class != self.cls or (self.skip_cut and _cut_by_frame(o.box)):
                 continue
             p = anchor_point(o.box, self.rule["anchor"])
             side = _side(p, self.a, self.b)
-            if side == 0:  # exactly on the line: wait for the side it ends up on
+            if side == 0 or abs(side) / self.length <= self.band:  # on the line or inside the band: wait
                 continue
-            prev = self.last.get(o.track_id)  # the last position off the line
+            prev = self.last.get(o.track_id)
             self.last[o.track_id] = p
             if prev is None or (_side(prev, self.a, self.b) > 0) == (side > 0) or not _step_crosses(
                     prev, p, self.a, self.b):
