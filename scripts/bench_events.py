@@ -1,0 +1,398 @@
+"""Event benchmark on cameras the model never saw: false alarms per camera-hour and missed events.
+
+Data (downloaded separately, see docs/DATASETS.md), under data/external/benchmark/:
+  detrac/  UA-DETRAC: DETRAC-{Train,Test}-Annotations-XML.zip and images/DETRAC-Images/MVI_*/img*.jpg
+  paiss/MTMC_Tracking_2026/{train,val}/Warehouse_*/  NVIDIA PhysicalAI-SmartSpaces (synthetic warehouse)
+
+Steps (from the repo root, .venv/Scripts/python scripts/bench_events.py <step> ...):
+  prepare-detrac --fold A|B      training set from one half of the UA-DETRAC sites (A: the official train split)
+  prepare-warehouse              training set from warehouse buildings 017/018/019 (tested on the 000/006/020 building)
+  train --data DIR --run DIR     the same trainer the app uses (YOLO, early stopping, ONNX export)
+  detect --set detrac-A|detrac-B|warehouse --model ONNX   boxes on every sampled test frame (cached, conf >= 0.1)
+  evaluate --set ... [--dets DIR] reference events vs pipeline events (without --dets: the dataset boxes)\n  summary REPORT.json ...        markdown table of reports, UA-DETRAC folds also together
+
+detrac-A tests the model trained on fold A on the official test split, detrac-B the fold-B model on the train split:
+every UA-DETRAC camera is judged by a model that never saw it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+import time
+import zipfile
+from pathlib import Path
+from typing import Any, Iterator
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from cognitix import event_bench as B  # noqa: E402
+from cognitix.ml.runtime import zone_from_dict  # noqa: E402
+
+DATA = ROOT / "data" / "external" / "benchmark"
+DETRAC = DATA / "detrac"
+PAISS = DATA / "paiss" / "MTMC_Tracking_2026"
+WORK = ROOT / "data" / "bench"
+CONFIG = ROOT / "benchmarks" / "events"
+GREY = 114
+
+WAREHOUSE_TRAIN = {"train/Warehouse_017": ["Camera_0000", "Camera_0001", "Camera_0002"],
+                   "train/Warehouse_018": ["Camera_0000", "Camera_0001", "Camera_0002"],
+                   "train/Warehouse_019": ["Camera_0000", "Camera_0001", "Camera_0002"]}
+WAREHOUSE_VAL = {("train/Warehouse_018", "Camera_0002"), ("train/Warehouse_019", "Camera_0002")}
+WAREHOUSE_TEST = ["train/Warehouse_000", "train/Warehouse_006", "val/Warehouse_020"]
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# UA-DETRAC
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def detrac_xml() -> dict[str, tuple[str, str]]:
+    """sequence -> (official split, xml text)."""
+    out = {}
+    for name, split in (("DETRAC-Train-Annotations-XML.zip", "train"), ("DETRAC-Test-Annotations-XML.zip", "test")):
+        with zipfile.ZipFile(DETRAC / name) as z:
+            for n in z.namelist():
+                m = re.search(r"(MVI_\d+)\.xml$", n)
+                if m:
+                    out[m.group(1)] = (split, z.read(n).decode("utf-8"))
+    return out
+
+
+def detrac_fold(fold: str) -> tuple[list[str], list[str]]:
+    """(training sequences, test sequences) of a fold."""
+    xml = detrac_xml()
+    train_split = "train" if fold == "A" else "test"
+    train = sorted(s for s, (sp, _) in xml.items() if sp == train_split)
+    test = sorted(s for s, (sp, _) in xml.items() if sp != train_split)
+    return train, test
+
+
+def detrac_frame(seq: str, frame: int) -> Path:
+    return DETRAC / "images" / "DETRAC-Images" / seq / f"img{frame:05d}.jpg"
+
+
+def prepare_detrac(fold: str, every: int) -> Path:
+    train, _ = detrac_fold(fold)
+    xml = detrac_xml()
+    sites = sorted({B.detrac_site(s) for s in train})
+    val_sites = set(sites[::8])  # every 8th site (whole sites) checks training; the test sites are never seen
+    out = WORK / f"detrac_{fold}"
+    n = {"train": 0, "val": 0}
+    for seq in train:
+        split = "val" if B.detrac_site(seq) in val_sites else "train"
+        for clip in B.detrac_clips(xml[seq][1], step=every, min_seconds=0):
+            for f in clip.frames:
+                img = cv2.imread(str(detrac_frame(seq, f)))
+                if img is None:
+                    raise FileNotFoundError(detrac_frame(seq, f))
+                h, w = img.shape[:2]
+                for x1, y1, x2, y2 in clip.ignore:  # unannotated vehicles there must not teach "background"
+                    img[int(y1 * h):int(np.ceil(y2 * h)), int(x1 * w):int(np.ceil(x2 * w))] = GREY
+                stem = f"{clip.name.replace('#', '_')}_{f:05d}"
+                _write_sample(out, split, stem, img, [(0, o.box) for o in clip.gt.get(f, [])])
+                n[split] += 1
+    _write_yaml(out, ["vehicle"])
+    print(json.dumps({"out": str(out), "images": n, "val_sites": sorted(val_sites)}))
+    return out
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# NVIDIA warehouse
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def warehouse_gt(scene: str) -> dict[str, dict[int, list[tuple[str, str, B.Box]]]]:
+    """camera -> frame -> boxes, cached per camera as compact JSON (the scene files are up to 280 MB)."""
+    cache = WORK / "warehouse_gt" / scene.replace("/", "_")
+    cams = sorted(p.stem for p in (PAISS / scene / "videos").glob("Camera_*.mp4"))
+    if not all((cache / f"{c}.json").is_file() for c in cams):
+        with open(PAISS / scene / "ground_truth.json", encoding="utf-8") as fh:
+            gt = json.load(fh)
+        cache.mkdir(parents=True, exist_ok=True)
+        for c in cams:
+            boxes = B.nvidia_camera_boxes(gt, c)
+            (cache / f"{c}.json").write_text(json.dumps({str(f): [[t, k, list(b)] for t, k, b in v]
+                                                         for f, v in boxes.items()}))
+        del gt
+    out = {}
+    for c in cams:
+        raw = json.loads((cache / f"{c}.json").read_text())
+        out[c] = {int(f): [(t, k, tuple(b)) for t, k, b in v] for f, v in raw.items()}
+    return out
+
+
+def video_frames(path: Path, wanted: set[int]) -> Iterator[tuple[int, np.ndarray]]:
+    cap = cv2.VideoCapture(str(path))
+    i = 0
+    try:
+        last = max(wanted) if wanted else -1
+        while i <= last and cap.grab():
+            if i in wanted:
+                ok, img = cap.retrieve()
+                if ok:
+                    yield i, img
+            i += 1
+    finally:
+        cap.release()
+
+
+def prepare_warehouse(every: int) -> Path:
+    out = WORK / "warehouse"
+    n = {"train": 0, "val": 0}
+    classes = ["person", "forklift", "pallet_truck"]
+    for scene, cams in WAREHOUSE_TRAIN.items():
+        gt = warehouse_gt(scene)
+        for cam in cams:
+            split = "val" if (scene, cam) in WAREHOUSE_VAL else "train"
+            frames = set(range(0, 9000, every))
+            for f, img in video_frames(PAISS / scene / "videos" / f"{cam}.mp4", frames):
+                h, w = img.shape[:2]
+                boxes = [(classes.index(k), b) for _, k, b in gt[cam].get(f, [])
+                         if (b[2] - b[0]) * w >= 4 and (b[3] - b[1]) * h >= 8]
+                small = cv2.resize(img, (1280, 720), interpolation=cv2.INTER_AREA)
+                _write_sample(out, split, f"{scene.split('/')[-1]}_{cam}_{f:05d}", small, boxes)
+                n[split] += 1
+    _write_yaml(out, classes)
+    print(json.dumps({"out": str(out), "images": n}))
+    return out
+
+
+def warehouse_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
+    cfg = load_config("warehouse")
+    out = []
+    for scene in WAREHOUSE_TEST:
+        gt = warehouse_gt(scene)
+        for cam, boxes in gt.items():
+            video = PAISS / scene / "videos" / f"{cam}.mp4"
+            cap = cv2.VideoCapture(str(video))
+            n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+            cap.release()
+            name = f"{scene.split('/')[-1]}/{cam}"
+            out.append((B.nvidia_clip(name, boxes, n, fps=cfg["fps"], step=step or cfg["step"]), video))
+    return out
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Shared
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _write_sample(out: Path, split: str, stem: str, img: np.ndarray, boxes: list[tuple[int, Any]]) -> None:
+    (out / "images" / split).mkdir(parents=True, exist_ok=True)
+    (out / "labels" / split).mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(out / "images" / split / f"{stem}.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 92])
+    lines = []
+    for c, (x1, y1, x2, y2) in boxes:
+        if x2 > x1 and y2 > y1:
+            lines.append(f"{c} {(x1 + x2) / 2:.6f} {(y1 + y2) / 2:.6f} {x2 - x1:.6f} {y2 - y1:.6f}")
+    (out / "labels" / split / f"{stem}.txt").write_text("\n".join(lines))
+
+
+def _write_yaml(out: Path, classes: list[str]) -> None:
+    names = "\n".join(f"  {i}: {c}" for i, c in enumerate(classes))
+    (out / "data.yaml").write_text(f"path: {out.as_posix()}\ntrain: images/train\nval: images/val\nnames:\n{names}\n")
+
+
+def load_config(kind: str) -> dict[str, Any]:
+    return json.loads((CONFIG / f"{kind}.json").read_text(encoding="utf-8"))
+
+
+def test_clips(set_name: str, step: int | None = None) -> list[tuple[B.Clip, Any]]:
+    """(clip, frame source) of a test set: a list of JPEG paths per frame (UA-DETRAC) or a video path."""
+    if set_name == "warehouse":
+        return warehouse_clips(step)
+    fold = set_name.split("-")[1]
+    cfg = load_config("detrac")
+    _, test = detrac_fold(fold)
+    xml = detrac_xml()
+    out = []
+    for seq in test:
+        for clip in B.detrac_clips(xml[seq][1], fps=cfg["fps"], step=step or cfg["step"]):
+            out.append((clip, seq))
+    return out
+
+
+def clip_frames(clip: B.Clip, source: Any) -> Iterator[tuple[int, np.ndarray]]:
+    if isinstance(source, Path):
+        yield from video_frames(source, set(clip.frames))
+        return
+    for f in clip.frames:
+        img = cv2.imread(str(detrac_frame(source, f)))
+        if img is None:
+            raise FileNotFoundError(detrac_frame(source, f))
+        yield f, img
+
+
+def _cache_name(clip: B.Clip) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", clip.name) + ".jsonl"
+
+
+def detect(set_name: str, model: Path, classes: list[str], imgsz: int, out: Path, shard: tuple[int, int] = (0, 1)
+           ) -> None:
+    from cognitix.ml.runtime import Detector
+
+    det = Detector(model, classes, imgsz=imgsz, conf=0.1, iou=0.45)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "meta.json").write_text(json.dumps({"model": str(model), "classes": classes, "imgsz": imgsz, "conf": 0.1}))
+    i, n = shard
+    clips = test_clips(set_name)[i::n]  # several processes can split the clips between them
+    started = time.perf_counter()
+    done_frames = 0
+    total = sum(len(c.frames) for c, _ in clips)
+    for k, (clip, source) in enumerate(clips, 1):
+        path = out / _cache_name(clip)
+        if path.is_file() and sum(1 for _ in path.open()) == len(clip.frames):
+            done_frames += len(clip.frames)
+            continue
+        ms = []
+        with open(path.with_suffix(".part"), "w") as fh:
+            for f, img in clip_frames(clip, source):
+                t0 = time.perf_counter()
+                dets = det.detect(img)
+                ms.append((time.perf_counter() - t0) * 1000)
+                fh.write(json.dumps({"f": f, "d": [[d["cls"], d["conf"], *d["box"]] for d in dets]}) + "\n")
+        if len(ms) != len(clip.frames):  # a short video must not pass for a complete cache
+            raise RuntimeError(f"{clip.name}: read {len(ms)} of {len(clip.frames)} frames")
+        path.with_suffix(".part").replace(path)
+        done_frames += len(clip.frames)
+        el = time.perf_counter() - started
+        print(f"[{k}/{len(clips)}] {clip.name}: {len(clip.frames)} frames, {np.mean(ms):.1f} ms/frame; "
+              f"{done_frames}/{total} frames, eta {el / max(done_frames, 1) * (total - done_frames) / 60:.1f} min",
+              flush=True)
+
+
+def load_detections(path: Path) -> dict[int, list[dict[str, Any]]]:
+    out = {}
+    for line in path.open():
+        row = json.loads(line)
+        out[row["f"]] = [{"cls": c, "conf": p, "box": [x1, y1, x2, y2]} for c, p, x1, y1, x2, y2 in row["d"]]
+    return out
+
+
+def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None, step: int | None = None
+             ) -> dict[str, Any]:
+    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    cfg = load_config(kind)
+    zone = zone_from_dict(cfg["zone"])
+    rules = cfg["rules"]
+    conf = cfg["conf"] if conf is None else conf
+    per_rule: dict[str, list[B.ClipResult]] = {r["id"]: [] for r in rules}
+    overall: list[B.ClipResult] = []
+    examples: list[dict[str, Any]] = []
+    if step is not None and dets_dir is not None:
+        raise ValueError("--step works only for the oracle run: detections are cached at the configured step")
+    for clip, _ in test_clips(set_name, step):
+        ref = B.reference_events(clip, zone, rules, min_h=cfg["min_h"])
+        if dets_dir is None:
+            dets = B.oracle_detections(clip)
+        else:
+            path = dets_dir / _cache_name(clip)
+            if not path.is_file():
+                raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
+            dets = load_detections(path)
+        got = B.pipeline_events(clip, dets, zone, rules, min_h=cfg["min_h"], conf=conf)
+        m = B.match_events(ref, got, tol_s=cfg["tol_s"], radius=cfg["radius"])
+        overall.append(B.clip_result(clip, m))
+        for rid in per_rule:
+            per_rule[rid].append(B.clip_result(clip, m, rid))
+        for kind_, evs in (("false_alarm", m.false_alarms), ("missed", m.missed)):
+            examples += [{"clip": clip.name, "kind": kind_, "rule": e.rule_id, "frame": e.frame, "t": round(e.t, 2),
+                          "track": e.track_id, "anchor": e.anchor,
+                          **({"direction": e.detail["direction"]} if "direction" in e.detail else {})} for e in evs]
+    return {"set": set_name, "detector": "oracle (dataset boxes)" if dets_dir is None else str(dets_dir),
+            "conf": conf, "step": step or cfg["step"], "overall": B.summarize(overall),
+            "rules": {rid: B.summarize(rs) for rid, rs in per_rule.items()},
+            "clips": [r.__dict__ for r in overall], "errors": examples}
+
+
+def summary(reports: list[Path]) -> str:
+    """A markdown table of evaluation reports, plus the UA-DETRAC folds together (every camera judged once)."""
+    rows = []
+    detrac: list[B.ClipResult] = []
+    for path in reports:
+        rep = json.loads(path.read_text(encoding="utf-8"))
+        rows.append((path.stem, rep["overall"]))
+        if rep["set"].startswith("detrac") and rep["detector"] != "oracle (dataset boxes)" and rep.get("step") == 5:
+            detrac += [B.ClipResult(**c) for c in rep["clips"]]
+    if detrac:
+        rows.append(("UA-DETRAC A+B, model", B.summarize(detrac)))
+    out = ["| Run | Cameras | Hours | Reference events | False alarms / h (95%: Poisson; cameras) | "
+           "Missed (95%: Wilson; cameras) |", "|---|---|---|---|---|---|"]
+    for name, o in rows:
+        fp, fb = o.get("fa_per_hour_ci_poisson", (0, 0)), o.get("fa_per_hour_ci_boot", (0, 0))
+        mw, mb = o.get("miss_rate_ci_wilson", (0, 0)), o.get("miss_rate_ci_boot", (0, 0))
+        out.append(f"| {name} | {o['cameras']} | {o['hours']:.2f} | {o['reference']} | "
+                   f"{o.get('fa_per_hour', 0):.0f} ({fp[0]:.0f}-{fp[1]:.0f}; {fb[0]:.0f}-{fb[1]:.0f}) | "
+                   f"{o.get('miss_rate', 0):.1%} ({mw[0]:.1%}-{mw[1]:.1%}; {mb[0]:.1%}-{mb[1]:.1%}) |")
+    return "\n".join(out)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("prepare-detrac")
+    p.add_argument("--fold", choices=["A", "B"], required=True)
+    p.add_argument("--every", type=int, default=10)
+    p = sub.add_parser("prepare-warehouse")
+    p.add_argument("--every", type=int, default=10)
+    p = sub.add_parser("train")
+    p.add_argument("--data", type=Path, required=True)
+    p.add_argument("--run", type=Path, required=True)
+    p.add_argument("--imgsz", type=int, default=640)
+    p.add_argument("--weights", default=str(ROOT / "weights" / "yolo11n.pt"))
+    p.add_argument("--max-hours", type=float, default=6.0)
+    p = sub.add_parser("detect")
+    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--model", type=Path, required=True)
+    p.add_argument("--imgsz", type=int, default=640)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--shard", default="0/1", help="i/n: this process takes every n-th clip starting at i")
+    p = sub.add_parser("evaluate")
+    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--dets", type=Path, help="detections from `detect`; without it the dataset boxes (oracle)")
+    p.add_argument("--conf", type=float)
+    p.add_argument("--step", type=int, help="oracle only: use every step-th frame instead of the configured one")
+    p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("summary")
+    p.add_argument("reports", type=Path, nargs="+")
+    a = ap.parse_args()
+
+    if a.cmd == "prepare-detrac":
+        prepare_detrac(a.fold, a.every)
+    elif a.cmd == "prepare-warehouse":
+        prepare_warehouse(a.every)
+    elif a.cmd == "train":
+        from cognitix.ml.train import train_yolo
+
+        def progress(p: dict[str, Any]) -> None:
+            print(json.dumps(p), flush=True)
+
+        result = train_yolo(a.data, a.run, imgsz=a.imgsz, base_weights=a.weights, max_hours=a.max_hours,
+                            progress=progress)
+        (a.run / "result.json").write_text(json.dumps(result, indent=1))
+        print(json.dumps(result))
+    elif a.cmd == "detect":
+        classes = load_config("warehouse" if a.set == "warehouse" else "detrac")["classes"]
+        i, n = (int(v) for v in a.shard.split("/"))
+        if not 0 <= i < n:
+            raise SystemExit("--shard must be i/n with 0 <= i < n")
+        detect(a.set, a.model, classes, a.imgsz, a.out, (i, n))
+    elif a.cmd == "evaluate":
+        report = evaluate(a.set, a.dets, conf=a.conf, step=a.step)
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps(report, indent=1, default=list))
+        print(json.dumps({"overall": report["overall"], "rules": report["rules"]}, indent=1, default=list))
+    elif a.cmd == "summary":
+        print(summary(a.reports))
+
+
+if __name__ == "__main__":
+    main()

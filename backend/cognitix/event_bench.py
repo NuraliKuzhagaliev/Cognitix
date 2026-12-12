@@ -1,0 +1,402 @@
+"""Event benchmark: how many false alarms and missed events the deployed pipeline gives on cameras it never saw.
+
+The reference events come from a dataset's own per-frame boxes and track ids, run through the same rules
+(`events.RuleSet`) at the same sampled frames as the pipeline. The pipeline is what a camera runs: the detector's boxes
+-> `runtime.IouTracker` -> the rules, with the rule state of lost tracks dropped. A pipeline event that has no reference
+event of the same rule close in time (and place) is a false alarm; a reference event with no pipeline event is a miss.
+
+Pure computation: loading frames and running the detector live in `scripts/bench_events.py`.
+"""
+
+from __future__ import annotations
+
+import math
+import random
+import re
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+from typing import Any, Iterable
+
+from .events import Box, Obj, RuleEvent, RuleSet, Zone
+from .ml.runtime import IouTracker
+
+# --------------------------------------------------------------------------------------------------------------------
+# Clips: a stretch of one camera with reference boxes on every sampled frame
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Clip:
+    name: str  # unique, e.g. "MVI_40771" or "MVI_39811#2" (second annotated stretch) or "Warehouse_020/Camera_0003"
+    camera: str  # the camera it was filmed by: clips of one camera are resampled together in the bootstrap
+    fps: float  # of the source video
+    step: int  # every step-th source frame is used
+    frames: list[int]  # the sampled source frame numbers, ascending, `step` apart
+    gt: dict[int, list[Obj]]  # reference objects per sampled frame (normalised boxes); frames without objects absent
+    ignore: list[Box] = field(default_factory=list)  # areas the dataset left unannotated (normalised)
+
+    @property
+    def seconds(self) -> float:
+        return len(self.frames) * self.step / self.fps
+
+    def t(self, frame: int) -> float:
+        return (frame - self.frames[0]) / self.fps
+
+
+def _safe_xml(text: str) -> ET.Element:
+    if "<!DOCTYPE" in text or "<!ENTITY" in text:  # downloaded file: no entity expansion tricks
+        raise ValueError("XML with a DOCTYPE or entities is not accepted")
+    return ET.fromstring(text)
+
+
+def detrac_clips(xml_text: str, *, fps: float = 25.0, step: int = 5, size: tuple[int, int] = (960, 540),
+                 min_seconds: float = 2.0) -> list[Clip]:
+    """The clip of one UA-DETRAC sequence, from its first to its last annotated frame (empty if shorter than
+    min_seconds). Frames the XML leaves out inside that range are empty road: checked on all 26 such gaps (a single
+    vehicle with a different id on each side, an empty road on the frames looked at). Frames after the last annotated
+    one are not used. All vehicle types are one class, "vehicle"."""
+    root = _safe_xml(xml_text)
+    seq = root.get("name") or "seq"
+    w, h = size
+    ignore = [_norm_ltwh(b, w, h) for b in root.iterfind("ignored_region/box")]
+    boxes: dict[int, list[Obj]] = {}
+    for fr in root.iterfind("frame"):
+        num = int(fr.get("num", "0"))
+        objs = boxes.setdefault(num, [])
+        for tg in fr.iterfind("target_list/target"):
+            b = tg.find("box")
+            if b is not None:
+                objs.append(Obj(f"{seq}:{tg.get('id')}", "vehicle", _norm_ltwh(b, w, h)))
+    if not boxes:
+        return []
+    frames = list(range(min(boxes), max(boxes) + 1, step))
+    if len(frames) * step / fps < min_seconds:
+        return []
+    return [Clip(seq, detrac_site(seq), fps, step, frames, {f: boxes[f] for f in frames if boxes.get(f)}, ignore)]
+
+
+# Sequences filmed at one place under different four-digit prefixes: background correlation ~0.81, same place by eye.
+_SAME_PLACE = {"MVI_3981": "MVI_3980", "MVI_3982": "MVI_3980", "MVI_4075": "MVI_4073", "MVI_3951": "MVI_3950"}
+
+
+def detrac_site(seq: str) -> str:
+    """The place a UA-DETRAC sequence was filmed: sequences of one site and session share the first four digits
+    (MVI_40771 ... MVI_40775), plus the known prefixes of one place. One camera for the bootstrap."""
+    m = re.match(r"(MVI_\d{4})", seq)
+    site = m.group(1) if m else seq
+    return _SAME_PLACE.get(site, site)
+
+
+def _norm_ltwh(el: ET.Element, w: int, h: int) -> Box:
+    x, y = float(el.get("left", 0)), float(el.get("top", 0))
+    bw, bh = float(el.get("width", 0)), float(el.get("height", 0))
+    return (_clip01(x / w), _clip01(y / h), _clip01((x + bw) / w), _clip01((y + bh) / h))
+
+
+def _clip01(v: float) -> float:
+    return min(1.0, max(0.0, v))
+
+
+NVIDIA_CLASSES = {"Person": "person", "Forklift": "forklift", "PalletTruck": "pallet_truck"}
+
+
+def nvidia_camera_boxes(gt: dict[str, list[dict[str, Any]]], camera: str, size: tuple[int, int] = (1920, 1080)
+                        ) -> dict[int, list[tuple[str, str, Box]]]:
+    """(track id, class, normalised box) per frame for one camera of an NVIDIA PhysicalAI-SmartSpaces scene; the box
+    is the visible part of the object. Unknown object types are skipped."""
+    w, h = size
+    out: dict[int, list[tuple[str, str, Box]]] = {}
+    for key, objs in gt.items():
+        frame = int(key)
+        for o in objs:
+            cls = NVIDIA_CLASSES.get(o.get("object type", ""))
+            bb = (o.get("2d bounding box visible") or {}).get(camera)
+            if cls is None or not bb:
+                continue
+            x1, y1, x2, y2 = (float(v) for v in bb)
+            if x2 <= x1 or y2 <= y1:
+                continue
+            out.setdefault(frame, []).append(
+                (f"{cls}:{o.get('object id')}", cls, (_clip01(x1 / w), _clip01(y1 / h), _clip01(x2 / w), _clip01(y2 / h))))
+    return out
+
+
+def nvidia_clip(name: str, boxes: dict[int, list[tuple[str, str, Box]]], n_frames: int, *, fps: float = 30.0,
+                step: int = 6) -> Clip:
+    frames = list(range(0, n_frames, step))
+    gt = {f: [Obj(t, c, b) for t, c, b in boxes[f]] for f in frames if boxes.get(f)}
+    return Clip(name, name, fps, step, frames, gt)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# What counts: the same size and ignored-area filter on both sides
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def keep_box(box: Box | list[float], ignore: list[Box], min_h: float) -> bool:
+    """Boxes smaller than min_h (share of the frame height) or centred in an area the dataset did not annotate are
+    left out on both sides, the reference and the pipeline: the dataset does not say what is there."""
+    x1, y1, x2, y2 = box
+    if y2 - y1 < min_h:
+        return False
+    cx, cy = (x1 + x2) / 2, (y1 + y2) / 2
+    return not any(a <= cx <= c and b <= cy <= d for a, b, c, d in ignore)
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Events
+# --------------------------------------------------------------------------------------------------------------------
+
+
+MAX_AGE = 15  # samples a lost track is kept: runtime.IouTracker's default, used for the reference too
+
+
+class _Recent:
+    """Ids the rules saw within the last max_age samples. An object the rules have not seen for longer is forgotten on
+    both sides: the dataset keeps ids through long occlusions (no camera can tell that a person invisible for 18 s
+    stayed in the zone meanwhile), and the tracker may keep a track whose box the rules skip (too small)."""
+
+    def __init__(self, max_age: int) -> None:
+        self.max_age, self.seen = max_age, {}  # type: dict[str, int]
+
+    def update(self, k: int, ids: Iterable[str]) -> set[str]:
+        for tid in ids:
+            self.seen[tid] = k
+        self.seen = {tid: s for tid, s in self.seen.items() if k - s <= self.max_age}
+        return set(self.seen)
+
+
+def reference_events(clip: Clip, zone: Zone | None, rules: list[dict], *, min_h: float, max_age: int = MAX_AGE
+                     ) -> list[RuleEvent]:
+    """The rules over the dataset's own tracks at the sampled frames (empty frames included); an object unseen for
+    more than max_age samples is forgotten, as the pipeline forgets a lost track."""
+    rs = RuleSet(zone, rules)
+    recent = _Recent(max_age)
+    events: list[RuleEvent] = []
+    for k, f in enumerate(clip.frames):
+        objs = sorted((o for o in clip.gt.get(f, []) if keep_box(o.box, clip.ignore, min_h)), key=lambda o: o.track_id)
+        events.extend(rs.step(f, clip.t(f), objs))
+        rs.forget_except(recent.update(k, (o.track_id for o in objs)))
+    return events
+
+
+def pipeline_events(clip: Clip, detections: dict[int, list[dict[str, Any]]], zone: Zone | None, rules: list[dict], *,
+                    min_h: float, conf: float = 0.25, iou_threshold: float = 0.3, max_age: int = MAX_AGE
+                    ) -> list[RuleEvent]:
+    """What a camera reports: detections (conf) -> IoU tracker -> rules, the rule state of tracks the tracker dropped
+    is forgotten, as `stream.RulesMonitor` does. The tracker sees every box, as on a camera; only the rules skip the
+    boxes the reference leaves out (too small, in an unannotated area), so both sides judge the same objects, and a
+    track the rules have not seen for max_age samples is forgotten like on the reference side."""
+    tracker = IouTracker(iou_threshold=iou_threshold, max_age=max_age)
+    rs = RuleSet(zone, rules)
+    recent = _Recent(max_age)
+    events: list[RuleEvent] = []
+    for k, f in enumerate(clip.frames):
+        tracked = tracker.update([d for d in detections.get(f, []) if float(d["conf"]) >= conf])
+        objs = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"]))  # type: ignore[misc]
+                for d in tracked if keep_box(d["box"], clip.ignore, min_h)]
+        events.extend(rs.step(f, clip.t(f), objs))
+        rs.forget_except(tracker.live_ids() & recent.update(k, (o.track_id for o in objs)))
+    return events
+
+
+def oracle_detections(clip: Clip) -> dict[int, list[dict[str, Any]]]:
+    """The reference boxes as if a perfect detector had found them (ids dropped): what the tracker and rules alone
+    add to the errors."""
+    return {f: [{"cls": o.object_class, "conf": 1.0, "box": list(o.box)} for o in objs] for f, objs in clip.gt.items()}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Matching
+# --------------------------------------------------------------------------------------------------------------------
+
+
+@dataclass
+class Matched:
+    pairs: list[tuple[RuleEvent, RuleEvent]]  # (reference, pipeline)
+    false_alarms: list[RuleEvent]
+    missed: list[RuleEvent]
+
+
+def _compatible(ref: RuleEvent, got: RuleEvent, tol_s: float, radius: float) -> float | None:
+    """The time gap when the pipeline event can stand for the reference event, else None."""
+    if ref.rule_id != got.rule_id:
+        return None
+    dt = abs(ref.t - got.t)
+    if dt > tol_s:
+        return None
+    if ref.detail.get("direction") != got.detail.get("direction"):
+        return None
+    if ref.anchor is not None and got.anchor is not None and math.dist(ref.anchor, got.anchor) > radius:
+        return None
+    return dt
+
+
+def match_events(reference: list[RuleEvent], pipeline: list[RuleEvent], *, tol_s: float = 2.0, radius: float = 0.1
+                 ) -> Matched:
+    """One-to-one and as many pairs as possible: closest in time first, then augmenting paths where a greedy choice
+    left a pair out. Same rule; within tol_s seconds; anchors (where the event happened) within radius of each other
+    when both have one (a count event has none); a line crossing also in the same direction."""
+    adj: list[list[int]] = []
+    cands = []
+    for i, ref in enumerate(reference):
+        row = []
+        for j, got in enumerate(pipeline):
+            dt = _compatible(ref, got, tol_s, radius)
+            if dt is not None:
+                row.append((dt, j))
+                cands.append((dt, i, j))
+        adj.append([j for _, j in sorted(row)])
+    cands.sort()
+    ref_of: dict[int, int] = {}  # pipeline index -> reference index
+    pipe_of: dict[int, int] = {}
+    for _, i, j in cands:
+        if i not in pipe_of and j not in ref_of:
+            pipe_of[i], ref_of[j] = j, i
+
+    def augment(start: int) -> None:
+        """Depth-first search for an augmenting path from an unmatched reference event, with an explicit stack (a
+        long chain of close events must not hit the recursion limit)."""
+        seen: set[int] = set()
+        stack = [(start, iter(adj[start]))]
+        path: list[tuple[int, int]] = []  # (reference, pipeline) edges taken so far
+        while stack:
+            i, it = stack[-1]
+            j = next((j for j in it if j not in seen), None)
+            if j is None:
+                stack.pop()
+                if path:
+                    path.pop()
+                continue
+            seen.add(j)
+            path.append((i, j))
+            if j not in ref_of:
+                for pi, pj in path:  # flip the path: every reference on it takes its next pipeline event
+                    ref_of[pj], pipe_of[pi] = pi, pj
+                return
+            stack.append((ref_of[j], iter(adj[ref_of[j]])))
+
+    for i in range(len(reference)):
+        if i not in pipe_of and adj[i]:
+            augment(i)
+    pairs = [(reference[i], pipeline[j]) for i, j in sorted(pipe_of.items())]
+    return Matched(pairs, [e for j, e in enumerate(pipeline) if j not in ref_of],
+                   [e for i, e in enumerate(reference) if i not in pipe_of])
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Statistics
+# --------------------------------------------------------------------------------------------------------------------
+
+
+def _poisson_cdf(k: int, lam: float) -> float:
+    """P(X <= k) for X ~ Poisson(lam), summed in log space."""
+    if lam <= 0:
+        return 1.0
+    total, log_lam = 0.0, math.log(lam)
+    for i in range(k + 1):
+        total += math.exp(i * log_lam - lam - math.lgamma(i + 1))
+    return min(1.0, total)
+
+
+def _bisect(f, lo: float, hi: float, iters: int = 200) -> float:
+    for _ in range(iters):
+        mid = (lo + hi) / 2
+        if f(mid):
+            hi = mid
+        else:
+            lo = mid
+    return (lo + hi) / 2
+
+
+def poisson_ci(k: int, alpha: float = 0.05) -> tuple[float, float]:
+    """Exact (Garwood) interval for a Poisson count k."""
+    if k < 0:
+        raise ValueError("k must be >= 0")
+    hi_bound = k + 20 * math.sqrt(k + 1) + 20
+    lower = 0.0 if k == 0 else _bisect(lambda lam: 1 - _poisson_cdf(k - 1, lam) >= alpha / 2, 0.0, hi_bound)
+    upper = _bisect(lambda lam: _poisson_cdf(k, lam) <= alpha / 2, 0.0, hi_bound)
+    return lower, upper
+
+
+def wilson_ci(k: int, n: int, z: float = 1.959964) -> tuple[float, float]:
+    if n <= 0:
+        return 0.0, 1.0
+    p = k / n
+    den = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return max(0.0, mid - half), min(1.0, mid + half)
+
+
+@dataclass
+class ClipResult:
+    clip: str
+    camera: str
+    seconds: float
+    reference: int  # reference events
+    pipeline: int  # pipeline events
+    matched: int
+    false_alarms: int
+    missed: int
+
+
+def summarize(results: list[ClipResult], *, n_boot: int = 2000, seed: int = 0) -> dict[str, Any]:
+    """Totals with 95% intervals: false alarms per camera-hour (exact Poisson, and a bootstrap over cameras, which
+    also covers cameras differing from each other) and the share of missed events (Wilson, and the same bootstrap)."""
+    hours = sum(r.seconds for r in results) / 3600
+    ref = sum(r.reference for r in results)
+    fa = sum(r.false_alarms for r in results)
+    miss = sum(r.missed for r in results)
+    out: dict[str, Any] = {
+        "clips": len(results), "cameras": len({r.camera for r in results}), "hours": round(hours, 3),
+        "reference": ref, "pipeline": sum(r.pipeline for r in results), "matched": sum(r.matched for r in results),
+        "false_alarms": fa, "missed": miss,
+    }
+    if hours > 0:
+        lo, hi = poisson_ci(fa)
+        out["fa_per_hour"] = fa / hours
+        out["fa_per_hour_ci_poisson"] = (lo / hours, hi / hours)
+    if ref > 0:
+        out["miss_rate"] = miss / ref
+        out["miss_rate_ci_wilson"] = wilson_ci(miss, ref)
+    pipe = out["pipeline"]
+    if pipe > 0:
+        out["precision"] = out["matched"] / pipe
+    cams: dict[str, list[ClipResult]] = {}
+    for r in results:
+        cams.setdefault(r.camera, []).append(r)
+    groups = list(cams.values())
+    if len(groups) >= 2 and n_boot > 0:
+        rng = random.Random(seed)
+        fa_rates, miss_rates = [], []
+        for _ in range(n_boot):
+            pick = [r for _ in groups for r in rng.choice(groups)]
+            h = sum(r.seconds for r in pick) / 3600
+            if h > 0:
+                fa_rates.append(sum(r.false_alarms for r in pick) / h)
+            n = sum(r.reference for r in pick)
+            if n > 0:
+                miss_rates.append(sum(r.missed for r in pick) / n)
+        if fa_rates and hours > 0:
+            out["fa_per_hour_ci_boot"] = _percentiles(fa_rates)
+        if miss_rates and ref > 0:
+            out["miss_rate_ci_boot"] = _percentiles(miss_rates)
+    return out
+
+
+def _percentiles(xs: list[float], lo: float = 0.025, hi: float = 0.975) -> tuple[float, float]:
+    s = sorted(xs)
+    return s[int(lo * (len(s) - 1))], s[int(math.ceil(hi * (len(s) - 1)))]
+
+
+def clip_result(clip: Clip, matched: Matched, rule_id: str | None = None) -> ClipResult:
+    """Counts of one clip, for all rules or one rule."""
+    def keep(e: RuleEvent) -> bool:
+        return rule_id is None or e.rule_id == rule_id
+    pairs = [p for p in matched.pairs if keep(p[0])]
+    fa = [e for e in matched.false_alarms if keep(e)]
+    miss = [e for e in matched.missed if keep(e)]
+    return ClipResult(clip.name, clip.camera, clip.seconds, len(pairs) + len(miss), len(pairs) + len(fa), len(pairs),
+                      len(fa), len(miss))
+

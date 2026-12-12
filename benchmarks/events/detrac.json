@@ -1,0 +1,19 @@
+{
+  "about": "UA-DETRAC road cameras. Rules and zone fixed before any result was seen; the same for every camera.",
+  "classes": ["vehicle"],
+  "fps": 25,
+  "step": 5,
+  "min_h": 0.02,
+  "conf": 0.25,
+  "tol_s": 2.0,
+  "radius": 0.1,
+  "zone": {"name": "road", "points": [[0.2, 0.45], [0.8, 0.45], [0.95, 0.95], [0.05, 0.95]]},
+  "rules": [
+    {"id": "line", "type": "line_cross", "name": "vehicle crosses the line", "object_class": "vehicle",
+     "line": [[0.0, 0.65], [1.0, 0.65]], "direction": "both"},
+    {"id": "enter", "type": "zone_entry", "name": "vehicle enters the zone", "object_class": "vehicle"},
+    {"id": "dwell", "type": "dwell", "name": "vehicle in the zone 20 s", "object_class": "vehicle", "min_seconds": 20},
+    {"id": "jam", "type": "count", "name": "10 or more vehicles in the zone", "object_class": "vehicle",
+     "min_count": 10, "area": "zone", "confirm_s": 3}
+  ]
+}

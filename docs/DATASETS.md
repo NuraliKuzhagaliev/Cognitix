@@ -11,6 +11,14 @@ appear in public demos or the README results.
 | Safe and Unsafe Behaviours (O. Onal, E. Dandil), 10 forklift clips | CC BY 4.0 | `scripts/fetch_demo_data.ps1` | real-clip project, results in README |
 | Ultralytics Construction-PPE (1000 images, 12 classes; part of the images are generated, per its README) | CC BY 4.0 (LICENSE.txt in the archive checked) | `data/external/construction-ppe/`, official GitHub release asset, 648 MB | evaluation of the free detector on person / helmet / vest / forklift; real run of photo import → GPU training → package (mAP50 0.77 on its val split); far-camera 4K frames glued from its photos for the tiling measurement (`scripts/eval_tiling.py`) |
 
+## Event benchmark (downloaded 2026-12-11/12, in `data/external/benchmark/`, not in git)
+Used by `scripts/bench_events.py` (see `docs/BENCHMARK_EVENTS.md`); licences in `docs/THIRD_PARTY_LICENSES.md`.
+| Dataset | Files | Size | Used for |
+|---|---|---|---|
+| UA-DETRAC | `DETRAC-{Train,Test}-Annotations-XML.zip` (official site), `DETRAC-Images.zip` (official Google Drive link, downloaded by the user: the link's quota blocked automated downloads) | 25 MB + 9.85 GB | real road cameras, internal evaluation only; the benchmark models trained on it are not shipped |
+| NVIDIA PhysicalAI-SmartSpaces MTMC_Tracking_2026 | scenes Warehouse_000 (4 cameras), 006, 017, 018, 019, 020: videos, `ground_truth.json`, calibration, map | 8.21 GB | synthetic warehouse; train on 017/018/019, test on the 000/006/020 building |
+| MOT17 | `MOT17.zip`, `MOT17Labels.zip` | 5.86 GB | not used yet: only 72 s of static-camera video |
+
 ## Shortlist (checked 2026-12-06, not downloaded yet)
 | Purpose (roadmap) | Dataset | Official page | Licence | Login | Notes |
 |---|---|---|---|---|---|

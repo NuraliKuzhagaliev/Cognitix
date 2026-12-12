@@ -1,0 +1,21 @@
+{
+  "about": "NVIDIA PhysicalAI-SmartSpaces warehouse (synthetic). Rules and zone fixed before any result was seen; the same for every camera.",
+  "classes": ["person", "forklift", "pallet_truck"],
+  "fps": 30,
+  "step": 6,
+  "min_h": 0.02,
+  "conf": 0.25,
+  "tol_s": 2.0,
+  "radius": 0.1,
+  "zone": {"name": "floor", "points": [[0.2, 0.45], [0.8, 0.45], [0.95, 0.95], [0.05, 0.95]]},
+  "rules": [
+    {"id": "enter", "type": "zone_entry", "name": "person enters the zone", "object_class": "person"},
+    {"id": "dwell", "type": "dwell", "name": "person in the zone 20 s", "object_class": "person", "min_seconds": 20},
+    {"id": "line", "type": "line_cross", "name": "forklift crosses the line", "object_class": "forklift",
+     "line": [[0.0, 0.65], [1.0, 0.65]], "direction": "both"},
+    {"id": "near", "type": "proximity", "name": "person next to a forklift", "object_class": "person",
+     "other_class": "forklift", "max_distance": 0.05, "confirm_s": 0.5, "cooldown_s": 10},
+    {"id": "crowd", "type": "count", "name": "3 or more people in view", "object_class": "person", "min_count": 3,
+     "area": "frame", "confirm_s": 3}
+  ]
+}
