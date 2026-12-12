@@ -141,9 +141,9 @@ def test_run_streams_on_two_cameras_reports_stats_and_stops(tmp_path: Path) -> N
     result = run_streams(pkg, [SourceSpec("a", str(video)), SourceSpec("b", str(video))], loop_files=True,
                          max_fps=20, stats_every_s=0.5, on_stats=stats.append, duration_s=2.5, stop=stop)
     assert [c["camera"] for c in result["cameras"]] == ["a", "b"]
-    assert all(20 <= c["samples"] <= 60 and c["errors"] == 0 for c in result["cameras"]), result  # capped at 20 FPS
+    assert all(8 <= c["samples"] <= 15 and c["errors"] == 0 for c in result["cameras"]), result  # the package: 5/s
     assert len(stats) >= 3 and all(len(s["cameras"]) == 2 for s in stats)
-    assert stats[-1]["cameras"][0]["fps"] > 5 and (stats[-1]["rss_mb"] is None or stats[-1]["rss_mb"] > 10)
+    assert stats[-1]["cameras"][0]["fps"] >= 2 and stats[-1]["cameras"][0]["target_fps"] == 5.0 and (stats[-1]["rss_mb"] is None or stats[-1]["rss_mb"] > 10)
     with pytest.raises(ValueError, match="unique"):
         run_streams(pkg, [SourceSpec("a", str(video)), SourceSpec("a", str(video))])
 
@@ -157,7 +157,7 @@ def test_packaged_runner_stream_mode(tmp_path: Path) -> None:
          "--stats-every", "0.2"],
         cwd=pkg, capture_output=True, text=True, timeout=120)
     assert proc.returncode == 0, proc.stderr
-    assert "dock: 8 frames processed, 0 event(s)" in proc.stdout  # a file ends; the constant box never moves
+    assert "dock: 4 frames processed, 0 event(s)" in proc.stdout  # 8 frames at 10 FPS, sampled 5/s; the box never moves
     assert events.read_text(encoding="utf-8") == ""
     bad = subprocess.run([sys.executable, "run.py", "--stream", "dock="], cwd=pkg, capture_output=True, text=True,
                          timeout=60)

@@ -177,3 +177,84 @@ def test_shards_started_together_share_one_cache_folder(tmp_path: Path) -> None:
                               cwd=str(ROOT / "backend"), stderr=subprocess.PIPE, text=True) for _ in range(8)]
     errors = [p.communicate(timeout=120)[1] for p in procs]
     assert all(p.returncode == 0 for p in procs), errors
+
+
+# --------------------------------------------------------------------------- one sampling rate
+
+
+def _pkg(tmp_path: Path, **kw: object) -> Path:
+    model = make_constant_onnx(tmp_path / "m.onnx", 64, 1, (32, 32, 16, 16))
+    zipped = build_package(tmp_path / "pkg.zip", version="v1", onnx_path=model, classes=["forklift"], imgsz=64,
+                           zone=WHOLE, rule=None, rules=[DWELL], dataset_version="ds-1", train_meta={}, **kw)
+    with zipfile.ZipFile(zipped["path"]) as zf:
+        zf.extractall(tmp_path / "pkg")
+    return tmp_path / "pkg"
+
+
+def test_a_detection_package_carries_its_sampling_rate(tmp_path: Path) -> None:
+    from cognitix.ml.package import DETECTION_PER_SECOND
+    from cognitix.ml.stream import load_package
+
+    pkg = _pkg(tmp_path)
+    assert json.loads((pkg / "rules.json").read_text(encoding="utf-8"))["inference"]["per_second"] == 5.0
+    assert load_package(pkg).per_second == DETECTION_PER_SECOND == 5.0
+    rules = json.loads((pkg / "rules.json").read_text(encoding="utf-8"))
+    del rules["inference"]["per_second"]  # a package built before the rate was stored runs as fast as it can
+    (pkg / "rules.json").write_text(json.dumps(rules), encoding="utf-8")
+    assert load_package(pkg).per_second is None
+    with pytest.raises(ValueError, match="per_second"):
+        (tmp_path / "bad").mkdir()
+        _pkg(tmp_path / "bad", per_second=0)
+
+
+def test_the_offline_run_and_a_camera_take_the_same_frames(tmp_path: Path) -> None:
+    video = write_video(tmp_path / "in.mp4", frames=12, size=(64, 64), fps=10.0)
+    model = make_constant_onnx(tmp_path / "m.onnx", 64, 1, (32, 32, 16, 16))
+    run = run_video(model, ["forklift"], video, zone=WHOLE, rules=[DWELL], imgsz=64, per_second=5.0)
+    assert run["frames"] == 12 and run["samples"] == 6 and run["per_second"] == 5.0
+    src = FrameSource(SourceSpec("f", str(video)), loop=True, per_second=5.0)
+    seen = []
+    for _ in range(8):
+        assert src.read() is not None
+        seen.append((round(src.last_t, 3), src.gap))
+    src.stop()
+    assert seen == [(0.0, False), (0.2, False), (0.4, False), (0.6, False), (0.8, False), (1.0, False),
+                    (1.2, True), (1.4, False)]
+    assert src.frames_in == 15, "every frame is decoded (event clips need them), every second one is processed"
+
+
+def test_a_package_on_a_file_camera_matches_its_offline_run(tmp_path: Path) -> None:
+    from cognitix.ml.runtime import run_package_dir
+
+    pkg = _pkg(tmp_path)
+    video = write_video(tmp_path / "in.mp4", frames=30, size=(64, 64), fps=10.0)
+    got: list[dict] = []
+    run_streams(pkg, [SourceSpec("cam", str(video))], on_event=got.append, stats_every_s=60, duration_s=30)
+    offline = run_package_dir(pkg, video)
+    assert offline["samples"] == 15
+    assert [(e["type"], e["t"]) for e in got] == [(e["type"], e["t"]) for e in offline["events"]] == [("dwell", 1.0)]
+
+
+def test_a_camera_below_its_rate_is_reported_slow(tmp_path: Path) -> None:
+    import time as _time
+
+    from cognitix.ml import stream
+
+    pkg = stream.Package("detection", ["forklift"], 5.0, lambda: None, None)  # type: ignore[arg-type,return-value]
+    cam = stream._Camera(SourceSpec("c", "rtsp://127.0.0.1:9/x"), pkg, max_fps=None, loop=False, emit=lambda e: None,
+                         started=_time.monotonic(), source_options={})  # a live camera, never started
+    cam.source.status = "live"
+    cam._window_samples = 2  # 2 samples in a second against a target of 5
+    snap = cam.snapshot(1.0)
+    assert snap["target_fps"] == 5.0 and snap["slow"] is True and snap["slow_s"] == 1.0
+    cam._window_samples = 5
+    assert cam.snapshot(1.0)["slow"] is False and cam.slow_s == 1.0
+    cam.source.reconnects += 1  # an interval with a reconnect is down time, not slowness
+    cam._window_samples = 1
+    assert cam.snapshot(1.0)["slow"] is False and cam.slow_s == 1.0
+
+    video = write_video(tmp_path / "in.mp4", frames=4, size=(64, 64), fps=10.0)
+    on_file = stream._Camera(SourceSpec("f", str(video)), pkg, max_fps=None, loop=False, emit=lambda e: None,
+                             started=_time.monotonic(), source_options={})
+    on_file.source.status = "live"
+    assert on_file.snapshot(1.0)["slow"] is False, "a file is timed by its frames: its pace changes no event"

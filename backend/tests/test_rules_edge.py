@@ -50,7 +50,8 @@ def test_packaged_runner_fires_every_rule_on_a_video(tmp_path: Path) -> None:
     evs = json.loads((tmp_path / "ev.json").read_text(encoding="utf-8"))["events"]
     first = {e["rule_id"]: e for e in reversed(evs)}
     assert set(first) == {"stay", "many", "ppe"}  # the forklift stands still: it never crosses the gate line
-    assert first["many"]["frame"] == 0 and first["ppe"]["frame"] == 5 and first["stay"]["frame"] == 10
+    # 5 samples a second on a 10-FPS video: frames 0, 2, 4, ... (the 0.5 s of "ppe" is reached on frame 6)
+    assert first["many"]["frame"] == 0 and first["ppe"]["frame"] == 6 and first["stay"]["frame"] == 10
     assert first["stay"]["detail"]["seconds"] == 1.0 and "stay dwell" in proc.stdout
 
 

@@ -6,6 +6,7 @@ import csv
 import json
 import math
 import time
+import zipfile
 from pathlib import Path
 
 from . import config, dataset_health, db, events, gate, jobs, service, tiling, train_plan
@@ -504,9 +505,12 @@ def _job_package(pid: str, params: dict, ctx: jobs.JobContext) -> dict:
                         "latency": run["latency"]}
         else:
             ctx.progress(4, 5, "Running the package: detector → tracker → rules")
+            rate = json.loads(zipfile.ZipFile(pkg["path"]).read("rules.json"))["inference"]["per_second"]
             run = runtime.run_video(run_onnx, classes, src, zone=project["zone"], rules=project["rules"],
-                                    imgsz=imgsz, max_frames=None, tiling=tiles)
-            edge_run = {"events": run["events"], "frames": run["frames"], "latency": run["latency"]}
+                                    imgsz=imgsz, max_frames=None, tiling=tiles,
+                                    per_second=rate)  # the frames the package takes on a camera
+            edge_run = {"events": run["events"], "frames": run["frames"], "samples": run.get("samples"),
+                        "per_second": rate, "latency": run["latency"]}
     finally:
         if int8:
             Path(int8["path"]).unlink(missing_ok=True)  # inside the zip now, or the package failed

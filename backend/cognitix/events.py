@@ -195,7 +195,8 @@ def detect_events(tracks: Iterable[Track], zone: Zone, rule: EventRule) -> list[
 #
 # Every rule sees, frame by frame, all tracked objects of that frame (track id, class, normalised box) and returns
 # events. The new kinds wait in seconds, not frames, so they behave the same on the server (tracks sampled at
-# ~6 FPS) and on a camera (any --max-fps); zone_entry keeps its original frame counts. Kinds:
+# ~6 FPS) and on a camera (any --max-fps); zone_entry keeps its original frame counts, which are counts of processed
+# samples: at a detection package's 5 samples a second "2 frames" are 0.4 s on any video. Kinds:
 #   zone_entry  an object of a class moves from outside the zone to inside (the original rule, above)
 #   dwell       an object stays inside the zone for at least min_seconds (once per visit)
 #   line_cross  an object's anchor crosses a drawn line; direction both / forward / backward

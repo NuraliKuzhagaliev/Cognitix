@@ -62,6 +62,9 @@ SEG_POSTPROCESSING = {
     "video": "rules.json per_second samples per second; a class is present once its area reaches min_area for "
              "confirm samples in a row, cleared after confirm samples below it",
 }
+# Samples a second a detection package runs at, on a camera and on a file alike: the rate the event benchmark measures
+# the tracker and rules at (docs/BENCHMARK_EVENTS.md). Rules that depend on fast motion need more (stage В measures it).
+DETECTION_PER_SECOND = 5.0
 SEG_INFERENCE = {"per_second": 2.0, "min_area": 0.01, "confirm": 3, "min_part": 0.0005}
 
 RUN_PY = '''"""CPU runner of the package: on live cameras, on a video file, or on a folder of images.
@@ -617,6 +620,7 @@ def build_package(
     region: list[float] | None = None,
     rules: list[dict[str, Any]] | None = None,
     int8: dict[str, Any] | None = None,
+    per_second: float = DETECTION_PER_SECOND,
 ) -> dict[str, Any]:
     """Write the deploy zip and return {"path", "size_bytes", "sha256", "files"}.
     `tiling` (the model was trained on tiles) makes the package run tiled inference too. task="classification":
@@ -675,7 +679,9 @@ def build_package(
         manifest.update(task="segmentation", preprocessing=SEG_PREPROCESSING, postprocessing=SEG_POSTPROCESSING)
         rules_json = {"task": "segmentation", "zone": zone or None, "inference": dict(SEG_INFERENCE)}
     else:
-        inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45}
+        if not 0 < per_second <= 60:
+            raise ValueError("per_second must be in (0, 60]")
+        inference: dict[str, Any] = {"conf": 0.25, "iou": 0.45, "per_second": float(per_second)}
         if tiling:
             inference["tiling"] = {"tile": int(tiling["tile"]), "overlap": float(tiling["overlap"])}
         first = next(({k: v for k, v in r.items() if k not in ("id", "type", "name")} for r in rules or []

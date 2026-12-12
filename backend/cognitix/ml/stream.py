@@ -31,7 +31,7 @@ import numpy as np
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .feedback import Feedback, FeedbackConfig
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, MotionTracker, Segmenter, StateSmoother,
-                      cpu_name, device_label, package_model, rules_of, zone_from_dict)
+                      cpu_name, device_label, package_model, rules_of, sample_step, zone_from_dict)
 
 try:  # inside the repo: cognitix.ml.stream -> cognitix.events
     from ..events import Obj, RuleSet, parse_rules
@@ -52,6 +52,7 @@ STOP_GRACE_S = 3.0  # how long a stop waits for the camera threads; a reader stu
 STALL_S = 5.0  # a live frame arriving this long after the previous one (and STALL_FACTOR times its usual pace)
 STALL_FACTOR = 4.0  # starts a new stretch of time (see `gap`); a slow but steady camera is not stalled
 STALL_PACE = 9  # recent frame intervals the usual pace is the median of
+MIN_RATE_SHARE = 0.8  # a camera processing below this share of its target rate is reported as slow
 
 
 @dataclass(frozen=True)
@@ -123,12 +124,15 @@ class FrameSource:
     def __init__(self, spec: SourceSpec, *, live: bool | None = None, loop: bool = False,
                  open_timeout_s: float = 5.0, read_timeout_s: float = 10.0, reconnect_max_s: float = 60.0,
                  decode_threads: int = DECODE_THREADS,
-                 on_frame: Callable[[np.ndarray], None] | None = None) -> None:
+                 on_frame: Callable[[np.ndarray], None] | None = None, per_second: float | None = None) -> None:
         self.spec = spec
         self.on_frame = on_frame  # sees every incoming frame on the reader thread (event clips); must be quick
         self.decode_threads = decode_threads
         self.live = is_live(spec.source) if live is None else live
         self.loop = loop
+        self.per_second = per_second  # a file: samples a second of video it takes, as the offline run does
+        self._step = 1
+        self._pass_idx = 0  # frames read in the current pass over the file
         self.open_timeout_s, self.read_timeout_s, self.reconnect_max_s = open_timeout_s, read_timeout_s, reconnect_max_s
         self.status = "starting"  # starting | live | reconnecting | ended
         self.frames_in = 0
@@ -218,27 +222,38 @@ class FrameSource:
     def _read_file(self) -> np.ndarray | None:
         if self.status == "ended":
             return None
-        if self._cap is None:
-            self._cap = self._open()
+        while not self._stop.is_set():
             if self._cap is None:
+                self._cap = self._open()
+                if self._cap is None:
+                    self.status = "ended"
+                    return None
+                self.status = "live"
+                self._step = sample_step(self.fps, self.per_second)
+                self._pass_idx = 0
+            ok, frame = self._cap.read()
+            if not ok or frame is None:
+                self._release()
+                if self.loop and self.frames_in and self._pass_idx:
+                    self._pending_gap = True
+                    continue
+                if self.loop and self.frames_in:  # opened again but gave nothing: do not reopen it forever
+                    self.last_error = f"{self.spec.shown}: no frames when read again"
                 self.status = "ended"
                 return None
-            self.status = "live"
-        ok, frame = self._cap.read()
-        if not ok or frame is None:
-            self._release()
-            if self.loop and self.frames_in:
-                self._pending_gap = True
-                return self._read_file()
-            self.status = "ended"
-            return None
-        self.frames_in += 1
-        self.last_frame_at = time.monotonic()
-        self.last_t = self._file_idx / (self.fps or 25.0)
-        self.gap, self._pending_gap = self._pending_gap, False
-        self._file_idx += 1
-        self._hook(frame)
-        return frame
+            self.frames_in += 1
+            self._hook(frame)  # event clips see every frame, not only the sampled ones
+            take = self._pass_idx % self._step == 0
+            self._pass_idx += 1
+            self._file_idx += 1
+            if take:
+                self.last_frame_at = time.monotonic()
+                self.last_t = (self._file_idx - 1) / (self.fps or 25.0)
+                self.gap, self._pending_gap = self._pending_gap, False
+                return frame
+        self._release()
+        self.status = "ended"
+        return None
 
     def _hook(self, frame: np.ndarray) -> None:
         if self.on_frame is not None:
@@ -453,7 +468,8 @@ def load_package(package_dir: str | Path) -> Package:
     det = Detector(model_path, classes, imgsz=imgsz, conf=float(infer.get("conf", 0.25)),
                    iou=float(infer.get("iou", 0.45)), tiling=infer.get("tiling"))
     lines = {r["id"]: r["line"] for r in parsed if r["type"] == "line_cross"}
-    return Package("detection", classes, None, lambda: RulesMonitor(det, zone, rule_list), zone_pts,
+    rate = float(infer["per_second"]) if infer.get("per_second") else None  # older packages: as fast as it goes
+    return Package("detection", classes, rate, lambda: RulesMonitor(det, zone, rule_list), zone_pts,
                    lines or None, version=version)
 
 
@@ -496,11 +512,13 @@ class _Camera:
         self.package = package
         self.alerter = alerter
         self.recorder = ClipRecorder(spec.name, clips.cfg, clips) if alerter and clips else None
-        self.source = FrameSource(spec, loop=loop, on_frame=self.recorder.offer if self.recorder else None,
-                                  **source_options)
-        self.monitor = package.new_monitor()
         rates = [r for r in (max_fps, package.per_second) if r]
         self.interval = 1.0 / min(rates) if rates else 0.0
+        self.source = FrameSource(spec, loop=loop, on_frame=self.recorder.offer if self.recorder else None,
+                                  per_second=min(rates) if rates else None, **source_options)
+        self.monitor = package.new_monitor()
+        self.slow_s = 0.0  # stats intervals spent below MIN_RATE_SHARE of the target rate
+        self._reconnects_seen = 0
         self.emit, self.started = emit, started
         self.samples = 0
         self.events = 0
@@ -548,6 +566,8 @@ class _Camera:
                 wait = next_at - time.monotonic()
                 if wait > 0 and self._stop.wait(wait):
                     break
+                # On schedule, not "interval after the last read": decoding a file's skipped frames would add up.
+                next_at = max(next_at, time.monotonic()) + self.interval
             frame = self.source.read(timeout=1.0)
             if self.recorder is not None:
                 self.recorder.poll()  # finishes clips of a stream that stalled
@@ -556,7 +576,6 @@ class _Camera:
                     break
                 continue
             frame_at = self.source.last_frame_at
-            next_at = time.monotonic() + self.interval
             # Time of the frame, not of its processing: a file's position in the video, a live frame's arrival.
             t = self.source.last_t if not self.source.live else frame_at - self.started
             if self.source.gap and self.samples:
@@ -621,8 +640,19 @@ class _Camera:
         mean = sum(lat) / len(lat) if lat else 0.0
         p95 = lat[min(len(lat) - 1, int(round(0.95 * (len(lat) - 1))))] if lat else 0.0
         src = self.source
+        fps = n / seconds if seconds > 0 else 0.0
+        target = 1.0 / self.interval if self.interval else None
+        # Rules were measured at the target rate; below it (slow CPU, too many cameras, a camera sending fewer frames)
+        # they miss and misfire more. A file is timed by its own frames, so its pace changes nothing; an interval
+        # with a reconnect is down time, not slowness.
+        reconnected = src.reconnects != self._reconnects_seen
+        self._reconnects_seen = src.reconnects
+        slow = bool(target and src.live and not reconnected and src.status == "live" and fps < MIN_RATE_SHARE * target)
+        if slow:
+            self.slow_s += seconds
         return {"camera": self.spec.name, "source": self.spec.shown, "status": src.status,
-                "fps": round(n / seconds, 2) if seconds > 0 else 0.0, "mean_ms": round(mean, 2), "p95_ms": round(p95, 2),
+                "fps": round(fps, 2), "target_fps": target, "slow": slow, "slow_s": round(self.slow_s, 1),
+                "mean_ms": round(mean, 2), "p95_ms": round(p95, 2),
                 "samples": self.samples, "frames_in": src.frames_in, "dropped": src.dropped,
                 "reconnects": src.reconnects, "events": self.events, "errors": self.errors,
                 "detected": self.detected, "unsure": self.unsure, "last_error": src.last_error}

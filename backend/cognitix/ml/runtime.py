@@ -1052,6 +1052,14 @@ def _latency_summary(samples_ms: list[float]) -> dict[str, float]:
     return {"mean_ms": round(mean, 2), "p95_ms": round(p95, 2), "fps": round(1000.0 / mean, 2) if mean else 0.0}
 
 
+def sample_step(fps: float, per_second: float | None) -> int:
+    """Every how many frames of a `fps` video a package sampling `per_second` times a second takes one: the same
+    on a camera fed from a file (stream.FrameSource) and in the offline run, so both see the same frames."""
+    if not per_second:
+        return 1
+    return max(1, int(round((fps or 25.0) / per_second)))
+
+
 def _open_video(video_path: str | Path) -> cv2.VideoCapture:
     cap = cv2.VideoCapture(str(video_path))
     if not cap.isOpened():
@@ -1072,9 +1080,11 @@ def run_video(
     iou: float = 0.45,
     max_frames: int | None = None,
     tiling: dict[str, Any] | None = None,
+    per_second: float | None = None,
 ) -> dict[str, Any]:
     """Run detector -> tracker -> the project's rules over a video file, offline on CPU. `rule` is the one
-    zone-entry rule of older callers; `rules` the list."""
+    zone-entry rule of older callers; `rules` the list. `per_second`: samples a second, taken as a camera fed this
+    file takes them (`sample_step`); None: every frame (packages built before the rate was stored)."""
     detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
     tracker = MotionTracker()
     rule_list = rules if rules is not None else rules_of({"rule": rule})
@@ -1085,11 +1095,19 @@ def run_video(
     latencies: list[float] = []
     track_ids: set[str] = set()
     frame_idx = 0
+    step = sample_step(fps, per_second)
+    samples = 0
     try:
         while max_frames is None or frame_idx < max_frames:
+            if frame_idx % step:
+                if not cap.grab():
+                    break
+                frame_idx += 1
+                continue
             ok, frame = cap.read()
             if not ok:
                 break
+            samples += 1
             start = time.perf_counter()
             tracked = tracker.update(detector.detect(frame))
             latencies.append((time.perf_counter() - start) * 1000.0)
@@ -1105,6 +1123,8 @@ def run_video(
     return {
         "events": events,
         "frames": frame_idx,
+        "samples": samples,
+        "per_second": per_second,
         "video_fps": round(float(fps), 3),
         "tracks": len(track_ids),
         "latency": {**_latency_summary(latencies), "provider": device_label(), "cpu_name": cpu_name()},
@@ -1190,6 +1210,7 @@ def run_package_dir(
         iou=float(infer.get("iou", 0.45)),
         max_frames=max_frames,
         tiling=tiling,
+        per_second=float(infer["per_second"]) if infer.get("per_second") else None,  # older packages: every frame
     )
 
 
