@@ -386,13 +386,17 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int) -> dict[str, Any]:
+def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int, device: str = "cpu") -> dict[str, Any]:
     """What the cached boxes depend on. The model is identified by its bytes, not its path: a new ONNX written over
-    the old one must not reuse the old boxes."""
+    the old one must not reuse the old boxes. The device is part of the key when it is not the CPU (folders made
+    before it was recorded are CPU folders): a GPU's float rounding can move a box across the confidence threshold,
+    so boxes of two devices are never mixed in one folder."""
     kind = config_kind(set_name)
     meta = {"version": CACHE_VERSION, "set": set_name, "model": str(model), "model_sha256": file_sha256(model),
             "classes": classes, "imgsz": imgsz, "conf": DETECT_CONF, "iou": DETECT_IOU,
             "step": load_config(kind)["step"], "tiling": None}
+    if device != "cpu":
+        meta["device"] = device
     meta["key"] = hashlib.sha256(json.dumps({k: v for k, v in meta.items() if k != "model"},
                                             sort_keys=True).encode()).hexdigest()[:16]
     return meta
@@ -413,7 +417,7 @@ def claim_cache(out: Path, meta: dict[str, Any]) -> None:
         pass
     old = _read_meta(path)
     if old.get("key") != meta["key"]:
-        changed = sorted(k for k in meta if k not in ("key", "model") and old.get(k) != meta[k])
+        changed = sorted(k for k in set(meta) | set(old) if k not in ("key", "model") and old.get(k) != meta.get(k))
         raise SystemExit(f"{out} holds boxes of another model or settings ({', '.join(changed) or 'no key'}); "
                          f"use a new --out folder")
 
@@ -431,11 +435,13 @@ def _read_meta(path: Path) -> dict[str, Any]:
     raise SystemExit(f"cannot read {path}")
 
 
-def detect(set_name: str, model: Path, classes: list[str], imgsz: int, out: Path, shard: tuple[int, int] = (0, 1)
-           ) -> None:
+def detect(set_name: str, model: Path, classes: list[str], imgsz: int, out: Path, shard: tuple[int, int] = (0, 1),
+           device: str = "cpu") -> None:
+    from cognitix.ml import runtime
     from cognitix.ml.runtime import Detector
 
-    claim_cache(out, cache_meta(set_name, model, classes, imgsz))
+    runtime.set_device(device)
+    claim_cache(out, cache_meta(set_name, model, classes, imgsz, device))
     det = Detector(model, classes, imgsz=imgsz, conf=DETECT_CONF, iou=DETECT_IOU)
     i, n = shard
     clips = test_clips(set_name)[i::n]  # several processes can split the clips between them
@@ -752,6 +758,7 @@ def main() -> None:
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--shard", default="0/1", help="i/n: this process takes every n-th clip starting at i")
+    p.add_argument("--device", default="cpu", help="cpu | cuda | tensorrt | openvino[:GPU] (the package's devices)")
     p = sub.add_parser("evaluate")
     p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--dets", type=Path, help="detections from `detect`; without it the dataset boxes (oracle)")
@@ -789,7 +796,7 @@ def main() -> None:
         i, n = (int(v) for v in a.shard.split("/"))
         if not 0 <= i < n:
             raise SystemExit("--shard must be i/n with 0 <= i < n")
-        detect(a.set, a.model, classes, a.imgsz, a.out, (i, n))
+        detect(a.set, a.model, classes, a.imgsz, a.out, (i, n), a.device)
     elif a.cmd == "evaluate":
         report = evaluate(a.set, a.dets, conf=a.conf, step=a.step, tracker=a.tracker)
         a.out.parent.mkdir(parents=True, exist_ok=True)

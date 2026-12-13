@@ -3,6 +3,9 @@
 # NVIDIA GPU (training ~25x faster; the server picks the GPU automatically): after this file, replace torch with the
 # official CUDA build (verified: RTX 4060 Laptop, driver CUDA 13.5):
 #   pip install --index-url https://download.pytorch.org/whl/cu132 torch==2.15.0+cu132 torchvision==0.29.1+cu132
+# and the GPU build of ONNX Runtime (models, benchmark `--device cuda`; it also runs on the CPU, and the two builds
+# cannot be installed together):
+#   pip uninstall -y onnxruntime && pip install "onnxruntime-gpu[cuda,cudnn]==1.32.0"
 #
 # Runtime (also shipped in the edge package requirements):
 numpy==2.5.5

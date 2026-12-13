@@ -309,10 +309,13 @@ python scripts/bench_events.py evaluate --set detrac-A --dets data/bench/dets/de
 python scripts/bench_events.py evaluate --set detrac-A --out data/bench/reports/detrac-A-oracle.json   # oracle
 python scripts/bench_events.py summary data/bench/reports/*.json
 python scripts/bench_events.py causes --set warehouse --dets data/bench/dets/warehouse --package --out data/bench/reports/warehouse-causes.json
-python scripts/bench_events.py detect --set meva --model data/bench/models/yolo11n-coco.onnx --out data/bench/dets/meva-yolo11n-coco
+python scripts/bench_events.py detect --set meva --model data/bench/models/yolo11n-coco.onnx --out data/bench/dets/meva-yolo11n-coco   # --device cuda: the GPU
 python scripts/bench_meva.py sample --dets data/bench/dets/meva-yolo11n-coco   # counts + review pictures
 python scripts/bench_meva.py report --dets data/bench/dets/meva-yolo11n-coco   # with benchmarks/meva_review.json
 ```
 Times on the laptop: training 50–90 min per model on an RTX 4060 Laptop GPU. Detection is 28–38 ms per frame on the
-CPU (one process; several processes in parallel were ten times slower per frame). Evaluation takes about a minute
+CPU (one process; several processes in parallel were ten times slower per frame). `detect --device cuda` runs the
+model on the GPU (needs `onnxruntime-gpu`, see `backend/requirements-ml.txt`): on MEVA's 1080p video 13–15 ms per
+frame against about 170 ms on the CPU (two processes), and the same 70 events (motion) and 62 (IoU) on all 48 clips;
+0.36% of the boxes differ, almost all below a confidence of 0.30. A cache folder belongs to one device. Evaluation takes about a minute
 per set.

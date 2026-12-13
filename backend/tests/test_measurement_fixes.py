@@ -51,6 +51,21 @@ def test_a_cache_folder_belongs_to_one_model(tmp_path: Path) -> None:
                                                               ["car"], 960))
 
 
+def test_boxes_of_two_devices_are_never_mixed_and_cpu_keys_did_not_change(tmp_path: Path) -> None:
+    model = _model(tmp_path / "m.onnx", b"model one")
+    cpu = bench_events.cache_meta("detrac-A", model, ["car"], 640)
+    assert "device" not in cpu  # folders made before the device was recorded keep their key and stay usable
+    assert bench_events.cache_meta("detrac-A", model, ["car"], 640, "cpu")["key"] == cpu["key"]
+    out = tmp_path / "dets"
+    bench_events.claim_cache(out, cpu)
+    with pytest.raises(SystemExit, match="device"):
+        bench_events.claim_cache(out, bench_events.cache_meta("detrac-A", model, ["car"], 640, "cuda"))
+    gpu = tmp_path / "dets-cuda"
+    bench_events.claim_cache(gpu, bench_events.cache_meta("detrac-A", model, ["car"], 640, "cuda"))
+    with pytest.raises(SystemExit, match="device"):
+        bench_events.claim_cache(gpu, cpu)
+
+
 def test_boxes_of_an_unknown_model_are_not_reused(tmp_path: Path) -> None:
     out = tmp_path / "old"
     out.mkdir()
