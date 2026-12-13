@@ -350,6 +350,11 @@ Since 2026-12-13 the cause matrix splits every false alarm and miss by cause (de
 and runs the app-built package itself on the warehouse videos: it gives the same counts as the benchmark (651
 false alarms against 652). On fold A, 173 of the model's 256 false alarms are box jitter on correctly
 tracked objects (at the line and the zone edge), not detector errors.
+"Person next to a forklift" now alarms once per situation: a new person or vehicle id at the spot of a recent
+alarm joins it, and the situation reminds once per cooldown. With perfect boxes this cut the rule's false alarms on
+the closed test from 789 to 219. Misses counted per reminder rose from 144 to 258 (the reference itself has fewer
+events under the new rule, 2538 to 1194); misses with no alarm of the rule close by went from 13 to 14. The radius was
+chosen on the validation building. An option alarms only while the vehicle moves; its threshold is not tuned yet.
 
 The first run used the IoU tracker. What it showed led to a motion-predicting tracker, now the default on cameras.
 Both are listed:

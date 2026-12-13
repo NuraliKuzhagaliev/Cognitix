@@ -604,3 +604,23 @@ def cause_counts(entries: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]
     for x in entries:
         out[x["kind"]][x["cause"]] += 1
     return out
+
+
+def uncovered(matched: Matched, rules: list[dict], *, tol_s: float, radius: float) -> dict[str, int]:
+    """Errors of whole situations, not of reminders: a miss with no event of its rule on the pipeline side within the
+    rule's cooldown (at least tol_s) and radius, and a false alarm with no reference event so close. A rule that
+    repeats while a situation lasts (once per pair per cooldown) is counted per reminder above; a reminder a few
+    seconds off is a false alarm and a miss there, while here the situation was reported."""
+    from .events import parse_rule
+
+    window = {r["id"]: max(tol_s, float(parse_rule(r).get("cooldown_s") or 0.0)) for r in rules}  # with defaults
+    ref = [r for r, _ in matched.pairs] + matched.missed
+    got = [g for _, g in matched.pairs] + matched.false_alarms
+
+    def near(e: RuleEvent, side: list[RuleEvent]) -> bool:
+        w = window.get(e.rule_id, tol_s)
+        return any(o.rule_id == e.rule_id and abs(o.t - e.t) <= w and (
+            e.anchor is None or o.anchor is None or math.dist(e.anchor, o.anchor) <= radius) for o in side)
+
+    return {"missed_uncovered": sum(not near(e, got) for e in matched.missed),
+            "false_alarms_uncovered": sum(not near(e, ref) for e in matched.false_alarms)}

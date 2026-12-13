@@ -6,6 +6,10 @@ import { useWs } from "./context";
 import { useP, type PartKey } from "../i18n.parts";
 import { FrameCanvas, type LinePts } from "./FrameCanvas";
 
+/** "Only while it moves": 0.02 of the frame per second (normalised x and y). Parked vehicles in the warehouse benchmark's
+ * ground truth move 0; detector jitter on a parked vehicle is not measured yet (docs/BENCHMARK_EVENTS.md). */
+const MOVING_SPEED = 0.02;
+
 export const RULE_TYPES: RuleType[] = ["zone_entry", "dwell", "line_cross", "count", "missing", "proximity"];
 
 /** Same defaults as the backend (events.parse_rule), so a new rule shows the numbers it will run with. */
@@ -313,6 +317,14 @@ export function RulesEditor({ frame, onSaved }: { frame: Frame | null; onSaved?:
                 {areaSelect(i)}
                 {num(i, "confirm_s", "rules.confirm", 0, 600, 0.5)}
                 {num(i, "cooldown_s", "rule.cooldown", 0, 86400)}
+                <label className="row">
+                  <input
+                    type="checkbox"
+                    checked={(r.other_min_speed ?? 0) > 0}
+                    onChange={(e) => update(i, { other_min_speed: e.target.checked ? MOVING_SPEED : 0 })}
+                  />
+                  <span>{r.other_class ? t("rules.otherMoving", { other: label(r.other_class) }) : t("rules.otherMovingAny")}</span>
+                </label>
               </>
             )}
           </div>

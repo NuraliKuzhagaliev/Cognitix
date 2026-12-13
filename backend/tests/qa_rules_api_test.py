@@ -128,7 +128,7 @@ def test_proximity_pairs_at_one_frame_share_one_verdict_key(client: TestClient, 
               {"id": "f2", "cls": "forklift", "points": f2}]
     pid = _project(client, monkeypatch, SPEC, tracks=tracks)
     client.put(f"/api/projects/{pid}/rules", json={"rules": [
-        {"id": "x", "type": "proximity", "object_class": "person", "other_class": "forklift"}]})
+        {"id": "x", "type": "proximity", "object_class": "person", "other_class": "forklift", "dedupe_radius": 0}]})
     evs = client.get(f"/api/projects/{pid}/events").json()
     assert len(evs) == 2 and evs[0]["frame_no"] == evs[1]["frame_no"]
     r = client.post(f"/api/projects/{pid}/events/{evs[0]['id']}/verdict", json={"verdict": "false_positive"})
@@ -136,7 +136,7 @@ def test_proximity_pairs_at_one_frame_share_one_verdict_key(client: TestClient, 
     before = sorted(str(e["verdict"]) for e in client.get(f"/api/projects/{pid}/events").json())
     assert before == ["None", "false_positive"]
     client.put(f"/api/projects/{pid}/rules", json={"rules": [
-        {"id": "x", "type": "proximity", "object_class": "person", "other_class": "forklift"}]})
+        {"id": "x", "type": "proximity", "object_class": "person", "other_class": "forklift", "dedupe_radius": 0}]})
     after = {e["detail"]["other_track"]: e["verdict"] for e in client.get(f"/api/projects/{pid}/events").json()}
     marked = evs[0]["detail"]["other_track"]
     assert after[marked] == "false_positive" and list(after.values()).count(None) == 1, after

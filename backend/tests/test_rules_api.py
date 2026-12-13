@@ -49,7 +49,8 @@ def test_the_planners_rule_kind_becomes_the_first_rule(client: TestClient, pid: 
     project = client.get(f"/api/projects/{pid}").json()
     assert project["rules"] == [{"id": "r1", "type": "proximity", "name": "", "object_class": "person",
                                  "other_class": "forklift", "max_distance": 0.05, "area": "frame",
-                                 "anchor": "bottom_center", "confirm_s": 0.5, "cooldown_s": 10.0}]
+                                 "anchor": "bottom_center", "confirm_s": 0.5, "cooldown_s": 10.0,
+                                 "dedupe_radius": 0.08, "other_min_speed": 0.0}]
 
 
 def test_several_rules_give_events_per_rule(client: TestClient, pid: str) -> None:  # noqa: F811

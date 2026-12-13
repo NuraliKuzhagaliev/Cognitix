@@ -190,6 +190,59 @@ What it shows:
   655 of the 802 false alarms (650 of them in "person next to a forklift"). These are the pair re-alarms of "person next to a forklift": the forklift or the person
   gets a new id, so the pair is new.
 
+## "Person next to a forklift": one alarm per situation, not per pair of ids (2026-12-13)
+The cause matrix showed that, with perfect boxes, 650 of the 789 false alarms of this rule were id switches: the
+tracker renamed the person or the vehicle, the pair was new, and the rule alarmed again. Now the alarms belong to a
+situation. A new pair whose person stands within `dedupe_radius` (default 0.08 of the frame, as in the "missing
+helmet" and zone-entry rules) of a situation alarmed in the last `cooldown_s` joins it. The situation's place follows
+its people, and it reminds once per `cooldown_s` whichever of its pairs is there. The cost: a second person at the very
+same spot, or one person between two vehicles, gets no alarm of their own. `dedupe_radius: 0` restores per-pair alarms.
+After a gap (reconnect, file played again) the situations are dropped, because time may start over.
+
+Chosen on the validation building B (scenes 010, 011, 21 cameras, 1.75 h, 177 reference events of the rule, perfect
+boxes):
+
+| Radius | False alarms | Missed (per reminder) | Missed with no alarm of the rule within 10 s and 0.1 |
+|---|---|---|---|
+| 0 (per pair) | 56 | 13 | 1 |
+| 0.04 | 26 | 11 | 1 |
+| 0.08 | 12 | 18 | 1 |
+| 0.12 | 18 | 30 | 4 |
+
+0.08 was kept. The sample is small: one uncovered miss decides between settings. Then the closed test. It was
+measured twice: once with a first version, in which a joined pair still sent its own reminders (QA found it; 287
+false alarms, 15 uncovered misses), and once after that fix. The radius was not changed between the two.
+
+| Closed test, rule "near" | Reference events | False alarms (id switch) | Missed | Uncovered misses | Uncovered false alarms |
+|---|---|---|---|---|---|
+| perfect boxes, per pair (before) | 2538 | 789 (650) | 144 (5.7%) | 13 | 22 |
+| perfect boxes, per situation (after) | 1194 | 219 (52) | 258 (21.6%) | 14 | 25 |
+| model, per pair (before) | 2538 | 382 (10) | 2511 | 2430 | 356 |
+| model, per situation (after) | 1194 | 335 (7) | 1175 | 1141 | 319 |
+
+- False alarms of the rule fell by 72% with perfect boxes (789 → 219). All rules together: 253 → 73 per hour.
+- Both sides follow the same rule, so the reference has fewer events too (2538 → 1194): part of the drop comes from
+  the new definition of an event, not only from fewer errors.
+- Counted per reminder, misses rose (144 → 258). Uncovered misses barely moved (13 → 14): the extra misses are
+  reminders that came at another moment than on the reference, inside a situation that was alarmed.
+- With the model's boxes the detector still dominates: it finds too few forklifts (see above).
+- Every cause report now has `uncovered`: misses with no event of their rule on the pipeline side within the rule's
+  cooldown (at least the 2 s window) and 0.1 of the frame, and false alarms with no reference event so close. It
+  counts events, not situations: a situation missed for 30 s with a 10 s reminder counts 3, and an event of another
+  person close by can cover a miss. It matters only for rules that repeat while a situation lasts.
+- The tables above this section were measured with the per-pair rule.
+
+**"Only while the vehicle moves"** (`other_min_speed`, share of the frame per second in normalised x and y; off by
+default; a checkbox in the rules editor sets 0.02). The speed is measured over about 1 s (one older position, up to
+2 s back, when frames are sampled more rarely); an object followed for less than 0.5 s counts as not moving yet. It
+could not be chosen on the validation building: its 18 vehicle tracks are parked props that never move. In the
+training buildings' ground truth 60% of one-second vehicle speeds are exactly 0 and moving vehicles spread from 0.005
+to 0.09. Detector jitter on a parked vehicle is not measured yet, so 0.02 is a starting value, not a tuned one, and
+the option was not measured on the closed test.
+
+**Saved projects:** a rule saved before this change has no `dedupe_radius`, so the next event check gives it 0.08:
+the same rule version then gives fewer events, and verdicts on events that are no longer produced go with them.
+
 ## Limitations
 - `MotionTracker` has known weak spots (QA, pinned by tests):
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).

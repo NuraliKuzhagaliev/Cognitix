@@ -262,7 +262,8 @@ _ALLOWED = {
     "line_cross": {"anchor", "line", "direction", "cooldown_s", "band", "skip_cut"},
     "count": {"min_count", "area", "confirm_s"},
     "missing": {"required_class", "part", "area", "anchor", "confirm_s", "cooldown_s"},
-    "proximity": {"other_class", "max_distance", "area", "anchor", "confirm_s", "cooldown_s"},
+    "proximity": {"other_class", "max_distance", "area", "anchor", "confirm_s", "cooldown_s", "dedupe_radius",
+                  "other_min_speed"},
 }
 _COMMON = {"id", "type", "name", "object_class"}
 
@@ -329,7 +330,9 @@ def parse_rule(d: dict, index: int = 0) -> dict:
         out.update(other_class=_cls(d, "other_class"), max_distance=_num(d, "max_distance", 0.05, 0, 0.5),
                    area=_choice(d, "area", "frame", ("zone", "frame")),
                    anchor=_choice(d, "anchor", "bottom_center", anchors),
-                   confirm_s=_num(d, "confirm_s", 0.5, 0, 600), cooldown_s=_num(d, "cooldown_s", 10.0, 0, 86400))
+                   confirm_s=_num(d, "confirm_s", 0.5, 0, 600), cooldown_s=_num(d, "cooldown_s", 10.0, 0, 86400),
+                   dedupe_radius=_num(d, "dedupe_radius", DEDUPE_RADIUS, 0, 0.5),
+                   other_min_speed=_num(d, "other_min_speed", 0.0, 0, 5))
         if out["other_class"] == out["object_class"]:
             raise ValueError("other_class must differ from object_class")
     return out
@@ -601,17 +604,61 @@ class _Missing(_Base):
                 del d[k]
 
 
+SPEED_WINDOW_S = 1.0  # the other object's speed is measured over about this long
+
+
 class _Proximity(_Base):
     """An object of the class whose anchor is within max_distance of the box of an object of other_class for
-    confirm_s. Once per pair per cooldown_s."""
+    confirm_s. An alarm, then a reminder every cooldown_s while it lasts.
+
+    The alarms belong to a situation, not to a pair of track ids. A new pair whose object stands within dedupe_radius
+    of a situation alarmed in the last cooldown_s joins it: a tracker that renames the person or the vehicle makes a
+    new pair at the same place, and that is the same situation. A situation's place follows its people, and it reminds
+    once per cooldown_s whichever of its pairs is there; so a second person at the very same spot, or one person
+    between two vehicles, gets no alarm of their own. dedupe_radius 0: every pair is its own situation (per pair, as
+    before).
+
+    other_min_speed > 0: only while the other object moves at least that fast (share of the frame per second in
+    normalised x and y), measured over about SPEED_WINDOW_S; with fewer than half of that followed, it counts as not
+    moving yet. A slow sampling rate uses one older position, up to twice the window back."""
 
     def __init__(self, rule: dict, zone: Zone | None) -> None:
         super().__init__(rule, zone)
         self.since: dict[tuple[str, str], float] = {}
-        self.last_event: dict[tuple[str, str], float] = {}
+        self.situations: list[list] = []  # [time of its last alarm, current place] of recent situations, newest last
+        self.of_pair: dict[tuple[str, str], list] = {}  # the situation a pair belongs to
+        self.path: dict[str, list[tuple[float, Point]]] = {}  # other objects' centres, for their speed
+
+    def _join(self, t: float, p: Point) -> list | None:
+        """The situation alarmed in the last cooldown_s nearest in time within dedupe_radius of p (None: none)."""
+        r = self.rule["dedupe_radius"]
+        if r <= 0:
+            return None
+        near = [sit for sit in self.situations if t - sit[0] < self.rule["cooldown_s"] and math.dist(p, sit[1]) <= r]
+        return max(near, key=lambda sit: sit[0], default=None)
+
+    def _speed(self, track: str, t: float, box: Box) -> float | None:
+        """Speed of an other-class object (None: not followed long enough)."""
+        c = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+        w = SPEED_WINDOW_S
+        old = [(pt, pc) for pt, pc in self.path.get(track, []) if pt < t and t - pt <= 2 * w]
+        self.path[track] = old + [(t, c)]
+        inside = [x for x in old if t - x[0] <= w]
+        if inside and t - inside[0][0] >= w / 2:
+            t0, c0 = inside[0]
+        elif len(inside) < len(old):  # sampled more rarely than the window: the newest position before it
+            t0, c0 = old[len(old) - len(inside) - 1]
+        else:
+            return None
+        return math.dist(c, c0) / (t - t0)
 
     def step(self, frame: int, t: float, objs: list[Obj]) -> list[RuleEvent]:
         others = [o for o in objs if o.object_class == self.rule["other_class"]]
+        if self.rule["other_min_speed"] > 0:
+            speeds = {o.track_id: self._speed(o.track_id, t, o.box) for o in others}
+            others = [o for o in others if (speeds[o.track_id] or 0.0) >= self.rule["other_min_speed"]]
+        cd = self.rule["cooldown_s"]
+        self.situations = [sit for sit in self.situations if t - sit[0] < cd][-MAX_RECENT:]
         out = []
         close_now: set[tuple[str, str]] = set()
         for o in objs:
@@ -629,23 +676,44 @@ class _Proximity(_Base):
                 pair = (o.track_id, other.track_id)
                 close_now.add(pair)
                 start = self.since.setdefault(pair, t)
-                last = self.last_event.get(pair)
-                if t - start >= self.rule["confirm_s"] and (last is None or t - last >= self.rule["cooldown_s"]):
-                    self.last_event[pair] = t
-                    out.append(self._ev(o.track_id, frame, t, p, other_class=other.object_class,
-                                        other_track=other.track_id, distance=round(dist, 4), box=list(o.box),
-                                        other_box=list(other.box)))
+                sit = self.of_pair.get(pair)
+                if sit is not None:
+                    sit[1] = p  # the situation's place follows its people
+                if t - start < self.rule["confirm_s"]:
+                    continue
+                if sit is None:
+                    sit = self._join(t, p)
+                    if sit is not None:  # the same situation under a new person or vehicle id: it carries on
+                        self.of_pair[pair] = sit
+                        sit[1] = p
+                if sit is not None and t - sit[0] < cd:
+                    continue  # alarmed or reminded within the cooldown
+                if sit is None:
+                    sit = [t, p]
+                    self.of_pair[pair] = sit
+                if not any(s is sit for s in self.situations):
+                    self.situations.append(sit)
+                sit[0] = t
+                out.append(self._ev(o.track_id, frame, t, p, other_class=other.object_class,
+                                    other_track=other.track_id, distance=round(dist, 4), box=list(o.box),
+                                    other_box=list(other.box)))
         for pair in [k for k in self.since if k not in close_now]:
             del self.since[pair]
         return out
 
     def forget_except(self, live: set[str]) -> None:
-        for pair in [k for k in self.last_event if k[0] not in live or k[1] not in live]:
-            del self.last_event[pair]
+        for pair in [k for k in self.of_pair if k[0] not in live or k[1] not in live]:
+            del self.of_pair[pair]
+        for track in [k for k in self.path if k not in live]:
+            del self.path[track]
 
     def gap(self) -> None:
+        """Unlike the place guards of other rules, the situations go too: time may start over after a gap (a file
+        played again), and a cooldown must not span the outage."""
         self.since.clear()  # pairs still close after the gap start their confirm time over
-        self.last_event.clear()
+        self.situations.clear()
+        self.of_pair.clear()
+        self.path.clear()  # a speed must not span the outage
 
 
 _KINDS = {"zone_entry": _ZoneEntry, "dwell": _Dwell, "line_cross": _LineCross, "count": _Count,

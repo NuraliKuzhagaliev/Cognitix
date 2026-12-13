@@ -185,13 +185,16 @@ def test_proximity_same_track_id_in_both_classes_is_still_a_pair() -> None:
 
 
 def test_proximity_many_pairs_one_event_each() -> None:
-    rs = RuleSet(None, [PROX])
-    people = [Obj(f"p{k}", "person", box_at(0.1 + 0.08 * k, 0.8)) for k in range(10)]
+    """Per pair (dedupe_radius 0): every person-forklift pair alarms. By default: once per person's place."""
     lifts = [Obj(f"f{k}", "forklift", (0.05, 0.55, 0.95, 0.85)) for k in range(3)]
-    out = []
-    for f in range(6):
-        out += rs.step(f, f / 6, people + lifts)
-    assert len(out) == 30
+
+    def run(rule: dict, gap: float) -> int:
+        rs = RuleSet(None, [rule])
+        people = [Obj(f"p{k}", "person", box_at(0.1 + gap * k, 0.8)) for k in range(8)]
+        return sum(len(rs.step(f, f / 6, people + lifts)) for f in range(6))
+
+    assert run({**PROX, "dedupe_radius": 0}, 0.08) == 24
+    assert run(PROX, 0.1) == 8, "8 people 0.1 apart: one alarm each, not one per forklift"
 
 
 def test_proximity_same_class_is_rejected() -> None:

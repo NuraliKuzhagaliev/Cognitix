@@ -57,6 +57,18 @@ WAREHOUSE_TEST = {
     "val/Warehouse_020": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0009", "Camera_0010", "Camera_0011", "Camera_0012", "Camera_0013", "Camera_0015", "Camera_0016", "Camera_0017", "Camera_0018", "Camera_0019"],
 }
 
+# Building B, the validation building of benchmarks/splits.json: rule settings are chosen here, then measured once on
+# the closed test. Every downloaded camera of its scenes, pinned like the test set.
+WAREHOUSE_TUNE = {
+    "train/Warehouse_010": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0006", "Camera_0007", "Camera_0008", "Camera_0009", "Camera_0010"],
+    "train/Warehouse_011": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0006", "Camera_0007", "Camera_0008", "Camera_0009"],
+}
+SETS = ["detrac-A", "detrac-B", "warehouse", "warehouse-val"]
+
+
+def config_kind(set_name: str) -> str:
+    return "warehouse" if set_name.startswith("warehouse") else "detrac"
+
 
 # --------------------------------------------------------------------------------------------------------------------
 # UA-DETRAC
@@ -193,13 +205,16 @@ def prepare_warehouse(every: int) -> Path:
     return out
 
 
-def warehouse_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
+def warehouse_clips(step: int | None = None, split: str = "test") -> list[tuple[B.Clip, Path]]:
+    """The closed test (split "test") or the validation building's clips (split "val")."""
     cfg = load_config("warehouse")
+    scenes = WAREHOUSE_TEST if split == "test" else WAREHOUSE_TUNE
     out = []
-    for scene in WAREHOUSE_TEST:
-        if scene_split(scene) != "test":
-            raise SystemExit(f"{scene} is not in the closed test building (benchmarks/splits.json)")
-        gt = warehouse_gt(scene, WAREHOUSE_TEST[scene])
+    for scene in scenes:
+        if scene_split(scene) != split:
+            raise SystemExit(f"{scene} is not in the {'closed test' if split == 'test' else 'validation'} building "
+                             f"(benchmarks/splits.json)")
+        gt = warehouse_gt(scene, scenes[scene])
         for cam, boxes in gt.items():
             video = PAISS / scene / "videos" / f"{cam}.mp4"
             if not video.is_file():  # a pinned test camera must not drop out of the test set unnoticed
@@ -243,6 +258,8 @@ def test_clips(set_name: str, step: int | None = None) -> list[tuple[B.Clip, Any
     """(clip, frame source) of a test set: a list of JPEG paths per frame (UA-DETRAC) or a video path."""
     if set_name == "warehouse":
         return warehouse_clips(step)
+    if set_name == "warehouse-val":
+        return warehouse_clips(step, "val")
     fold = set_name.split("-")[1]
     cfg = load_config("detrac")
     _, test = detrac_fold(fold)
@@ -284,7 +301,7 @@ def file_sha256(path: Path) -> str:
 def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int) -> dict[str, Any]:
     """What the cached boxes depend on. The model is identified by its bytes, not its path: a new ONNX written over
     the old one must not reuse the old boxes."""
-    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    kind = config_kind(set_name)
     meta = {"version": CACHE_VERSION, "set": set_name, "model": str(model), "model_sha256": file_sha256(model),
             "classes": classes, "imgsz": imgsz, "conf": DETECT_CONF, "iou": DETECT_IOU,
             "step": load_config(kind)["step"], "tiling": None}
@@ -369,7 +386,7 @@ def load_detections(path: Path) -> dict[int, list[dict[str, Any]]]:
 
 def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None, step: int | None = None,
              tracker: str = "motion") -> dict[str, Any]:
-    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    kind = config_kind(set_name)
     cfg = load_config(kind)
     zone = zone_from_dict(cfg["zone"])
     rules = cfg["rules"]
@@ -439,7 +456,7 @@ def build_bench_package(set_name: str, model: Path, out_dir: Path) -> tuple[Path
     """The package the app would ship for this model with the benchmark's zone and rules, unpacked into out_dir."""
     from cognitix.ml.package import build_package
 
-    cfg = load_config("warehouse" if set_name == "warehouse" else "detrac")
+    cfg = load_config(config_kind(set_name))
     out_dir.mkdir(parents=True, exist_ok=True)
     zip_path = out_dir / "package.zip"
     info = build_package(zip_path, version=f"bench-{set_name}", onnx_path=model, classes=cfg["classes"], imgsz=640,
@@ -475,14 +492,27 @@ def _package_runner(root: Path) -> Any:
 
 
 def _level_report(clips: list[B.Clip], per_clip: list[tuple[B.Matched, list[dict[str, Any]]]],
-                  rules: list[dict[str, Any]]) -> dict[str, Any]:
+                  rules: list[dict[str, Any]], *, tol_s: float, radius: float) -> dict[str, Any]:
     overall = [B.clip_result(c, m) for c, (m, _) in zip(clips, per_clip)]
     entries = [x for _, attr in per_clip for x in attr]
-    out = {"overall": B.summarize(overall), "causes": B.cause_counts(entries), "rules": {}}
+
+    def situations(rule_id: str | None) -> dict[str, int]:
+        tot = {"missed_uncovered": 0, "false_alarms_uncovered": 0}
+        for m, _ in per_clip:
+            keep = B.Matched([p for p in m.pairs if rule_id in (None, p[0].rule_id)],
+                             [e for e in m.false_alarms if rule_id in (None, e.rule_id)],
+                             [e for e in m.missed if rule_id in (None, e.rule_id)])
+            for k, v in B.uncovered(keep, rules, tol_s=tol_s, radius=radius).items():
+                tot[k] += v
+        return tot
+
+    out = {"overall": B.summarize(overall), "causes": B.cause_counts(entries), "uncovered": situations(None),
+           "rules": {}}
     for r in rules:
         rid = r["id"]
         out["rules"][rid] = {"summary": B.summarize([B.clip_result(c, m, rid) for c, (m, _) in zip(clips, per_clip)]),
-                             "causes": B.cause_counts(x for x in entries if x["event"].rule_id == rid)}
+                             "causes": B.cause_counts(x for x in entries if x["event"].rule_id == rid),
+                             "uncovered": situations(rid)}
     return out
 
 
@@ -490,7 +520,7 @@ def causes(set_name: str, dets_dir: Path | None, *, package: bool = False, track
            work: Path | None = None) -> dict[str, Any]:
     """The cause matrix on one clip set: the same reference events, judged at every level the data allows, each
     false alarm and miss with its likely cause (event_bench.CAUSES)."""
-    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    kind = config_kind(set_name)
     cfg = load_config(kind)
     zone, rules = zone_from_dict(cfg["zone"]), cfg["rules"]
     tol_s, radius, min_h = cfg["tol_s"], cfg["radius"], cfg["min_h"]
@@ -565,7 +595,8 @@ def causes(set_name: str, dets_dir: Path | None, *, package: bool = False, track
         if len(levels[level]) != len(clips):
             report["levels"][level] = {"about": about, "run": False}
             continue
-        report["levels"][level] = {"about": about, "run": True, **_level_report(clips, levels[level], rules)}
+        report["levels"][level] = {"about": about, "run": True,
+                                   **_level_report(clips, levels[level], rules, tol_s=tol_s, radius=radius)}
         for clip, (_, attr) in zip(clips, levels[level]):
             for x in attr:
                 e = x["event"]
@@ -628,13 +659,13 @@ def main() -> None:
     p.add_argument("--weights", default=str(ROOT / "weights" / "yolo11n.pt"))
     p.add_argument("--max-hours", type=float, default=6.0)
     p = sub.add_parser("detect")
-    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--model", type=Path, required=True)
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--shard", default="0/1", help="i/n: this process takes every n-th clip starting at i")
     p = sub.add_parser("evaluate")
-    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--dets", type=Path, help="detections from `detect`; without it the dataset boxes (oracle)")
     p.add_argument("--conf", type=float)
     p.add_argument("--step", type=int, help="oracle only: use every step-th frame instead of the configured one")
@@ -642,7 +673,7 @@ def main() -> None:
                    help="motion: the tracker cameras run (default); iou: the earlier one, for comparison")
     p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("causes")
-    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--dets", type=Path, help="detections from `detect` (level 3; and the model for --package)")
     p.add_argument("--package", action="store_true", help="level 4: build the app's package and run it on the videos")
     p.add_argument("--tracker", choices=["iou", "motion"], default="motion")
@@ -666,7 +697,7 @@ def main() -> None:
         (a.run / "result.json").write_text(json.dumps(result, indent=1))
         print(json.dumps(result))
     elif a.cmd == "detect":
-        classes = load_config("warehouse" if a.set == "warehouse" else "detrac")["classes"]
+        classes = load_config(config_kind(a.set))["classes"]
         i, n = (int(v) for v in a.shard.split("/"))
         if not 0 <= i < n:
             raise SystemExit("--shard must be i/n with 0 <= i < n")

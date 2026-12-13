@@ -241,6 +241,6 @@ def test_state_stays_bounded_on_an_endless_stream() -> None:
                 Obj("f", "forklift", (0.5, 0.6, 0.7, 0.9))]
         rs.step(n, n / FPS, objs)
         rs.forget_except({tid, "f"})
-    sizes = [len(getattr(r, name)) for r in rs.rules for name in ("since", "last", "last_event", "fired")
+    sizes = [len(getattr(r, name)) for r in rs.rules for name in ("since", "last", "last_event", "fired", "of_pair")
              if hasattr(r, name)]
     assert max(sizes) <= 2, sizes

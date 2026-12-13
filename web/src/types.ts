@@ -69,6 +69,8 @@ export interface RuleDef {
   part?: "top" | "whole";
   other_class?: string;
   max_distance?: number;
+  /** proximity: alarm only while the other object moves at least this fast (share of the frame per second; 0: always) */
+  other_min_speed?: number;
 }
 
 export interface Zone {
