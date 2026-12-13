@@ -346,6 +346,10 @@ The reference events come from the datasets' own per-frame boxes and track ids, 
 ONNX detector on the CPU → tracker → rules. Every camera is judged by a model trained elsewhere with the app's own
 trainer (YOLO11n, 640). The oracle rows feed the dataset's boxes to the same tracker and rules: a perfect detector.
 Method, splits, per-rule numbers and limitations: [docs/BENCHMARK_EVENTS.md](docs/BENCHMARK_EVENTS.md).
+Since 2026-12-13 the cause matrix splits every false alarm and miss by cause (detector, id switch, duplicate, rule)
+and runs the app-built package itself on the warehouse videos: it gives the same counts as the benchmark (651
+false alarms against 652). On fold A, 173 of the model's 256 false alarms are box jitter on correctly
+tracked objects (at the line and the zone edge), not detector errors.
 
 The first run used the IoU tracker. What it showed led to a motion-predicting tracker, now the default on cameras.
 Both are listed:

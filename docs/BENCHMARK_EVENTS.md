@@ -32,7 +32,7 @@ same for every camera of a set.
 |---|---|---|---|
 | UA-DETRAC, fold A | real road cameras, 25 fps, 960×540 | official train split (60 sequences) | official test split (40 sequences, 19 places) |
 | UA-DETRAC, fold B | same | official test split | official train split (60 sequences, 32 places) |
-| NVIDIA warehouse | synthetic, 30 fps, 1080p | scenes 017/018/019 (9 videos, two buildings) | scenes 000/006/020 (38 videos, a third building) |
+| NVIDIA warehouse | synthetic, 30 fps, 1080p | scenes 017/018/019 (9 videos, one building) | scenes 000/006/020 (38 videos, another building; the cameras are pinned in `bench_events.py`) |
 
 - Every camera is judged by a model that never saw it. The eight most similar train/test pairs of UA-DETRAC sequences
   (median background, correlation 0.55–0.69) were checked by eye: all are different places.
@@ -132,6 +132,64 @@ tracks), since with them the reference itself changes:
    comparison between scenes. With the IoU tracker it was 17% on fold A and 32% on fold B; with the motion tracker it
    is 15% and 10%.
 
+## Where the errors come from: the cause matrix (2026-12-13)
+`causes` judges the same reference events at four levels and gives every false alarm and miss one likely cause.
+Report: JSON with `reference_kind: rule_on_gt`, a hash of the settings that decide a match (`config_key`), the
+detection cache key, the package's SHA-256, counts per level and rule, and the list of errors with clip, frame and
+cause. Two runs give the same report (test).
+
+Levels:
+1. Reference tracks + rules. This is the reference itself, so it has 0 errors by construction while the reference is
+   the rules on the dataset's tracks. With a human reference this row would show the rules' own errors.
+2. Reference boxes without ids + tracker + rules: what the tracker adds.
+3. The model's cached boxes + tracker + rules: what the detector adds.
+4. The deploy package, built by the app's `build_package` and unpacked, run on the video files with its own copy of
+   the runtime at its stored rate: decoding, preprocessing and the runtime as shipped. Video sets only.
+
+Causes (heuristic, on IoU ≥ 0.5 between tracked and reference boxes; it says where to look, not a verdict):
+- **detector**: a box on nothing or misplaced; a real object not found, or found in fewer than half of the samples
+  before the event.
+- **id_switch**: found, but the tracker gave the object (or the other object of a pair) a new id. For a false alarm the
+  new id must be younger than the rule's wait plus 2 s, and the object must already have had the event; for a miss the
+  object was followed under two ids in that window and no track of it fired the rule near that time.
+- **duplicate**: one event more than the reference has at that place and time. Either the same object has two tracks
+  at once, or the events of several close objects (a crowd) could be paired either way.
+- **rule**: the same objects under the same ids, and the rule still decides otherwise than on the reference. Usually a
+  box a little off at a zone edge or line, or a timer one sample apart. Against a human reference this would be a rule
+  error proper.
+- **unjudged**: an object the reference leaves out (smaller than `min_h`, in an unannotated area). Possible only at
+  level 4: at levels 2–3 the rules see only the boxes the reference judges.
+
+Objects are paired one to one per frame (best overlap first), so one pipeline box cannot stand for two reference
+objects. A count rule over the zone compares the boxes inside the zone only. The settings that decide a match, the
+tracker, its `max_age` and the pairing IoU are hashed into `config_key`.
+
+| Set, level | False alarms / h | FA: detector / id switch / duplicate / rule | Missed | Miss: detector / id switch / rule |
+|---|---|---|---|---|
+| UA-DETRAC A, reference boxes | 9.6 | 0 / 0 / 1 / 5 | 1.1% | 0 / 16 / 2 |
+| UA-DETRAC A, model | 409 | 55 / 2 / 26 / 173 | 9.0% | 20 / 18 / 105 |
+| UA-DETRAC B, reference boxes | 99 | 0 / 10 / 6 / 76 | 10.1% | 0 / 435 / 40 |
+| UA-DETRAC B, model | 469 | 65 / 8 / 66 / 296 | 15.6% | 142 / 373 / 215 |
+| Warehouse, reference boxes | 253 | 0 / 655 / 109 / 38 | 7.8% | 0 / 193 / 83 |
+| Warehouse, model | 206 | 563 / 22 / 5 / 62 | 90.1% | 3121 / 24 / 42 |
+| Warehouse, package | 206 | 562 / 22 / 5 / 62 | 90.1% | 3121 / 24 / 42 |
+
+What it shows:
+- **The shipped package reproduces the benchmark.** 651 false alarms against 652, the same misses. The one event of
+  difference is in "person next to a forklift". The cached boxes were kept at confidence ≥ 0.1 and filtered at 0.25;
+  the package runs NMS at 0.25 (not checked further). The detection cache predates the model hash, so that levels 3
+  and 4 used the same ONNX file is taken on its path; the report says so (`same_model_as_level_3`). New caches carry
+  the hash, and `causes` refuses a package whose model differs from it.
+- **On the roads the model's false alarms are mostly not the detector's.** On fold A, 173 of 256 come from objects
+  found under one id, where the rule still decides otherwise than on the reference: box jitter at the line (104) and at
+  the zone edge (65), as the eight frames checked by eye had suggested. Missed events on fold B are mostly id switches
+  (373 of 730). So a
+  steadier box (smoothing, a band, a crossing confirmed over two samples) and the tracker matter as much as a stronger
+  model.
+- **In the warehouse the detector is the whole story** (3121 of 3187 misses). With perfect boxes, id switches make
+  655 of the 802 false alarms (650 of them in "person next to a forklift"). These are the pair re-alarms of "person next to a forklift": the forklift or the person
+  gets a new id, so the pair is new.
+
 ## Limitations
 - `MotionTracker` has known weak spots (QA, pinned by tests):
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).
@@ -154,6 +212,7 @@ python scripts/bench_events.py detect --set detrac-A --model data/bench/runs/det
 python scripts/bench_events.py evaluate --set detrac-A --dets data/bench/dets/detrac-A --out data/bench/reports/detrac-A-model.json
 python scripts/bench_events.py evaluate --set detrac-A --out data/bench/reports/detrac-A-oracle.json   # oracle
 python scripts/bench_events.py summary data/bench/reports/*.json
+python scripts/bench_events.py causes --set warehouse --dets data/bench/dets/warehouse --package --out data/bench/reports/warehouse-causes.json
 ```
 Times on the laptop: training 50–90 min per model on an RTX 4060 Laptop GPU. Detection is 28–38 ms per frame on the
 CPU (one process; several processes in parallel were ten times slower per frame). Evaluation takes about a minute

@@ -1081,10 +1081,12 @@ def run_video(
     max_frames: int | None = None,
     tiling: dict[str, Any] | None = None,
     per_second: float | None = None,
+    trace: dict[int, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Run detector -> tracker -> the project's rules over a video file, offline on CPU. `rule` is the one
     zone-entry rule of older callers; `rules` the list. `per_second`: samples a second, taken as a camera fed this
-    file takes them (`sample_step`); None: every frame (packages built before the rate was stored)."""
+    file takes them (`sample_step`); None: every frame (packages built before the rate was stored). `trace`: filled
+    with the tracked boxes of every sampled frame (frame number -> boxes), for the event benchmark."""
     detector = Detector(onnx_path, classes, imgsz=imgsz, conf=conf, iou=iou, tiling=tiling)
     tracker = MotionTracker()
     rule_list = rules if rules is not None else rules_of({"rule": rule})
@@ -1111,6 +1113,8 @@ def run_video(
             start = time.perf_counter()
             tracked = tracker.update(detector.detect(frame))
             latencies.append((time.perf_counter() - start) * 1000.0)
+            if trace is not None:
+                trace[frame_idx] = tracked
             t = frame_idx / fps
             for det in tracked:
                 track_ids.add(det["track_id"])
@@ -1166,7 +1170,7 @@ def run_images(
 
 def run_package_dir(
     package_dir: str | Path, video_path: str | Path | None = None, *, max_frames: int | None = None,
-    images_dir: str | Path | None = None,
+    images_dir: str | Path | None = None, trace: dict[int, list[dict[str, Any]]] | None = None,
 ) -> dict[str, Any]:
     """Run an unpacked deploy package (manifest.json + rules.json + model.onnx) on a video or a folder of images.
     Without a zone (photo projects) a video is processed as detection only."""
@@ -1211,6 +1215,7 @@ def run_package_dir(
         max_frames=max_frames,
         tiling=tiling,
         per_second=float(infer["per_second"]) if infer.get("per_second") else None,  # older packages: every frame
+        trace=trace,
     )
 
 

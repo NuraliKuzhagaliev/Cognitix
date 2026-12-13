@@ -9,7 +9,9 @@ Steps (from the repo root, .venv/Scripts/python scripts/bench_events.py <step> .
   prepare-warehouse              training set from warehouse buildings 017/018/019 (tested on the 000/006/020 building)
   train --data DIR --run DIR     the same trainer the app uses (YOLO, early stopping, ONNX export)
   detect --set detrac-A|detrac-B|warehouse --model ONNX   boxes on every sampled test frame (cached, conf >= 0.1)
-  evaluate --set ... [--dets DIR] reference events vs pipeline events (without --dets: the dataset boxes)\n  summary REPORT.json ...        markdown table of reports, UA-DETRAC folds also together
+  evaluate --set ... [--dets DIR] reference events vs pipeline events (without --dets: the dataset boxes)
+  causes --set ... [--dets DIR] [--package]   the cause matrix: where the errors come from, level by level
+  summary REPORT.json ...        markdown table of reports, UA-DETRAC folds also together
 
 detrac-A tests the model trained on fold A on the official test split, detrac-B the fold-B model on the train split:
 every UA-DETRAC camera is judged by a model that never saw it.
@@ -47,7 +49,13 @@ WAREHOUSE_TRAIN = {"train/Warehouse_017": ["Camera_0000", "Camera_0001", "Camera
                    "train/Warehouse_018": ["Camera_0000", "Camera_0001", "Camera_0002"],
                    "train/Warehouse_019": ["Camera_0000", "Camera_0001", "Camera_0002"]}
 WAREHOUSE_VAL = {("train/Warehouse_018", "Camera_0002"), ("train/Warehouse_019", "Camera_0002")}
-WAREHOUSE_TEST = ["train/Warehouse_000", "train/Warehouse_006", "val/Warehouse_020"]
+# The test cameras of the first benchmark (warehouse v1), pinned: downloading more of a scene must not change the
+# test set unnoticed. Every camera of these scenes that has ground truth on its own video.
+WAREHOUSE_TEST = {
+    "train/Warehouse_000": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003"],
+    "train/Warehouse_006": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0006", "Camera_0007", "Camera_0009", "Camera_0010", "Camera_0012", "Camera_0013", "Camera_0014", "Camera_0015", "Camera_0016", "Camera_0017", "Camera_0018", "Camera_0019"],
+    "val/Warehouse_020": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0009", "Camera_0010", "Camera_0011", "Camera_0012", "Camera_0013", "Camera_0015", "Camera_0016", "Camera_0017", "Camera_0018", "Camera_0019"],
+}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -110,10 +118,12 @@ def prepare_detrac(fold: str, every: int) -> Path:
 # --------------------------------------------------------------------------------------------------------------------
 
 
-def warehouse_gt(scene: str) -> dict[str, dict[int, list[tuple[str, str, B.Box]]]]:
-    """camera -> frame -> boxes, cached per camera as compact JSON (the scene files are up to 280 MB)."""
+def warehouse_gt(scene: str, cameras: list[str] | None = None) -> dict[str, dict[int, list[tuple[str, str, B.Box]]]]:
+    """camera -> frame -> boxes, cached per camera as compact JSON (the scene files are up to 280 MB). `cameras`:
+    these only (default: every downloaded video of the scene)."""
     cache = WORK / "warehouse_gt" / scene.replace("/", "_")
-    cams = sorted(p.stem for p in (PAISS / scene / "videos").glob("Camera_*.mp4"))
+    cams = sorted(cameras) if cameras is not None else sorted(
+        p.stem for p in (PAISS / scene / "videos").glob("Camera_*.mp4"))
     if not all((cache / f"{c}.json").is_file() for c in cams):
         with open(PAISS / scene / "ground_truth.json", encoding="utf-8") as fh:
             gt = json.load(fh)
@@ -167,7 +177,7 @@ def prepare_warehouse(every: int) -> Path:
         if scene_split(scene) != "train":  # its validation cameras too: only the training buildings
             raise SystemExit(f"{scene} is not a training building (benchmarks/splits.json): {scene_split(scene)}")
     for scene, cams in WAREHOUSE_TRAIN.items():
-        gt = warehouse_gt(scene)
+        gt = warehouse_gt(scene, cams)
         for cam in cams:
             split = "val" if (scene, cam) in WAREHOUSE_VAL else "train"
             frames = set(range(0, 9000, every))
@@ -189,12 +199,16 @@ def warehouse_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
     for scene in WAREHOUSE_TEST:
         if scene_split(scene) != "test":
             raise SystemExit(f"{scene} is not in the closed test building (benchmarks/splits.json)")
-        gt = warehouse_gt(scene)
+        gt = warehouse_gt(scene, WAREHOUSE_TEST[scene])
         for cam, boxes in gt.items():
             video = PAISS / scene / "videos" / f"{cam}.mp4"
+            if not video.is_file():  # a pinned test camera must not drop out of the test set unnoticed
+                raise FileNotFoundError(f"test video missing: {video}")
             cap = cv2.VideoCapture(str(video))
             n = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
             cap.release()
+            if n <= 0:
+                raise SystemExit(f"test video has no frames: {video}")
             name = f"{scene.split('/')[-1]}/{cam}"
             out.append((B.nvidia_clip(name, boxes, n, fps=cfg["fps"], step=step or cfg["step"]), video))
     return out
@@ -403,6 +417,180 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
             "clips": [r.__dict__ for r in overall], "errors": examples}
 
 
+LEVELS = {
+    "1_reference": "reference tracks + rules: the reference itself, 0 errors by construction while reference_kind is "
+                   "rule_on_gt (with a human reference this level shows the rules' own errors)",
+    "2_reference_boxes_tracker": "reference boxes without ids + the tracker + rules: what the tracker adds",
+    "3_model_tracker": "the model's cached boxes + the tracker + rules: what the detector adds",
+    "4_package": "the deploy package built by the app (build_package), unpacked and run with its own runtime copy on "
+                 "the video files at its stored rate: decoding, preprocessing and the runtime as shipped",
+}
+
+
+def config_key(cfg: dict[str, Any], tracker: str = "motion") -> str:
+    """Everything that decides which events count, hashed: fixed before a run, part of every report."""
+    keep: dict[str, Any] = {k: cfg[k] for k in ("classes", "fps", "step", "min_h", "conf", "tol_s", "radius", "zone",
+                                                "rules") if k in cfg}
+    keep.update(tracker=tracker, max_age=B.MAX_AGE, match_iou=B.MATCH_IOU, cause_rules=B.CAUSES)
+    return hashlib.sha256(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def build_bench_package(set_name: str, model: Path, out_dir: Path) -> tuple[Path, dict[str, Any]]:
+    """The package the app would ship for this model with the benchmark's zone and rules, unpacked into out_dir."""
+    from cognitix.ml.package import build_package
+
+    cfg = load_config("warehouse" if set_name == "warehouse" else "detrac")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    zip_path = out_dir / "package.zip"
+    info = build_package(zip_path, version=f"bench-{set_name}", onnx_path=model, classes=cfg["classes"], imgsz=640,
+                         zone=cfg["zone"], rule=None, rules=cfg["rules"], dataset_version="event-benchmark",
+                         train_meta={"source": "scripts/bench_events.py"})
+    root = out_dir / "unpacked"
+    with zipfile.ZipFile(zip_path) as zf:
+        zf.extractall(root)
+    return root, {"zip_sha256": info["sha256"], "model_sha256": file_sha256(model)}
+
+
+def _package_runner(root: Path) -> Any:
+    """run_package_dir from the package's own copy of the runtime, not the app's."""
+    import importlib
+
+    def ours(name: str) -> bool:
+        return name == "cognitix_runtime" or name.startswith("cognitix_runtime.")
+
+    saved = {k: v for k, v in sys.modules.items() if ours(k)}
+    sys.path.insert(0, str(root))
+    try:
+        for name in saved:
+            del sys.modules[name]
+        mod = importlib.import_module("cognitix_runtime.runtime")
+    finally:
+        sys.path.remove(str(root))
+        for name in [k for k in sys.modules if ours(k)]:  # the function keeps its module; nothing else sees it
+            del sys.modules[name]
+        sys.modules.update(saved)
+    if Path(mod.__file__).resolve().parent != (root / "cognitix_runtime").resolve():
+        raise RuntimeError(f"imported {mod.__file__}, not the package's runtime")
+    return mod.run_package_dir
+
+
+def _level_report(clips: list[B.Clip], per_clip: list[tuple[B.Matched, list[dict[str, Any]]]],
+                  rules: list[dict[str, Any]]) -> dict[str, Any]:
+    overall = [B.clip_result(c, m) for c, (m, _) in zip(clips, per_clip)]
+    entries = [x for _, attr in per_clip for x in attr]
+    out = {"overall": B.summarize(overall), "causes": B.cause_counts(entries), "rules": {}}
+    for r in rules:
+        rid = r["id"]
+        out["rules"][rid] = {"summary": B.summarize([B.clip_result(c, m, rid) for c, (m, _) in zip(clips, per_clip)]),
+                             "causes": B.cause_counts(x for x in entries if x["event"].rule_id == rid)}
+    return out
+
+
+def causes(set_name: str, dets_dir: Path | None, *, package: bool = False, tracker: str = "motion",
+           work: Path | None = None) -> dict[str, Any]:
+    """The cause matrix on one clip set: the same reference events, judged at every level the data allows, each
+    false alarm and miss with its likely cause (event_bench.CAUSES)."""
+    kind = "warehouse" if set_name == "warehouse" else "detrac"
+    cfg = load_config(kind)
+    zone, rules = zone_from_dict(cfg["zone"]), cfg["rules"]
+    tol_s, radius, min_h = cfg["tol_s"], cfg["radius"], cfg["min_h"]
+    cache = None
+    if dets_dir is not None:
+        cache = json.loads((dets_dir / "meta.json").read_text(encoding="utf-8")) if (dets_dir / "meta.json").is_file() \
+            else {}
+        if cache.get("set") not in (None, set_name):
+            raise SystemExit(f"{dets_dir} holds boxes of {cache['set']}, not {set_name}")
+        if cache.get("key"):  # folders from before the key do not say
+            for k, want in (("step", cfg["step"]), ("classes", cfg["classes"])):
+                if cache.get(k) != want:
+                    raise SystemExit(f"{dets_dir}: boxes cached with {k}={cache.get(k)}, the config now has {want}")
+    run_package = None
+    pkg_info: dict[str, Any] | None = None
+    if package:
+        if kind != "warehouse":
+            raise SystemExit("--package needs video files: UA-DETRAC test clips are image sequences")
+        if not cache or not cache.get("model"):
+            raise SystemExit("--package needs --dets: the package is built from the model those boxes came from")
+        model = Path(cache["model"])
+        model = model if model.is_absolute() else ROOT / model
+        if not model.is_file():
+            raise SystemExit(f"the model of {dets_dir} is gone: {model}")
+        pkg_root, pkg_info = build_bench_package(set_name, model, (work or WORK / "packages") / set_name)
+        cached = cache.get("model_sha256")
+        if cached and cached != pkg_info["model_sha256"]:
+            raise SystemExit(f"{model} changed since the boxes in {dets_dir} were cached: levels 3 and 4 would "
+                             f"judge different models")
+        # folders cached before the key hold no model hash: the same model is then taken on the path's word
+        pkg_info["same_model_as_level_3"] = "verified by SHA-256" if cached else "unverified: cache made before the key"
+        run_package = _package_runner(pkg_root)
+    clips: list[B.Clip] = []
+    levels: dict[str, list[tuple[B.Matched, list[dict[str, Any]]]]] = {k: [] for k in LEVELS}
+    for clip, source in test_clips(set_name):
+        clips.append(clip)
+        ref = B.reference_events(clip, zone, rules, min_h=min_h)
+        levels["1_reference"].append((B.match_events(ref, ref, tol_s=tol_s, radius=radius), []))
+        runs: list[tuple[str, list[B.RuleEvent], dict[int, list[B.Obj]]]] = []
+        trace: dict[int, list[B.Obj]] = {}
+        got = B.pipeline_events(clip, B.oracle_detections(clip), zone, rules, min_h=min_h, conf=cfg["conf"],
+                                tracker=tracker, trace=trace)
+        runs.append(("2_reference_boxes_tracker", got, trace))
+        if dets_dir is not None:
+            path = dets_dir / _cache_name(clip)
+            if not path.is_file():
+                raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
+            trace = {}
+            got = B.pipeline_events(clip, load_detections(path), zone, rules, min_h=min_h, conf=cfg["conf"],
+                                    tracker=tracker, trace=trace)
+            runs.append(("3_model_tracker", got, trace))
+        if run_package is not None:
+            raw: dict[int, list[dict[str, Any]]] = {}
+            res = run_package(pkg_root, source, trace=raw)
+            got = [B.RuleEvent(**{**e, "anchor": tuple(e["anchor"]) if e["anchor"] else None}) for e in res["events"]]
+            trace = {f: [B.Obj(d["track_id"], d["cls"], tuple(d["box"])) for d in ds] for f, ds in raw.items()}
+            runs.append(("4_package", got, trace))
+        for level, got, trace in runs:
+            m = B.match_events(ref, got, tol_s=tol_s, radius=radius)
+            levels[level].append((m, B.attribute(clip, m, ref, got, trace, rules, tol_s=tol_s, radius=radius,
+                                                 min_h=min_h, zone=zone)))
+        print(json.dumps({"clip": clip.name, **{k: len(v[-1][0].false_alarms) for k, v in levels.items() if v}}),
+              flush=True)
+    report: dict[str, Any] = {
+        "set": set_name, "reference_kind": "rule_on_gt", "config_key": config_key(cfg, tracker), "tracker": tracker,
+        "step": cfg["step"], "conf": cfg["conf"],
+        "detections": None if cache is None else {k: cache.get(k) for k in ("key", "model", "model_sha256", "imgsz",
+                                                                           "conf", "iou", "version")},
+        "package": pkg_info, "levels": {}, "errors": [],
+    }
+    for level, about in LEVELS.items():
+        if len(levels[level]) != len(clips):
+            report["levels"][level] = {"about": about, "run": False}
+            continue
+        report["levels"][level] = {"about": about, "run": True, **_level_report(clips, levels[level], rules)}
+        for clip, (_, attr) in zip(clips, levels[level]):
+            for x in attr:
+                e = x["event"]
+                report["errors"].append({"level": level, "clip": clip.name, "kind": x["kind"], "cause": x["cause"],
+                                         "rule": e.rule_id, "frame": e.frame, "t": round(e.t, 2), "track": e.track_id,
+                                         "anchor": e.anchor})
+    return report
+
+
+def causes_table(report: dict[str, Any]) -> str:
+    """Markdown: one row per level, false alarms and misses split by cause."""
+    head = "| Level | Cameras | Hours | Reference | False alarms / h | " + " | ".join(
+        f"FA: {c}" for c in B.CAUSES) + " | Missed | " + " | ".join(f"miss: {c}" for c in B.MISS_CAUSES) + " |"
+    out = [head, "|" + "---|" * (6 + len(B.CAUSES) + len(B.MISS_CAUSES))]
+    for level, rep in report["levels"].items():
+        if not rep.get("run"):
+            continue
+        o, c = rep["overall"], rep["causes"]
+        out.append(f"| {level} | {o['cameras']} | {o['hours']:.2f} | {o['reference']} | {o.get('fa_per_hour', 0):.1f} | "
+                   + " | ".join(str(c["false_alarm"][k]) for k in B.CAUSES)
+                   + f" | {o['missed']} ({o.get('miss_rate', 0):.1%}) | "
+                   + " | ".join(str(c["missed"][k]) for k in B.MISS_CAUSES) + " |")
+    return "\n".join(out)
+
+
 def summary(reports: list[Path]) -> str:
     """A markdown table of evaluation reports, plus the UA-DETRAC folds together (every camera judged once)."""
     rows = []
@@ -453,6 +641,12 @@ def main() -> None:
     p.add_argument("--tracker", choices=["iou", "motion"], default="motion",
                    help="motion: the tracker cameras run (default); iou: the earlier one, for comparison")
     p.add_argument("--out", type=Path, required=True)
+    p = sub.add_parser("causes")
+    p.add_argument("--set", required=True, choices=["detrac-A", "detrac-B", "warehouse"])
+    p.add_argument("--dets", type=Path, help="detections from `detect` (level 3; and the model for --package)")
+    p.add_argument("--package", action="store_true", help="level 4: build the app's package and run it on the videos")
+    p.add_argument("--tracker", choices=["iou", "motion"], default="motion")
+    p.add_argument("--out", type=Path, required=True)
     p = sub.add_parser("summary")
     p.add_argument("reports", type=Path, nargs="+")
     a = ap.parse_args()
@@ -482,6 +676,11 @@ def main() -> None:
         a.out.parent.mkdir(parents=True, exist_ok=True)
         a.out.write_text(json.dumps(report, indent=1, default=list))
         print(json.dumps({"overall": report["overall"], "rules": report["rules"]}, indent=1, default=list))
+    elif a.cmd == "causes":
+        report = causes(a.set, a.dets, package=a.package, tracker=a.tracker)
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps(report, indent=1, default=list))
+        print(causes_table(report))
     elif a.cmd == "summary":
         print(summary(a.reports))
 

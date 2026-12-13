@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
-from .events import Box, Obj, RuleEvent, RuleSet, Zone
+from .events import Box, Obj, RuleEvent, RuleSet, Zone, anchor_point
 from .ml.runtime import TRACKERS
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -183,7 +183,7 @@ def reference_events(clip: Clip, zone: Zone | None, rules: list[dict], *, min_h:
 
 def pipeline_events(clip: Clip, detections: dict[int, list[dict[str, Any]]], zone: Zone | None, rules: list[dict], *,
                     min_h: float, conf: float = 0.25, iou_threshold: float = 0.3, max_age: int = MAX_AGE,
-                    tracker: str = "motion") -> list[RuleEvent]:
+                    tracker: str = "motion", trace: dict[int, list[Obj]] | None = None) -> list[RuleEvent]:
     """What a camera reports: detections (conf) -> IoU tracker -> rules, the rule state of tracks the tracker dropped
     is forgotten, as `stream.RulesMonitor` does. The tracker sees every box, as on a camera; only the rules skip the
     boxes the reference leaves out (too small, in an unannotated area), so both sides judge the same objects, and a
@@ -194,6 +194,9 @@ def pipeline_events(clip: Clip, detections: dict[int, list[dict[str, Any]]], zon
     events: list[RuleEvent] = []
     for k, f in enumerate(clip.frames):
         tracked = trk.update([d for d in detections.get(f, []) if float(d["conf"]) >= conf])
+        if trace is not None:  # every tracked box, for telling the causes of errors apart
+            trace[f] = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"]))  # type: ignore[misc]
+                        for d in tracked]
         objs = [Obj(d["track_id"], d["cls"], tuple(float(v) for v in d["box"]))  # type: ignore[misc]
                 for d in tracked if keep_box(d["box"], clip.ignore, min_h)]
         events.extend(rs.step(f, clip.t(f), objs))
@@ -401,3 +404,203 @@ def clip_result(clip: Clip, matched: Matched, rule_id: str | None = None) -> Cli
     return ClipResult(clip.name, clip.camera, clip.seconds, len(pairs) + len(miss), len(pairs) + len(fa), len(pairs),
                       len(fa), len(miss))
 
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Causes: why an event was false or missed
+# --------------------------------------------------------------------------------------------------------------------
+
+# detector: the box was not there (a false or misplaced box; a real object not found, or found in fewer than half of
+#           the samples before the event)
+# id_switch: the object was found, but the tracker gave it (or the other object of a pair) a new id, so a rule fired
+#           again or its timer restarted
+# duplicate: one event more than the reference has at that place and time: the same object under two tracks at
+#           once, or one of several close objects (a crowd) whose events the matching could pair either way
+# rule: the objects were found under the same ids, and the rule still decided otherwise than on the reference tracks
+#       (a box a little off at a zone edge or line, a timer a sample apart); against a human reference it would be a
+#       rule error proper
+# unjudged: on an object the reference does not judge (smaller than min_h, in an unannotated area): the runtime has
+#       no such filter, the benchmark's reference does
+CAUSES = ("detector", "id_switch", "duplicate", "rule", "unjudged")
+MISS_CAUSES = ("detector", "id_switch", "rule")
+MATCH_IOU = 0.5
+
+
+def iou(a: Box | list[float], b: Box | list[float]) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _best(box: Box | list[float] | None, cls: str | None, objs: Iterable[Obj]) -> Obj | None:
+    """The object of class cls (any class when None) overlapping box most, at IoU >= MATCH_IOU."""
+    if box is None:
+        return None
+    best, best_iou = None, MATCH_IOU
+    for o in objs:
+        if cls is None or o.object_class == cls:
+            v = iou(box, o.box)
+            if v >= best_iou:
+                best, best_iou = o, v
+    return best
+
+
+def _gt(clip: Clip, frame: int, track: str | None) -> Obj | None:
+    return next((o for o in clip.gt.get(frame, []) if o.track_id == track), None)
+
+
+def _assign(clip: Clip, frame: int, trace: dict[int, list[Obj]]) -> dict[str, str]:
+    """Reference track -> pipeline track at a frame, one to one, best overlap first (IoU >= MATCH_IOU, same class):
+    one pipeline box cannot stand for two reference objects."""
+    pairs = sorted(((iou(g.box, o.box), g.track_id, o.track_id) for g in clip.gt.get(frame, [])
+                    for o in trace.get(frame, []) if g.object_class == o.object_class), reverse=True)
+    out: dict[str, str] = {}
+    taken: set[str] = set()
+    for v, gid, pid in pairs:
+        if v < MATCH_IOU:
+            break
+        if gid not in out and pid not in taken:
+            out[gid] = pid
+            taken.add(pid)
+    return out
+
+
+def _count_cause(e: RuleEvent, clip: Clip, trace: dict[int, list[Obj]], min_h: float, zone: Zone | None) -> str:
+    """A count event has no object: the detector is to blame when the boxes of that class in the rule's area (the zone
+    or the frame, as the count rule takes them) differ in number."""
+    in_zone = e.detail.get("area", "zone") == "zone" and zone is not None
+
+    def n(objs: Iterable[Obj]) -> int:
+        return sum(1 for o in objs if o.object_class == e.object_class and keep_box(o.box, clip.ignore, min_h)
+                   and (not in_zone or zone.contains(anchor_point(o.box, "bottom_center"))))  # type: ignore[union-attr]
+    return "detector" if n(clip.gt.get(e.frame, [])) != n(trace.get(e.frame, [])) else "rule"
+
+
+def _lookback(clip: Clip, frame: int, seconds: float) -> list[int]:
+    return [f for f in clip.frames if frame - seconds * clip.fps <= f <= frame]
+
+
+def _span(rule: dict[str, Any], tol_s: float) -> float:
+    """How far back an event's cause can lie: the rule's own wait (dwell time, confirmation) plus the match window."""
+    return tol_s + float(rule.get("min_seconds", rule.get("confirm_s", 0.0)) or 0.0)
+
+
+def _pipeline_ids(clip: Clip, frame: int, gt_track: str | None, trace: dict[int, list[Obj]]) -> set[str]:
+    """The pipeline tracks overlapping a reference object at a frame (two when the object got two boxes)."""
+    g = _gt(clip, frame, gt_track)
+    if g is None:
+        return set()
+    return {o.track_id for o in trace.get(frame, []) if o.object_class == g.object_class
+            and iou(g.box, o.box) >= MATCH_IOU}
+
+
+def _ids_changed(ref: RuleEvent, e: RuleEvent, clip: Clip, trace: dict[int, list[Obj]]) -> bool:
+    """Whether the pipeline followed the reference event's objects under other ids than the ones in e."""
+    if e.track_id not in _pipeline_ids(clip, ref.frame, ref.track_id, trace):
+        return True
+    other = ref.detail.get("other_track")
+    return other is not None and e.detail.get("other_track") not in _pipeline_ids(clip, ref.frame, other, trace)
+
+
+def _young(track: str | None, frame: int, seconds: float, clip: Clip, trace: dict[int, list[Obj]]) -> bool:
+    """Whether a pipeline track first appeared within `seconds` before frame: a fresh id, whose rule state is new."""
+    if track is None:
+        return False
+    first = next((f for f in sorted(trace) if any(o.track_id == track for o in trace[f])), None)
+    return first is not None and first >= frame - seconds * clip.fps
+
+
+def _same_tracks(a: RuleEvent, b: RuleEvent) -> bool:
+    return a.track_id == b.track_id and a.detail.get("other_track") == b.detail.get("other_track")
+
+
+def cause_of_false_alarm(e: RuleEvent, clip: Clip, matched: Matched, reference: list[RuleEvent],
+                         trace: dict[int, list[Obj]], *, tol_s: float, radius: float, min_h: float,
+                         rules: dict[str, dict] | None = None, zone: Zone | None = None) -> str:
+    if e.track_id is None:
+        return _count_cause(e, clip, trace, min_h, zone)
+    box = e.detail.get("box")
+    if box is None:
+        return "rule"
+    if not keep_box(box, clip.ignore, min_h):
+        return "unjudged"
+    g = _best(box, e.object_class, clip.gt.get(e.frame, []))
+    if g is None:
+        return "detector"
+    g_other = None
+    if "other_box" in e.detail:
+        g_other = _best(e.detail["other_box"], e.detail.get("other_class"), clip.gt.get(e.frame, []))
+        if g_other is None:
+            return "detector"
+    span = _span((rules or {}).get(e.rule_id, {}), tol_s)
+    got_of = {id(r): got for r, got in matched.pairs}
+    # the same objects' event of this rule in the reference, latest first
+    same = [r for r in reference if r.rule_id == e.rule_id and r.track_id == g.track_id and r.t <= e.t + tol_s
+            and (g_other is None or r.detail.get("other_track") == g_other.track_id)]
+    for ref in sorted(same, key=lambda r: -r.t):
+        fresh = _young(e.track_id, e.frame, span, clip, trace) or _young(
+            e.detail.get("other_track"), e.frame, span, clip, trace)
+        if fresh and _ids_changed(ref, e, clip, trace):
+            return "id_switch"  # a new id on an object that already had this event: the rule fired again
+        got = got_of.get(id(ref))
+        if got is not None and abs(ref.t - e.t) <= tol_s:
+            return "rule" if _same_tracks(got, e) else "duplicate"
+        break
+    if any(_compatible(ref, e, tol_s, radius) is not None and not _same_tracks(got, e) for ref, got in matched.pairs):
+        return "duplicate"  # a real event close by (another object) was already reported
+    return "rule"
+
+
+def cause_of_miss(m: RuleEvent, clip: Clip, pipeline: list[RuleEvent], trace: dict[int, list[Obj]],
+                  rules: dict[str, dict], *, tol_s: float, min_h: float, zone: Zone | None = None) -> str:
+    if m.track_id is None:
+        return _count_cause(m, clip, trace, min_h, zone)
+    span = _span(rules.get(m.rule_id, {}), tol_s)
+    subjects = [m.track_id] + ([m.detail["other_track"]] if m.detail.get("other_track") is not None else [])
+    frames = _lookback(clip, m.frame, span)
+    assigned = {f: _assign(clip, f, trace) for f in {*frames, m.frame}}
+    ids_of: list[set[str]] = []
+    for track in subjects:
+        ids, found, seen = set(), 0, 0
+        for f in frames:
+            g = _gt(clip, f, track)
+            if g is None or not keep_box(g.box, clip.ignore, min_h):
+                continue  # the reference does not judge the object here either
+            seen += 1
+            if track in assigned[f]:
+                found += 1
+                ids.add(assigned[f][track])
+        if track not in assigned[m.frame] or found * 2 < seen:
+            return "detector"
+        ids_of.append(ids)
+    for e in pipeline:  # the same tracks fired near this time: too far in time or place to count, the rule's timing
+        if e.rule_id == m.rule_id and abs(e.t - m.t) <= span and e.track_id in ids_of[0] and (
+                len(ids_of) == 1 or e.detail.get("other_track") in ids_of[1]):
+            return "rule"
+    return "id_switch" if any(len(ids) > 1 for ids in ids_of) else "rule"
+
+
+def attribute(clip: Clip, matched: Matched, reference: list[RuleEvent], pipeline: list[RuleEvent],
+              trace: dict[int, list[Obj]], rules: list[dict], *, tol_s: float, radius: float, min_h: float,
+              zone: Zone | None = None) -> list[dict[str, Any]]:
+    """One entry per false alarm and per miss, with its likely cause (CAUSES). Heuristic, on IoU >= 0.5 between the
+    pipeline's tracked boxes and the reference boxes: it tells where to look, not a verdict."""
+    by_id = {r["id"]: r for r in rules}
+    out = []
+    for e in matched.false_alarms:
+        out.append({"kind": "false_alarm", "event": e, "cause": cause_of_false_alarm(
+            e, clip, matched, reference, trace, tol_s=tol_s, radius=radius, min_h=min_h, rules=by_id, zone=zone)})
+    for m in matched.missed:
+        out.append({"kind": "missed", "event": m, "cause": cause_of_miss(
+            m, clip, pipeline, trace, by_id, tol_s=tol_s, min_h=min_h, zone=zone)})
+    return out
+
+
+def cause_counts(entries: Iterable[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """{"false_alarm": {cause: n}, "missed": {cause: n}} with every possible cause present, zeros included."""
+    out = {"false_alarm": {c: 0 for c in CAUSES}, "missed": {c: 0 for c in MISS_CAUSES}}
+    for x in entries:
+        out[x["kind"]][x["cause"]] += 1
+    return out
