@@ -30,6 +30,7 @@ import numpy as np
 
 from .alerts import Alert, Alerter, AlertsConfig, ClipRecorder, ClipWriter, caption, event_text, render_snapshot
 from .feedback import Feedback, FeedbackConfig
+from .health import CameraHealth, HealthConfig
 from .runtime import (SEG_MIN_PART, AreaHysteresis, Classifier, Detector, MotionTracker, Segmenter, StateSmoother,
                       cpu_name, device_label, package_model, rules_of, sample_step, zone_from_dict)
 
@@ -433,6 +434,7 @@ class Package:
     zone: list[list[float]] | None = None  # normalised polygon, drawn on alert pictures
     lines: dict[str, list[list[float]]] | None = None  # rule id -> its line, drawn on that rule's alert pictures
     version: str = ""  # manifest.json "version", sent with uncertain frames
+    health: Any = None  # rules.json "health" (checked; HealthConfig.parse), None = the defaults
 
 
 def load_package(package_dir: str | Path) -> Package:
@@ -445,19 +447,21 @@ def load_package(package_dir: str | Path) -> Package:
     version = str(manifest.get("version", ""))
     task = rules.get("task") or "detection"
     zone_pts = (rules.get("zone") or {}).get("points") or None
+    health = rules.get("health")
+    HealthConfig.parse(health)  # fail on a bad health section before any camera starts
     if task == "segmentation":
         seg = Segmenter(model_path, classes, imgsz=imgsz, polygon=(rules.get("zone") or {}).get("points"),
                         min_part=float(infer.get("min_part", SEG_MIN_PART)))
         min_area, confirm = float(infer.get("min_area", 0.01)), int(infer.get("confirm", 3))
         AreaHysteresis(classes, min_area=min_area, confirm=confirm)  # fail on bad thresholds before any camera starts
         return Package(task, classes, float(infer.get("per_second", 2.0)),
-                       lambda: AreaMonitor(seg, classes, min_area, confirm), zone_pts, version=version)
+                       lambda: AreaMonitor(seg, classes, min_area, confirm), zone_pts, version=version, health=health)
     if task == "classification":
         clf = Classifier(model_path, classes, imgsz=imgsz, region=rules.get("region"),
                          polygon=(rules.get("zone") or {}).get("points"))
         confirm = int(infer.get("confirm", 3))
         return Package(task, classes, float(infer.get("per_second", 10.0)),
-                       lambda: StateMonitor(clf, confirm), zone_pts, version=version)
+                       lambda: StateMonitor(clf, confirm), zone_pts, version=version, health=health)
     rule_list = rules_of(rules)
     if not rule_list:
         raise ValueError("This package has no event rules (photo project): a camera needs a video project's package.")
@@ -470,7 +474,7 @@ def load_package(package_dir: str | Path) -> Package:
     lines = {r["id"]: r["line"] for r in parsed if r["type"] == "line_cross"}
     rate = float(infer["per_second"]) if infer.get("per_second") else None  # older packages: as fast as it goes
     return Package("detection", classes, rate, lambda: RulesMonitor(det, zone, rule_list), zone_pts,
-                   lines or None, version=version)
+                   lines or None, version=version, health=health)
 
 
 def rss_mb() -> float | None:
@@ -517,6 +521,13 @@ class _Camera:
         self.source = FrameSource(spec, loop=loop, on_frame=self.recorder.offer if self.recorder else None,
                                   per_second=min(rates) if rates else None, **source_options)
         self.monitor = package.new_monitor()
+        # Rules were measured at the target rate: by default the health check's floor is the share of it that the
+        # stats call slow (MIN_RATE_SHARE). Packages without a rate run as fast as they can: no floor.
+        target = min(rates) if rates else None
+        self.health = CameraHealth(HealthConfig.parse(package.health,
+                                                      min_fps=MIN_RATE_SHARE * target if target else None),
+                                   live=self.source.live, started=time.monotonic())
+        self.health_changes = 0
         self.slow_s = 0.0  # stats intervals spent below MIN_RATE_SHARE of the target rate
         self._reconnects_seen = 0
         self.emit, self.started = emit, started
@@ -574,12 +585,16 @@ class _Camera:
             if frame is None:
                 if self.source.status == "ended":
                     break
+                self._check_health(None)
                 continue
             frame_at = self.source.last_frame_at
             # Time of the frame, not of its processing: a file's position in the video, a live frame's arrival.
             t = self.source.last_t if not self.source.live else frame_at - self.started
             if self.source.gap and self.samples:
                 self.monitor.gap()
+                with self._lock:
+                    self.health.gap(time.monotonic())
+            self._check_health(frame)
             start = time.perf_counter()
             try:
                 events = self.monitor.update(frame, self.samples, t)
@@ -602,17 +617,56 @@ class _Camera:
                     self.unsure += unsure
             if self.feedback is not None and dets:
                 self.feedback.offer(self.spec.name, frame, dets, time.monotonic())
+            issues = sorted(self.health.active)
             for ev in events:
                 self.events += 1
                 full = {"id": uuid.uuid4().hex[:12], "camera": self.spec.name,
                         "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "t": round(t, 3),
                         "sample": self.samples - 1, **ev}
+                if issues:  # found while the camera was unwell: its reports can tell these apart
+                    full["health"] = issues
                 self.emit(full)
                 if self.alerter is not None:
                     try:
                         self._alert(full, frame, frame_at)
                     except Exception as exc:  # alerts must never stop the camera
                         self.source.last_error = f"alert: {type(exc).__name__}: {exc}"
+
+    def _check_health(self, frame: np.ndarray | None) -> None:
+        """Feeds the health check; each start or end of an issue becomes an event and, with alerts, a message."""
+        now = time.monotonic()
+        try:
+            with self._lock:
+                changes = self.health.tick(now) if frame is None else self.health.frame(frame, now)
+        except Exception as exc:  # noqa: BLE001 - the health check must never stop the camera
+            self.source.last_error = f"health check: {type(exc).__name__}: {exc}"
+            return
+        if self.health.last_error:
+            self.source.last_error, self.health.last_error = f"health check: {self.health.last_error}", ""
+        for change in changes:
+            self.health_changes += 1
+            # The time base of the camera's rule events: a file's position, a live camera's run time.
+            t = self.source.last_t if not self.source.live else now - self.started
+            ev = {"id": uuid.uuid4().hex[:12], "camera": self.spec.name,
+                  "time": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                  "t": round(t, 3), "type": "camera_health", **change}
+            self.emit(ev)
+            if self.alerter is None:
+                continue
+            try:
+                cfg = self.alerter.config
+                text = caption(cfg.title, self.spec.name, ev, event_text(ev, cfg.language))
+                jpeg = None
+                if frame is not None and change["state"] == "started" and change["issue"] in ("frozen", "blind",
+                                                                                            "shifted"):
+                    jpeg = render_snapshot(frame, zone=self.package.zone, max_width=cfg.snapshot_width)
+                self.alerter.submit(Alert("health", self.spec.name, ev, text, jpeg=jpeg, frame_at=now))
+            except Exception as exc:  # noqa: BLE001 - alerts must never stop the camera
+                self.source.last_error = f"health alert: {type(exc).__name__}: {exc}"
+
+    def health_summary(self) -> dict[str, Any]:
+        with self._lock:
+            return self.health.summary(time.monotonic())
 
     def _alert(self, ev: dict[str, Any], frame: np.ndarray, frame_at: float) -> None:
         cfg = self.alerter.config  # type: ignore[union-attr]
@@ -650,12 +704,14 @@ class _Camera:
         slow = bool(target and src.live and not reconnected and src.status == "live" and fps < MIN_RATE_SHARE * target)
         if slow:
             self.slow_s += seconds
+        with self._lock:
+            health = self.health.summary(time.monotonic())
         return {"camera": self.spec.name, "source": self.spec.shown, "status": src.status,
                 "fps": round(fps, 2), "target_fps": target, "slow": slow, "slow_s": round(self.slow_s, 1),
                 "mean_ms": round(mean, 2), "p95_ms": round(p95, 2),
                 "samples": self.samples, "frames_in": src.frames_in, "dropped": src.dropped,
                 "reconnects": src.reconnects, "events": self.events, "errors": self.errors,
-                "detected": self.detected, "unsure": self.unsure, "last_error": src.last_error}
+                "detected": self.detected, "unsure": self.unsure, "health": health, "last_error": src.last_error}
 
 
 def run_streams(
@@ -718,7 +774,8 @@ def run_streams(
                     band=band) for s in specs]
 
     def alert_stats() -> dict[str, Any]:
-        out: dict[str, Any] = {"channels": alerter.stats() if alerter else []}
+        chans = alerter.stats() if alerter else []
+        out: dict[str, Any] = {"channels": chans, "lost": sum(int(c.get("lost", 0)) for c in chans)}
         if clips is not None:
             out["clips"] = {"written": clips.written, "failed": clips.failed, "last_error": clips.last_error}
         return out
@@ -785,7 +842,8 @@ def run_streams(
               "cameras": [{"camera": c.spec.name, "source": c.spec.shown, "samples": c.samples, "events": c.events,
                            "frames_in": c.source.frames_in, "dropped": c.source.dropped,
                            "reconnects": c.source.reconnects, "errors": c.errors, "detected": c.detected,
-                           "unsure": c.unsure, "last_error": c.source.last_error}
+                           "unsure": c.unsure, "health": c.health_summary(),
+                           "health_changes": c.health_changes, "last_error": c.source.last_error}
                           for c in cams]}
     if alerter is not None:
         result["alerts"] = alert_stats()

@@ -260,7 +260,7 @@ export interface DeviceInfo {
   version: string | null;
   state: "running" | "updating" | "rolled_back" | "update_failed" | "stopped" | "starting" | null;
   frames_received: number;
-  status: { failed_version?: string; reason?: string; stats?: { samples?: number; uncertain?: number; errors?: number } };
+  status: { failed_version?: string; reason?: string; stats?: { samples?: number; uncertain?: number; errors?: number; lost_alerts?: number; camera_issues?: number; issues?: string[] } };
   history: { at: number; state: string; version: string | null; reason: string | null }[];
 }
 

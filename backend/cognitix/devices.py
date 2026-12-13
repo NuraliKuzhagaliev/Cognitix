@@ -31,6 +31,7 @@ import cv2
 import numpy as np
 
 from . import db, service
+from .ml.health import ISSUES as HEALTH_ISSUES
 
 TOKEN_PREFIX = "cgx_"
 MAX_FRAME_BYTES = 8 * 1024 * 1024  # a JPEG; frames are sent at most 1920 px wide (feedback.py)
@@ -511,9 +512,15 @@ def record_status(device: Any, body: Any) -> dict[str, Any]:
     stats = body.get("stats")
     if isinstance(stats, dict):
         status["stats"] = {k: stats[k] for k in ("samples", "uncertain", "events", "errors", "cameras", "uptime_s",
-                                                 "detected", "unsure")
+                                                 "detected", "unsure", "lost_alerts", "camera_issues")
                            if isinstance(stats.get(k), (int, float)) and not isinstance(stats[k], bool)
                            and math.isfinite(stats[k]) and 0 <= stats[k] <= MAX_COUNT}
+        for key in ("lost_alerts", "camera_issues"):  # counts: whole numbers
+            if key in status["stats"]:
+                status["stats"][key] = int(status["stats"][key])
+        issues = stats.get("issues")
+        if isinstance(issues, list) and all(isinstance(i, str) for i in issues):
+            status["stats"]["issues"] = sorted(set(issues) & set(HEALTH_ISSUES))
         if isinstance(stats.get("run_id"), str) and _RUN_ID.fullmatch(stats["run_id"]):
             status["stats"]["run_id"] = stats["run_id"]
         if isinstance(stats.get("run_version"), str) and _VERSION.match(stats["run_version"]):

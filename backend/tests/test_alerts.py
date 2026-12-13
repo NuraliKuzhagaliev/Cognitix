@@ -449,7 +449,7 @@ def test_packaged_runner_alert_flags(tmp_path: Path, http: FakeHttp) -> None:
     log = tmp_path / "alerts.jsonl"
     proc = subprocess.run([sys.executable, "run.py", "--stream", str(video), "--alerts", str(good), "--alerts-log",
                            str(log)], cwd=pkg, capture_output=True, text=True, timeout=60)
-    assert proc.returncode == 0 and "alerts webhook1: 0 sent, 0 failed" in proc.stdout, proc.stderr
+    assert proc.returncode == 0 and "alerts webhook1: 0 sent, 0 lost" in proc.stdout, proc.stderr
     proc = subprocess.run([sys.executable, "run.py", "--video", str(video), "--alerts", str(good)], cwd=pkg,
                           capture_output=True, text=True, timeout=60)
     assert proc.returncode == 2 and "--alerts works with --stream" in proc.stderr

@@ -17,6 +17,7 @@ _EVENTS_SRC = _ML_DIR.parent / "events.py"
 _STREAM_SRC = _ML_DIR / "stream.py"
 _ALERTS_SRC = _ML_DIR / "alerts.py"
 _FEEDBACK_SRC = _ML_DIR / "feedback.py"
+_HEALTH_SRC = _ML_DIR / "health.py"
 _DEVICE_SRC = _ML_DIR / "device.py"
 
 RUNTIME_REQUIREMENTS = "numpy>=1.26\nopencv-python-headless>=4.8\nonnxruntime>=1.17\n"
@@ -217,12 +218,17 @@ def run_cameras(args: argparse.Namespace) -> int:
             return ""
         return f", unsure {100.0 * c.get('unsure', 0) / c['samples']:.1f}%"
 
+    def health_text(c: dict) -> str:
+        issues = (c.get("health") or {}).get("issues") or []
+        return f", PROBLEM: {', '.join(issues)}" if issues else ""
+
     def on_stats(st: dict) -> None:
         cams = "; ".join(f"{c['camera']} {c['status']} {c['fps']} FPS {c['mean_ms']} ms, dropped {c['dropped']}, "
-                         f"reconnects {c['reconnects']}, events {c['events']}" + unsure_text(c) for c in st["cameras"])
+                         f"reconnects {c['reconnects']}, events {c['events']}" + unsure_text(c) + health_text(c)
+                         for c in st["cameras"])
         print(f"{st['time']}  up {st['uptime_s']:.0f} s, memory {st['rss_mb']} MB  |  {cams}", flush=True)
         for ch in st.get("alerts", {}).get("channels", []):
-            print(f"    alerts {ch['channel']}: sent {ch['sent']}, failed {ch['failed']}, queued {ch['queued']}, "
+            print(f"    alerts {ch['channel']}: sent {ch['sent']}, lost {ch.get('lost', 0)}, queued {ch['queued']}, "
                   f"p95 {ch['latency_p95_s']} s" + (f", last error: {ch['last_error']}" if ch["last_error"] else ""),
                   flush=True)
         fb = st.get("feedback")
@@ -251,10 +257,14 @@ def run_cameras(args: argparse.Namespace) -> int:
     for c in result["cameras"]:
         print(f"{c['camera']}: {c['samples']} frames processed, {c['events']} event(s), {c['dropped']} dropped, "
               f"{c['reconnects']} reconnect(s), {c['errors']} error(s)" + unsure_text(c))
+        spent = {k: v for k, v in (c.get("health") or {}).get("issue_s", {}).items() if v}
+        if spent:
+            print("  camera problems (seconds): " + ", ".join(f"{k} {v:g}" for k, v in spent.items()))
         if c["last_error"]:
             print(f"  last error: {c['last_error']}")
     for ch in result.get("alerts", {}).get("channels", []):
-        print(f"alerts {ch['channel']}: {ch['sent']} sent, {ch['failed']} failed, {ch['dropped']} dropped; latency "
+        print(f"alerts {ch['channel']}: {ch['sent']} sent, {ch.get('lost', 0)} lost ({ch['dropped']} dropped: queue full, "
+              f"{ch.get('expired', 0)} too old, {ch.get('stopped', 0)} at the stop, the rest failed); latency "
               f"p50 {ch['latency_p50_s']} s, p95 {ch['latency_p95_s']} s, max {ch['latency_max_s']} s")
     fb = result.get("feedback")
     if fb:
@@ -700,6 +710,7 @@ def build_package(
         "cognitix_runtime/stream.py": _STREAM_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/alerts.py": _ALERTS_SRC.read_text(encoding="utf-8"),
         "cognitix_runtime/feedback.py": _FEEDBACK_SRC.read_text(encoding="utf-8"),
+        "cognitix_runtime/health.py": _HEALTH_SRC.read_text(encoding="utf-8"),
         "device.py": _DEVICE_SRC.read_text(encoding="utf-8"),
         "alerts.example.json": json.dumps(ALERTS_EXAMPLE, indent=2),
     }

@@ -84,22 +84,51 @@ _TEXTS = {
            "dwell": "{cls} in the zone for {seconds} s", "line_cross": "{cls} crossed the line ({direction})",
            "forward": "along the arrow", "backward": "against the arrow",
            "count": "{count} × {cls} at once in the {area}", "missing": "{cls} without {required}",
-           "proximity": "{cls} near {other} ({distance} of the frame)"},
+           "proximity": "{cls} near {other} ({distance} of the frame)",
+           "no_frames": "no frames for {seconds} s", "frozen": "the picture has not changed for {seconds} s",
+           "blind": "the camera sees almost nothing (covered, out of focus or too dark)",
+           "shifted": "the camera view moved ({move} of the frame): zone and lines no longer fit",
+           "slow": "processed at {fps} frames/s, below the minimum {min_fps}",
+           "health_ended": "back to normal ({issue}: {seconds} s)"},
     "ru": {"zone_entry": "{cls}: вход в зону", "state": "состояние: {before}{to}", "appeared": "{cls}: появился, "
            "{area} {measure}", "cleared": "{cls}: убран", "test": "Проверка оповещений: канал работает",
            "clip": "Клип события", "zone": "зоны", "frame": "кадра",
            "dwell": "{cls}: в зоне {seconds} с", "line_cross": "{cls}: пересёк линию ({direction})",
            "forward": "по стрелке", "backward": "против стрелки",
            "count": "{cls}: {count} одновременно в {area}", "missing": "{cls} без {required}",
-           "proximity": "{cls} рядом с {other} ({distance} кадра)"},
+           "proximity": "{cls} рядом с {other} ({distance} кадра)",
+           "no_frames": "нет кадров {seconds} с", "frozen": "картинка не меняется {seconds} с",
+           "blind": "камера почти ничего не видит (закрыта, не в фокусе или слишком темно)",
+           "shifted": "вид камеры сдвинулся ({move} кадра): зона и линии больше не совпадают",
+           "slow": "обработка {fps} кадров/с, ниже минимума {min_fps}",
+           "health_ended": "снова в норме ({issue}: {seconds} с)"},
 }
 _AREA = {"en": {"zone": "zone", "frame": "frame"}, "ru": {"zone": "зоне", "frame": "кадре"}}
+_ISSUE = {"en": {"no_frames": "no frames", "frozen": "frozen picture", "blind": "camera blind",
+                 "shifted": "view moved", "slow": "slow processing"},
+          "ru": {"no_frames": "нет кадров", "frozen": "застывшая картинка", "blind": "камера не видит",
+                 "shifted": "сдвиг вида", "slow": "медленная обработка"}}
+
+
+def health_text(ev: dict[str, Any], language: str = "en") -> str:
+    """One line about a camera health change (ml/health.py)."""
+    t = _TEXTS.get(language, _TEXTS["en"])
+    issue = str(ev.get("issue", ""))
+    seconds = f"{float(ev.get('seconds', 0)):.0f}"
+    if ev.get("state") == "ended":
+        return t["health_ended"].format(issue=_ISSUE.get(language, _ISSUE["en"]).get(issue, issue), seconds=seconds)
+    if issue not in _ISSUE["en"]:
+        return f"camera health: {issue}"
+    return t[issue].format(seconds=seconds, move=f"{float(ev.get('move', 0)) * 100:.1f}%",
+                           fps=ev.get("fps", "?"), min_fps=ev.get("min_fps", "?"))
 
 
 def event_text(ev: dict[str, Any], language: str = "en") -> str:
     """One line saying what happened, in the config's language."""
     t = _TEXTS.get(language, _TEXTS["en"])
     kind = ev.get("type", "")
+    if kind == "camera_health":
+        return health_text(ev, language)
     if kind == "state":
         before = f"{ev['from']} → " if ev.get("from") else ""
         return t["state"].format(before=before, to=ev.get("to", "?"))
@@ -289,7 +318,7 @@ def _check_url(url: Any, what: str) -> str:
     return url
 
 
-_COMMON_KEYS = {"type", "name", "events", "cameras", "send_clip", "min_interval_s", "burst"}
+_COMMON_KEYS = {"type", "name", "events", "cameras", "send_clip", "min_interval_s", "burst", "health"}
 
 
 class Channel:
@@ -311,6 +340,7 @@ class Channel:
             raise ValueError(f"unknown event type(s) {sorted(bad)}; known: {', '.join(EVENT_TYPES)}")
         self.cameras = _names(cfg, "cameras")
         self.send_clip = _flag(cfg, "send_clip", send_clip)
+        self.health = _flag(cfg, "health", True)  # camera health alerts (ml/health.py); not filtered by "events"
         # Rate limit as a token bucket: up to `burst` sends at once, then one per `min_interval_s` (0 = no limit).
         self.min_interval_s = _num(cfg, "min_interval_s", min_interval_s, 0, 3600)
         self.burst = _num(cfg, "burst", burst, 1, 100, integer=True)
@@ -326,6 +356,8 @@ class Channel:
             return False
         if self.cameras is not None and alert.camera not in self.cameras:
             return False
+        if alert.kind == "health":
+            return self.health
         return self.events is None or alert.event.get("type") in self.events
 
     def send(self, alert: Alert) -> None:
@@ -615,6 +647,7 @@ class _Sender:
         self.abort = threading.Event()
         self.inflight: Alert | None = None
         self.sent = self.failed = self.dropped = 0
+        self.expired = self.stopped = 0  # parts of `failed`: too old to send, and not sent because of the stop
         self.last_error = ""
         self.latencies: deque[float] = deque(maxlen=LATENCY_WINDOW)
         self.thread = threading.Thread(target=self._run, name=f"alert-{channel.name}", daemon=True)
@@ -625,6 +658,7 @@ class _Sender:
         with self.cond:
             if self.closing:
                 self.failed += 1
+                self.stopped += 1
                 late = True
             else:
                 late = False
@@ -677,10 +711,15 @@ class _Sender:
                 self.inflight = None
                 self.cond.notify_all()
 
-    def _finish(self, alert: Alert, *, ok: bool, attempts: int, error: str = "") -> None:
+    def _finish(self, alert: Alert, *, ok: bool, attempts: int, error: str = "", expired: bool = False,
+                stopped: bool = False) -> None:
         with self.cond:
             if self.abandoned and self.inflight is alert:
                 return  # close() already reported it as not sent
+            self.expired += expired
+            self.stopped += stopped
+            if self.inflight is alert:
+                self.inflight = None  # its outcome is counted: a close() from now on must not count it again
             if ok:
                 self.sent += 1
                 if alert.kind != "clip":
@@ -693,7 +732,7 @@ class _Sender:
     def _deliver(self, alert: Alert) -> None:
         age = time.monotonic() - alert.created
         if age > self.max_age_s:  # waited out an outage in the queue: too old to be useful
-            self._finish(alert, ok=False, attempts=0, error=f"expired: {age:.0f} s old")
+            self._finish(alert, ok=False, attempts=0, error=f"expired: {age:.0f} s old", expired=True)
             return
         attempt = 0
         while True:
@@ -708,11 +747,14 @@ class _Sender:
                 age = time.monotonic() - alert.created
                 if exc.permanent or age + delay > self.max_age_s or self.abort.is_set():
                     why = "" if exc.permanent or self.abort.is_set() else f" (gave up after {age:.0f} s)"
-                    self._finish(alert, ok=False, attempts=attempt, error=str(exc) + why)
+                    self._finish(alert, ok=False, attempts=attempt, error=str(exc) + why,
+                                 expired=not exc.permanent and not self.abort.is_set(),
+                                 stopped=not exc.permanent and self.abort.is_set())
                     return
                 self.last_error = self.channel.hide(str(exc))
                 if self.abort.wait(delay):
-                    self._finish(alert, ok=False, attempts=attempt, error=f"{exc} (stopped before a retry)")
+                    self._finish(alert, ok=False, attempts=attempt, error=f"{exc} (stopped before a retry)",
+                                 stopped=True)
                     return
                 continue
             except Exception as exc:  # a bug in a channel (or a clip file gone) must not kill its thread
@@ -738,6 +780,7 @@ class _Sender:
             if inflight is not None:
                 self.abandoned = True
             self.failed += len(left) + (1 if inflight is not None else 0)
+            self.stopped += len(left) + (1 if inflight is not None else 0)
         for alert in left:
             self._report(alert, ok=False, attempts=0, error="not sent: stopped")
         if inflight is not None:
@@ -749,9 +792,10 @@ class _Sender:
             lat = sorted(self.latencies)
             queued = len(self.queue) + (1 if self.inflight is not None else 0)
             sent, failed, dropped, last_error = self.sent, self.failed, self.dropped, self.last_error
+            expired, stopped = self.expired, self.stopped
         p = (lambda q: round(lat[min(len(lat) - 1, int(round(q * (len(lat) - 1))))], 3) if lat else None)
         return {"channel": self.channel.name, "type": self.channel.kind, "sent": sent, "failed": failed,
-                "dropped": dropped, "queued": queued, "latency_p50_s": p(0.5), "latency_p95_s": p(0.95),
+                "dropped": dropped, "expired": expired, "stopped": stopped, "lost": dropped + failed, "queued": queued, "latency_p50_s": p(0.5), "latency_p95_s": p(0.95),
                 "latency_max_s": round(lat[-1], 3) if lat else None, "last_error": last_error}
 
 

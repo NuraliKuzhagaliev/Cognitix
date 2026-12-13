@@ -198,6 +198,21 @@ export function Devices() {
                           {t("devices.failedWhy", { v: d.status.failed_version, why: d.status.reason ?? "" })}
                         </div>
                       )}
+                      {!!d.status.stats?.camera_issues && (
+                        <div style={{ fontSize: 12, marginTop: 4, maxWidth: 360, color: "var(--warn)" }}>
+                          {t("devices.cameraIssues", {
+                            n: d.status.stats.camera_issues,
+                            what: d.status.stats.issues?.length
+                              ? d.status.stats.issues.map((i) => t(`devices.issue.${i}` as PartKey)).join(", ")
+                              : t("devices.issue.other"),
+                          })}
+                        </div>
+                      )}
+                      {!!d.status.stats?.lost_alerts && (
+                        <div style={{ fontSize: 12, marginTop: 4, maxWidth: 360, color: "var(--warn)" }}>
+                          {t("devices.lostAlerts", { n: d.status.stats.lost_alerts })}
+                        </div>
+                      )}
                     </td>
                     <td className="mono">{d.version ?? "—"}</td>
                     <td className="wide-only">{ago(d.last_seen)}</td>

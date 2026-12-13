@@ -261,6 +261,10 @@ def summary(st: dict[str, Any] | None) -> dict[str, Any]:
             "uncertain": int(fb.get("saved", 0)), "uptime_s": float(st.get("uptime_s", 0.0)),
             "detected": sum(int(c.get("detected", 0)) for c in cams),
             "unsure": sum(int(c.get("unsure", 0)) for c in cams),
+            # Alerts that never reached anyone (queue full, too old, failed) and cameras with a health issue now.
+            "lost_alerts": int((st.get("alerts") or {}).get("lost", 0)),
+            "camera_issues": sum(1 for c in cams if (c.get("health") or {}).get("issues")),
+            "issues": sorted({i for c in cams for i in (c.get("health") or {}).get("issues") or []}),
             **({"band": st["band"]} if isinstance(st.get("band"), list) else {}),
             **({"at": st["time"]} if isinstance(st.get("time"), str) else {})}
 
