@@ -1,0 +1,163 @@
+{
+ "about": "Verdicts on the MEVA review sample (scripts/bench_meva.py sample): was the event right by its rule's definition (the person or vehicle really crossed into the zone, stayed 20 s, 3 or more people were in view)? Judged on the event's pictures (2-4 frames with the zone and the tracked box). Not blind: when judged, the picture names said which set (baseline, only one tracker) the event came from; they have neutral shuffled names since. Event ids, not pictures, key the verdicts.",
+ "reviewer": "Claude (Opus 5.5), from the pictures; not a human. To be checked by a person (plan, stage A).",
+ "date": "2026-12-14",
+ "verdicts": {
+  "motion|2018-03-11.16-25-02.16-30-01.school.G638|enter|1104|t27": {
+   "verdict": "unclear",
+   "why": "a child at the door on the zone's top edge; steps in and back out of view within a second"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.admin.G329|enter|7494|t3": {
+   "verdict": "true",
+   "why": "walks down the stairs into the zone"
+  },
+  "motion|2018-03-11.16-15-00.16-20-00.school.G421|enter|6378|t75": {
+   "verdict": "true",
+   "why": "walks from the door into the hall zone"
+  },
+  "motion|2018-03-11.16-20-01.16-25-01.admin.G329|enter|444|t2": {
+   "verdict": "true",
+   "why": "comes from below the zone (under the camera) into it"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|enter|5424|t56": {
+   "verdict": "true",
+   "why": "steps from the path at the bottom edge into the zone and stays inside"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|enter|5316|t65": {
+   "verdict": "false",
+   "why": "walks along the bottom edge; the anchor grazes the edge and is outside again a second later"
+  },
+  "motion|2018-03-11.16-35-00.16-40-00.school.G421|enter|3282|t30": {
+   "verdict": "true",
+   "why": "walks from the right side into the zone"
+  },
+  "motion|2018-03-11.16-20-01.16-25-01.admin.G329|enter|2010|t12": {
+   "verdict": "true",
+   "why": "walks down the stairs into the zone"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|enter|4326|t35": {
+   "verdict": "true",
+   "why": "walks from the path up into the zone"
+  },
+  "motion|2018-03-11.16-20-01.16-25-01.admin.G329|enter|432|t3": {
+   "verdict": "true",
+   "why": "comes from below the zone into it"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|dwell|4830|t38": {
+   "verdict": "true",
+   "why": "walks across the parking lot inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|dwell|8304|t102": {
+   "verdict": "true",
+   "why": "walks up the parking lot inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-20-01.16-25-01.school.G328|dwell|6156|t54": {
+   "verdict": "true",
+   "why": "walks down the parking lot inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|dwell|8670|t110": {
+   "verdict": "true",
+   "why": "walks across the lot inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-15-01.16-20-01.school.G328|dwell|7650|t52": {
+   "verdict": "true",
+   "why": "walks left inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|dwell|4920|t35": {
+   "verdict": "true",
+   "why": "walks up the lot inside the zone for 20 s"
+  },
+  "motion|2018-03-11.16-20-00.16-25-00.school.G421|crowd|336|None": {
+   "verdict": "true",
+   "why": "4 people at the entrance"
+  },
+  "motion|2018-03-11.16-15-08.16-20-08.hospital.G436|crowd|1572|None": {
+   "verdict": "true",
+   "why": "3 people on the path"
+  },
+  "motion|2018-03-11.16-25-01.16-30-01.school.G328|crowd|4116|None": {
+   "verdict": "true",
+   "why": "3 people"
+  },
+  "motion|2018-03-11.16-40-01.16-45-01.admin.G329|crowd|1290|None": {
+   "verdict": "true",
+   "why": "3 people (one hidden behind another at 0 s)"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|crowd|5226|None": {
+   "verdict": "true",
+   "why": "4 people"
+  },
+  "motion|2018-03-11.16-35-08.16-40-08.hospital.G436|crowd|6726|None": {
+   "verdict": "true",
+   "why": "3 people (two far away together)"
+  },
+  "motion|2018-03-11.16-20-08.16-25-08.hospital.G436|crowd|5736|None": {
+   "verdict": "true",
+   "why": "3 people"
+  },
+  "motion|2018-03-11.16-15-00.16-19-59.school.G638|crowd|8964|None": {
+   "verdict": "true",
+   "why": "4 people"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|crowd|4122|None": {
+   "verdict": "true",
+   "why": "4 people"
+  },
+  "motion|2018-03-11.16-30-08.16-35-08.hospital.G301|car|4872|t15": {
+   "verdict": "true",
+   "why": "a car drives in from the left"
+  },
+  "motion|2018-03-11.16-25-08.16-30-08.hospital.G301|car|3498|t19": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-25-08.16-30-08.hospital.G301|car|6828|t30": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-15-08.16-20-08.hospital.G301|car|8700|t30": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-20-08.16-25-08.hospital.G301|car|2868|t11": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-20-08.16-25-08.hospital.G436|car|582|t10": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-35-01.16-40-01.school.G328|car|6168|t84": {
+   "verdict": "true",
+   "why": "a car drives in from the left"
+  },
+  "motion|2018-03-11.16-15-08.16-20-08.hospital.G436|car|8196|t115": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-40-08.16-45-08.hospital.G301|car|8232|t41": {
+   "verdict": "true",
+   "why": "a car drives in from the bottom"
+  },
+  "motion|2018-03-11.16-40-08.16-45-08.hospital.G301|car|5388|t30": {
+   "verdict": "true",
+   "why": "a car drives in from the left"
+  },
+  "motion|2018-03-11.16-25-01.16-30-01.school.G328|enter|4056|t46": {
+   "verdict": "false",
+   "why": "already inside the zone for 2 s before the event: a second entry for the same walker"
+  },
+  "motion|2018-03-11.16-20-01.16-25-01.admin.G329|enter|618|t3": {
+   "verdict": "false",
+   "why": "walking away towards the door; a box cut short by the person in front put the anchor outside, then inside"
+  },
+  "motion|2018-03-11.16-20-00.16-25-00.school.G421|enter|636|t38": {
+   "verdict": "true",
+   "why": "walks from the left into the zone (the IoU tracker split the track)"
+  },
+  "iou|2018-03-11.16-35-01.16-40-01.school.G328|dwell|5868|t77": {
+   "verdict": "true",
+   "why": "stands on the grass inside the zone for 20 s"
+  }
+ }
+}

@@ -65,7 +65,7 @@ The oracle on UA-DETRAC B at a higher sampling rate: 12.5/s — 12 false alarms 
 
 Same detections, `MotionTracker`. Its parameters (gate 0.5, new_gate 1.0, max_ratio 1.6, smooth 0.5) were set once
 before its first run and not swept. Its design, though, came from looking at these test sets (the IoU overlaps of fold
-B), and no third dataset confirms the gain yet:
+B). MEVA (real calm cameras, below) supports the gain in direction, on a small sample:
 
 | Run | Cameras | Hours | Reference events | False alarms / h (95%: Poisson; cameras) | Missed (95%: Wilson; cameras) |
 |---|---|---|---|---|---|
@@ -243,6 +243,49 @@ the option was not measured on the closed test.
 **Saved projects:** a rule saved before this change has no `dedupe_radius`, so the next event check gives it 0.08:
 the same rule version then gives fewer events, and verdicts on events that are no longer produced go with them.
 
+## MEVA: false alarms per hour on real cameras, stock YOLO11n (2026-12-14)
+MEVA (CC BY 4.0) is the closed test of real fixed cameras: 8 cameras at a school, an admin building, a hospital and a
+bus stop, 6 five-minute clips each, 4.0 h at 30 fps, measured once. Nothing was tuned on it. Detector: stock YOLO11n
+with COCO weights (640, conf 0.25; car, truck, bus and motorcycle count as "vehicle"), so this is the baseline before
+detectors are compared. Rules (`benchmarks/events/meva.json`, fixed before the run, with the same zone, thresholds and
+sampling step of 5/s as the other sets): a person enters the zone, a person stays 20 s, 3 or more people in view for
+3 s, a vehicle enters the zone.
+
+MEVA boxes exist only for actors of 37 scripted activities while the activity lasts, so they cannot be the reference
+for every event. Instead (`scripts/bench_meva.py`):
+- events per hour are counted exactly; intervals resample whole cameras and add the count's Poisson spread;
+- false alarms come from a random sample of 10 events per rule (seed 0), judged on 2–4 frames each by Claude, not a
+  human (`benchmarks/meva_review.json`): per rule, events per hour x the false share; the interval draws cameras and
+  the share (Jeffreys beta) together;
+- the trackers are compared on the events only one of them reports (all of them reviewed);
+- misses are measured only where the annotation is complete: an actor in the zone for at least 22 s during a long
+  activity (talking, texting, reading) must get the 20 s event within 24 s of the stay's start.
+
+| Rule | Events / h, motion (95%, cameras) | IoU tracker | Reviewed: false / judged | False alarms / h (95%) |
+|---|---|---|---|---|
+| person enters the zone | 9.7 (1.4–19.7) | 8.7 | 1 / 9 (1 unclear) | 1.1 (0.1–5.1) |
+| person in the zone 20 s | 1.5 (0.0–5.2) | 0.5 | 0 / 6 | 0 (0–0.8) |
+| 3+ people in view 3 s | 2.2 (0.6–4.9) | 2.2 | 0 / 9 | 0 (0–0.6) |
+| vehicle enters the zone | 4.0 (0.6–9.2) | 4.0 | 0 / 10 | 0 (0–1.0) |
+| **all** | **17.5** | 15.5 | 1 / 34 | **1.1 (0.2–5.6)**; 1.9 (0.4–7.1) if "unclear" is false |
+
+- **About 1 false alarm per camera-hour** on these calm scenes with the stock model, against the target of ~0.1. Every
+  false one seen is the same thing: a person walking along the bottom edge of the zone on one camera (G328), whose
+  foot point grazes the edge. The number depends on where the generic zone happens to cut each scene, and the events
+  are far from even: 17 of the 39 entries come from one camera, 4 cameras give none.
+- **Long stays are all missed, by both trackers: 0 of 5 activities (10 actors), all on one camera (G328).** The
+  detector finds these people on only 1–35% of the frames of their stay (far, standing, close together; boxes 3–11%
+  of the frame high), so no track lasts 20 s: the longest one-id run is 12 s. This is the detector, not the tracker.
+  Two dwell events did come, 62 s and 176 s into stays of 64 s and 180 s: too late to count.
+- **Tracker:** the two differ on 10 of about 70 events. The motion tracker's own 9: 6 true (5 of them 20-s stays the
+  IoU tracker splits), 3 false (a walker on the zone edge entering again); the IoU tracker's own 1: true. So on real
+  calm cameras the motion tracker keeps people longer (6 against 2 stay events, all checked true) at the cost of a few
+  re-entries. A small sample: it supports the gain measured on the roads, it does not size it.
+- **Not measured here:** misses of entries and vehicles (no complete reference), the thermal cameras, a human review.
+  The review was not blind (the pictures were named by set when judged; they have neutral, shuffled names since).
+  COCO's car, truck and bus are kept apart in the detector's per-class NMS, so one vehicle can carry two "vehicle"
+  boxes (2,862 such pairs in 72,039 frames); no extra vehicle event came from it.
+
 ## Limitations
 - `MotionTracker` has known weak spots (QA, pinned by tests):
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).
@@ -266,6 +309,9 @@ python scripts/bench_events.py evaluate --set detrac-A --dets data/bench/dets/de
 python scripts/bench_events.py evaluate --set detrac-A --out data/bench/reports/detrac-A-oracle.json   # oracle
 python scripts/bench_events.py summary data/bench/reports/*.json
 python scripts/bench_events.py causes --set warehouse --dets data/bench/dets/warehouse --package --out data/bench/reports/warehouse-causes.json
+python scripts/bench_events.py detect --set meva --model data/bench/models/yolo11n-coco.onnx --out data/bench/dets/meva-yolo11n-coco
+python scripts/bench_meva.py sample --dets data/bench/dets/meva-yolo11n-coco   # counts + review pictures
+python scripts/bench_meva.py report --dets data/bench/dets/meva-yolo11n-coco   # with benchmarks/meva_review.json
 ```
 Times on the laptop: training 50–90 min per model on an RTX 4060 Laptop GPU. Detection is 28–38 ms per frame on the
 CPU (one process; several processes in parallel were ten times slower per frame). Evaluation takes about a minute

@@ -1,0 +1,22 @@
+{
+  "about": "MEVA real fixed cameras (closed test). Rules and zone fixed before any result was seen; the same for every camera. The reference boxes exist only for actors of annotated activities while the activity lasts, so false alarms are judged by review of a sample, and misses only for long stays of annotated actors (see docs/BENCHMARK_EVENTS.md).",
+  "classes": ["person", "vehicle"],
+  "coco_vehicle": ["car", "truck", "bus", "motorcycle"],
+  "fps": 30,
+  "step": 6,
+  "min_h": 0.02,
+  "conf": 0.25,
+  "tol_s": 2.0,
+  "radius": 0.1,
+  "zone": {"name": "ground", "points": [[0.2, 0.45], [0.8, 0.45], [0.95, 0.95], [0.05, 0.95]]},
+  "rules": [
+    {"id": "enter", "type": "zone_entry", "name": "person enters the zone", "object_class": "person"},
+    {"id": "dwell", "type": "dwell", "name": "person in the zone 20 s", "object_class": "person", "min_seconds": 20},
+    {"id": "crowd", "type": "count", "name": "3 or more people in view", "object_class": "person", "min_count": 3,
+     "area": "frame", "confirm_s": 3},
+    {"id": "car", "type": "zone_entry", "name": "vehicle enters the zone", "object_class": "vehicle"}
+  ],
+  "long_stay": {"activities": ["person_talks_to_person", "person_texts_on_phone", "person_talks_on_phone",
+                               "person_reads_document", "person_sits_down"],
+                "min_inside_s": 22}
+}

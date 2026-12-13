@@ -3,6 +3,8 @@
 Data (downloaded separately, see docs/DATASETS.md), under data/external/benchmark/:
   detrac/  UA-DETRAC: DETRAC-{Train,Test}-Annotations-XML.zip and images/DETRAC-Images/MVI_*/img*.jpg
   paiss/MTMC_Tracking_2026/{train,val}/Warehouse_*/  NVIDIA PhysicalAI-SmartSpaces (synthetic warehouse)
+  meva/videos/*.r13.avi, meva/annotations/*.{geom,types,activities}.yml  MEVA real cameras (closed test only;
+        `detect --set meva` with a COCO model, then scripts/bench_meva.py)
 
 Steps (from the repo root, .venv/Scripts/python scripts/bench_events.py <step> ...):
   prepare-detrac --fold A|B      training set from one half of the UA-DETRAC sites (A: the official train split)
@@ -41,6 +43,7 @@ from cognitix.ml.runtime import zone_from_dict  # noqa: E402
 DATA = ROOT / "data" / "external" / "benchmark"
 DETRAC = DATA / "detrac"
 PAISS = DATA / "paiss" / "MTMC_Tracking_2026"
+MEVA = DATA / "meva"
 WORK = ROOT / "data" / "bench"
 CONFIG = ROOT / "benchmarks" / "events"
 GREY = 114
@@ -63,11 +66,94 @@ WAREHOUSE_TUNE = {
     "train/Warehouse_010": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0006", "Camera_0007", "Camera_0008", "Camera_0009", "Camera_0010"],
     "train/Warehouse_011": ["Camera_0000", "Camera_0001", "Camera_0002", "Camera_0003", "Camera_0004", "Camera_0005", "Camera_0006", "Camera_0007", "Camera_0008", "Camera_0009"],
 }
-SETS = ["detrac-A", "detrac-B", "warehouse", "warehouse-val"]
+SETS = ["detrac-A", "detrac-B", "warehouse", "warehouse-val", "meva"]
 
 
 def config_kind(set_name: str) -> str:
+    if set_name == "meva":
+        return "meva"
     return "warehouse" if set_name.startswith("warehouse") else "detrac"
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# MEVA (real cameras; the boxes exist only for actors of annotated activities, while the activity lasts)
+# --------------------------------------------------------------------------------------------------------------------
+
+_GEOM = re.compile(r"id1:\s*(\d+).*?ts0:\s*(\d+).*?g0:\s*(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)\s+(-?[\d.]+)")
+_TYPE = re.compile(r"id1:\s*(\d+).*?cset3:\s*\{\s*([a-z_]+):")
+
+
+def meva_videos() -> list[Path]:
+    """The closed-test clips: every downloaded video of the cameras benchmarks/splits.json puts in MEVA's test."""
+    import dataset_manifest as M
+
+    rule = json.loads(M.SPLITS.read_text(encoding="utf-8"))["datasets"]["meva"]
+    cams = {c.split("/")[1]: c for c in rule["test"]}
+    out = sorted(p for p in (MEVA / "videos").glob("*.r13.avi") if p.name.split(".")[-3] in cams)
+    if len(out) != 48:  # the downloaded set is pinned: 8 cameras x 6 five-minute slots
+        raise SystemExit(f"expected the 48 MEVA test clips, found {len(out)}")
+    return out
+
+
+def meva_annotation(stem: str, kind: str) -> Path:
+    return MEVA / "annotations" / f"{stem}.{kind}.yml"
+
+
+def meva_boxes(stem: str, size: tuple[int, int]) -> dict[int, list[tuple[str, str, B.Box]]]:
+    """frame -> (actor id, person | vehicle, normalised box) of the annotated actors."""
+    types = {m.group(1): m.group(2) for m in _TYPE.finditer(meva_annotation(stem, "types").read_text(encoding="utf-8"))}
+    w, h = size
+    out: dict[int, list[tuple[str, str, B.Box]]] = {}
+    for line in meva_annotation(stem, "geom").read_text(encoding="utf-8").splitlines():
+        m = _GEOM.search(line) if "geom:" in line else None
+        if m is None or types.get(m.group(1)) not in ("person", "vehicle"):
+            continue
+        x1, y1, x2, y2 = (float(v) for v in m.group(3, 4, 5, 6))
+        box = (max(0.0, x1 / w), max(0.0, y1 / h), min(1.0, x2 / w), min(1.0, y2 / h))
+        out.setdefault(int(m.group(2)), []).append((m.group(1), types[m.group(1)], box))
+    return out
+
+
+def meva_activities(stem: str) -> list[dict[str, Any]]:
+    """[{name, start, end (frames), actors: [id]}] of a clip."""
+    import yaml
+
+    out = []
+    for row in yaml.safe_load(meva_annotation(stem, "activities").read_text(encoding="utf-8")) or []:
+        act = row.get("act") if isinstance(row, dict) else None
+        if not act:
+            continue
+        start, end = act["timespan"][0]["tsr0"]
+        out.append({"name": next(iter(act["act2"])), "start": int(start), "end": int(end),
+                    "actors": [str(a["id1"]) for a in act.get("actors", [])]})
+    return out
+
+
+def meva_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
+    cfg = load_config("meva")
+    out = []
+    for video in meva_videos():
+        stem = video.name[: -len(".r13.avi")]
+        cap = cv2.VideoCapture(str(video))
+        n, size = int(cap.get(cv2.CAP_PROP_FRAME_COUNT)), (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)),
+                                                          int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)))
+        cap.release()
+        if n <= 0:
+            raise SystemExit(f"test video has no frames: {video}")
+        site, cam = stem.split(".")[-2:]
+        st = step or cfg["step"]
+        frames = list(range(0, n, st))
+        boxes = meva_boxes(stem, size)
+        gt = {f: [B.Obj(t, c, b) for t, c, b in boxes[f]] for f in frames if boxes.get(f)}
+        out.append((B.Clip(stem, f"{site}/{cam}", cfg["fps"], st, frames, gt), video))
+    return out
+
+
+def meva_detector_classes(model: Path) -> list[str]:
+    """The COCO model's classes (from <model>.classes.json, written at export), its vehicle kinds named "vehicle"."""
+    names = json.loads(model.with_suffix(".classes.json").read_text(encoding="utf-8"))
+    vehicle = set(load_config("meva")["coco_vehicle"])
+    return ["vehicle" if n in vehicle else n for n in names]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -260,6 +346,8 @@ def test_clips(set_name: str, step: int | None = None) -> list[tuple[B.Clip, Any
         return warehouse_clips(step)
     if set_name == "warehouse-val":
         return warehouse_clips(step, "val")
+    if set_name == "meva":
+        return meva_clips(step)
     fold = set_name.split("-")[1]
     cfg = load_config("detrac")
     _, test = detrac_fold(fold)
@@ -697,7 +785,7 @@ def main() -> None:
         (a.run / "result.json").write_text(json.dumps(result, indent=1))
         print(json.dumps(result))
     elif a.cmd == "detect":
-        classes = load_config(config_kind(a.set))["classes"]
+        classes = meva_detector_classes(a.model) if a.set == "meva" else load_config(config_kind(a.set))["classes"]
         i, n = (int(v) for v in a.shard.split("/"))
         if not 0 <= i < n:
             raise SystemExit("--shard must be i/n with 0 <= i < n")
