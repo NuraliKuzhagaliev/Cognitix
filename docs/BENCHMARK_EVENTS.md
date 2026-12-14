@@ -286,6 +286,36 @@ for every event. Instead (`scripts/bench_meva.py`):
   COCO's car, truck and bus are kept apart in the detector's per-class NMS, so one vehicle can carry two "vehicle"
   boxes (2,862 such pairs in 72,039 frames); no extra vehicle event came from it.
 
+## Warehouse detector trained on the merged set: validation building B (2026-12-14)
+The first warehouse model learned 6 people and 5 forklifts. Retrained on the merged set `warehouse_v2`
+(`docs/DATASETS.md`: NVIDIA training buildings, LOCO and Construction-PPE; 5 classes with robots apart),
+YOLO11n at 640, the same recipe (stopped at epoch 67, best 43, 60 min on the GPU; validation mAP50 0.60,
+mAP50-95 0.47). Both models were run on validation building B: 21 cameras, 31,500 frames. Neither model was
+trained on it. Its frames are in the new set's validation split, which picks the best epoch, so the new model's
+numbers are slightly optimistic. The closed-test building A is kept for the final choice.
+
+| Building B | Old model (6 people) | New model (`warehouse_v2`) | Dataset boxes (oracle) |
+|---|---|---|---|
+| People found (box recall, IoU 0.5) | 24% (taller than 15% of the frame: 51%, 5–15%: 8%, under 5%: 1%) | **78%** (98%, 74%, 26%) | — |
+| Forklifts found | 12% (21%, 2%, 0%) | **52%** (75%, 32%, 0%) | — |
+| Share of person / forklift boxes that are right | 58% / 12% | **87% / 80%** | — |
+| False alarms per hour (95%: Poisson; camera bootstrap) | 347 (320–376; 211–515) | **67** (56–81; 29–130) | 8 |
+| Missed events | 65% (62–69%) | **21%** (18–24%; 10–34%) | 4% |
+
+Per rule (new model): entering the zone 400 of 417 found with 9 false alarms; dwell 33 of 39 with 11; "person next
+to a forklift" 61 of 144 with 70; crowd 27 of 57 with 28. The rules that pair or count objects are now the weak
+part: each depends on two detections at once. Building B has no pallet trucks, so that class is not measured here.
+
+Where the new model's errors come from (`causes`): of 118 false alarms, 74 come from the detector, 30 from the rules
+and 14 from the tracker (id switches, duplicates); of 136 missed events, 90 are the detector's, 40 the rules' and 6 id
+switches. QA looked at the false alarms: 31 of the 70 "person next to a forklift" alarms come from two static
+"person" boxes on a rack and a wall edge next to parked forklifts, re-firing after each 10 s cooldown; 23 are real
+people with a jittering forklift box or distance. Crowd false alarms are re-triggers when the count flickers
+because small people are missed (26% found). None were caused by robots; the old model put 4258 person and 5559
+forklift boxes on robots, the new one 830 person boxes. Building B frames also sit in the new set's validation
+split (every 150th frame, 4% of the frames scored), used only to pick the best epoch: about 0.01 mAP of selection.
+Reports: `benchmarks/boxes/warehouse-val-v{1,2}.json` (`bench_events.py boxes`).
+
 ## Limitations
 - `MotionTracker` has known weak spots (QA, pinned by tests):
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).
@@ -312,6 +342,10 @@ python scripts/bench_events.py causes --set warehouse --dets data/bench/dets/war
 python scripts/bench_events.py detect --set meva --model data/bench/models/yolo11n-coco.onnx --out data/bench/dets/meva-yolo11n-coco   # --device cuda: the GPU
 python scripts/bench_meva.py sample --dets data/bench/dets/meva-yolo11n-coco   # counts + review pictures
 python scripts/bench_meva.py report --dets data/bench/dets/meva-yolo11n-coco   # with benchmarks/meva_review.json
+python scripts/build_warehouse_data.py calibrate && python scripts/build_warehouse_data.py build   # warehouse_v2
+python scripts/bench_events.py train --data data/bench/warehouse_v2 --run data/bench/runs/warehouse_v2
+python scripts/bench_events.py detect --set warehouse-val --model data/bench/runs/warehouse_v2/train/weights/best.onnx --out data/bench/dets/warehouse-val-v2-cuda --device cuda
+python scripts/bench_events.py boxes --set warehouse-val --dets data/bench/dets/warehouse-val-v2-cuda --out benchmarks/boxes/warehouse-val-v2.json
 ```
 Times on the laptop: training 50–90 min per model on an RTX 4060 Laptop GPU. Detection is 28–38 ms per frame on the
 CPU (one process; several processes in parallel were ten times slower per frame). `detect --device cuda` runs the

@@ -1,0 +1,98 @@
+{
+ "set": "warehouse-val",
+ "detections": {
+  "model": "data\\bench\\runs\\warehouse_v2\\train\\weights\\best.onnx",
+  "model_sha256": "b41feb1ddbf62af8f7df3a4558c27883d6ce6b02d6932dfc0d3ecb0284485b49",
+  "imgsz": 640,
+  "device": "cuda"
+ },
+ "conf": 0.25,
+ "iou": 0.5,
+ "min_h": 0.02,
+ "frames": 31500,
+ "size_bins": {
+  "small": [
+   0.0,
+   0.05
+  ],
+  "medium": [
+   0.05,
+   0.15
+  ],
+  "large": [
+   0.15,
+   1.0
+  ]
+ },
+ "classes": {
+  "person": {
+   "objects": 153370,
+   "recall": 0.777,
+   "by_size": {
+    "small": {
+     "objects": 19576,
+     "recall": 0.26
+    },
+    "medium": {
+     "objects": 72714,
+     "recall": 0.743
+    },
+    "large": {
+     "objects": 61080,
+     "recall": 0.983
+    }
+   },
+   "boxes": 136910,
+   "precision": 0.871,
+   "duplicate_boxes": 69,
+   "boxes_on_other_class": 0,
+   "boxes_on_nothing": 17631
+  },
+  "forklift": {
+   "objects": 26992,
+   "recall": 0.524,
+   "by_size": {
+    "small": {
+     "objects": 2995,
+     "recall": 0.0
+    },
+    "medium": {
+     "objects": 9000,
+     "recall": 0.321
+    },
+    "large": {
+     "objects": 14997,
+     "recall": 0.75
+    }
+   },
+   "boxes": 17785,
+   "precision": 0.795,
+   "duplicate_boxes": 1,
+   "boxes_on_other_class": 1,
+   "boxes_on_nothing": 3642
+  },
+  "pallet_truck": {
+   "objects": 0,
+   "recall": null,
+   "by_size": {
+    "small": {
+     "objects": 0,
+     "recall": null
+    },
+    "medium": {
+     "objects": 0,
+     "recall": null
+    },
+    "large": {
+     "objects": 0,
+     "recall": null
+    }
+   },
+   "boxes": 0,
+   "precision": null,
+   "duplicate_boxes": 0,
+   "boxes_on_other_class": 0,
+   "boxes_on_nothing": 0
+  }
+ }
+}

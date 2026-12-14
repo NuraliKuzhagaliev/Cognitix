@@ -624,3 +624,66 @@ def uncovered(matched: Matched, rules: list[dict], *, tol_s: float, radius: floa
 
     return {"missed_uncovered": sum(not near(e, got) for e in matched.missed),
             "false_alarms_uncovered": sum(not near(e, ref) for e in matched.false_alarms)}
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# Box level: how many reference objects the detector finds, by size, and what its boxes hit
+# --------------------------------------------------------------------------------------------------------------------
+
+SIZE_BINS = (("small", 0.0, 0.05), ("medium", 0.05, 0.15), ("large", 0.15, 1.01))  # box height / frame height
+
+
+def size_bin(box: Box | list[float]) -> str:
+    h = box[3] - box[1]
+    return next(name for name, lo, hi in SIZE_BINS if lo <= h < hi)
+
+
+def box_report(frames: Iterable[tuple[list[Obj], list[dict[str, Any]]]], classes: list[str], *, conf: float,
+               min_h: float = 0.0, iou_thr: float = 0.5) -> dict[str, Any]:
+    """Box recall and what the boxes hit, per class of `classes`, from (reference objects, detections) per frame.
+
+    A reference object is found when a box of its class at or above `conf` overlaps it by IoU >= iou_thr (one box per
+    object, surest first). Boxes of other classes the detector knows (e.g. robots) are left out. A box that finds
+    nothing is counted as a duplicate (on an object of its class already found), on another reference class (a pallet
+    truck taken for a forklift) or on nothing. Objects and
+    boxes lower than `min_h` of the frame are left out on both sides, as in the event reference."""
+    objects = {c: {name: 0 for name, _, _ in SIZE_BINS} for c in classes}
+    found = {c: {name: 0 for name, _, _ in SIZE_BINS} for c in classes}
+    hits = {c: {"boxes": 0, "right": 0, "duplicate": 0, "other_class": 0, "nothing": 0} for c in classes}
+    for ref, dets in frames:
+        gt = [o for o in ref if o.object_class in objects and o.box[3] - o.box[1] >= min_h]
+        boxes = sorted((d for d in dets if d["cls"] in hits and d["conf"] >= conf
+                        and d["box"][3] - d["box"][1] >= min_h), key=lambda d: -d["conf"])
+        taken: set[int] = set()
+        for d in boxes:
+            h = hits[d["cls"]]
+            h["boxes"] += 1
+            best, best_iou = None, iou_thr
+            for i, o in enumerate(gt):
+                if i not in taken and o.object_class == d["cls"] and (v := iou(d["box"], o.box)) >= best_iou:
+                    best, best_iou = i, v
+            if best is not None:
+                taken.add(best)
+                h["right"] += 1
+            elif any(o.object_class == d["cls"] and iou(d["box"], o.box) >= iou_thr for o in gt):
+                h["duplicate"] += 1
+            elif any(iou(d["box"], o.box) >= iou_thr for o in gt):
+                h["other_class"] += 1
+            else:
+                h["nothing"] += 1
+        for i, o in enumerate(gt):
+            b = size_bin(o.box)
+            objects[o.object_class][b] += 1
+            found[o.object_class][b] += i in taken
+    out: dict[str, Any] = {}
+    for c in classes:
+        n, f = sum(objects[c].values()), sum(found[c].values())
+        h = hits[c]
+        out[c] = {"objects": n, "recall": round(f / n, 3) if n else None,
+                  "by_size": {b: {"objects": objects[c][b],
+                                  "recall": round(found[c][b] / objects[c][b], 3) if objects[c][b] else None}
+                              for b in objects[c]},
+                  "boxes": h["boxes"], "precision": round(h["right"] / h["boxes"], 3) if h["boxes"] else None,
+                  "duplicate_boxes": h["duplicate"], "boxes_on_other_class": h["other_class"],
+                  "boxes_on_nothing": h["nothing"]}
+    return out

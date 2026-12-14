@@ -149,6 +149,38 @@ def meva_clips(step: int | None = None) -> list[tuple[B.Clip, Path]]:
     return out
 
 
+def model_classes(model: Path) -> list[str] | None:
+    """The class names a detector was trained with: `<model>.classes.json`, else the names Ultralytics writes into
+    the ONNX metadata. None if neither says."""
+    side = model.with_suffix(".classes.json")
+    if side.is_file():
+        return list(json.loads(side.read_text(encoding="utf-8")))
+    import ast
+
+    import onnxruntime as ort
+
+    meta = ort.InferenceSession(str(model), providers=["CPUExecutionProvider"]).get_modelmeta().custom_metadata_map
+    if "names" not in meta:
+        return None
+    names = ast.literal_eval(meta["names"])  # "{0: 'person', 1: 'forklift'}": a literal, never code
+    return [names[k] for k in sorted(names)]
+
+
+def detector_classes(set_name: str, model: Path) -> list[str]:
+    """Class names for the boxes of `model` on a set: the model's own list (every set's classes must be in it), or the
+    set's list for a model that does not say."""
+    if set_name == "meva":
+        return meva_detector_classes(model)
+    want = load_config(config_kind(set_name))["classes"]
+    have = model_classes(model)
+    if have is None:
+        return want
+    missing = [c for c in want if c not in have]
+    if missing:
+        raise SystemExit(f"{model.name} has no class {missing} that {set_name} needs (it has {have})")
+    return have
+
+
 def meva_detector_classes(model: Path) -> list[str]:
     """The COCO model's classes (from <model>.classes.json, written at export), its vehicle kinds named "vehicle"."""
     names = json.loads(model.with_suffix(".classes.json").read_text(encoding="utf-8"))
@@ -478,6 +510,38 @@ def load_detections(path: Path) -> dict[int, list[dict[str, Any]]]:
     return out
 
 
+def check_cache(dets_dir: Path, set_name: str, cfg: dict[str, Any], *, need_key: bool = False) -> dict[str, Any]:
+    """The cache's meta.json, refused if it holds another set, another sampling step, or lacks one of the set's
+    classes (a model may know more). Folders from before the key do not say; they pass unless need_key."""
+    meta_path = dets_dir / "meta.json"
+    cache = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    if cache.get("set") not in (None, set_name):
+        raise SystemExit(f"{dets_dir} holds boxes of {cache['set']}, not {set_name}")
+    if need_key and not cache.get("key"):
+        raise SystemExit(f"{dets_dir}: no cache key in meta.json; run detect again into a new folder")
+    if cache.get("key"):
+        if cache.get("step") != cfg["step"]:
+            raise SystemExit(f"{dets_dir}: boxes cached with step={cache.get('step')}, the config now has "
+                             f"{cfg['step']}; run detect again into a new folder")
+        if not set(cfg["classes"]) <= set(cache.get("classes") or []):
+            raise SystemExit(f"{dets_dir}: boxes cached with classes={cache.get('classes')}, the config needs "
+                             f"{cfg['classes']}; run detect again into a new folder")
+    return cache
+
+
+def clip_detections(dets_dir: Path, clip: B.Clip) -> dict[int, list[dict[str, Any]]]:
+    """The cached boxes of a clip; refused unless every sampled frame is there."""
+    path = dets_dir / _cache_name(clip)
+    if not path.is_file():
+        raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
+    dets = load_detections(path)
+    missing = [f for f in clip.frames if f not in dets]
+    if missing:
+        raise SystemExit(f"{path}: {len(missing)} of {len(clip.frames)} sampled frames missing (first {missing[0]}); "
+                         f"run detect again")
+    return dets
+
+
 def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None, step: int | None = None,
              tracker: str = "motion") -> dict[str, Any]:
     kind = config_kind(set_name)
@@ -490,26 +554,13 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
     examples: list[dict[str, Any]] = []
     if step is not None and dets_dir is not None:
         raise ValueError("--step works only for the oracle run: detections are cached at the configured step")
-    cache = None
-    if dets_dir is not None:
-        meta_path = dets_dir / "meta.json"
-        cache = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
-        if cache.get("set") not in (None, set_name):
-            raise SystemExit(f"{dets_dir} holds boxes of {cache['set']}, not {set_name}")
-        if cache.get("key"):  # folders from before the key do not say; their report carries null
-            for k, want in (("step", cfg["step"]), ("classes", cfg["classes"])):
-                if cache.get(k) != want:
-                    raise SystemExit(f"{dets_dir}: boxes cached with {k}={cache.get(k)}, the config now has {want}; "
-                                     f"run detect again into a new folder")
+    cache = None if dets_dir is None else check_cache(dets_dir, set_name, cfg)
     for clip, _ in test_clips(set_name, step):
         ref = B.reference_events(clip, zone, rules, min_h=cfg["min_h"])
         if dets_dir is None:
             dets = B.oracle_detections(clip)
         else:
-            path = dets_dir / _cache_name(clip)
-            if not path.is_file():
-                raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
-            dets = load_detections(path)
+            dets = clip_detections(dets_dir, clip)
         got = B.pipeline_events(clip, dets, zone, rules, min_h=cfg["min_h"], conf=conf, tracker=tracker)
         m = B.match_events(ref, got, tol_s=cfg["tol_s"], radius=cfg["radius"])
         overall.append(B.clip_result(clip, m))
@@ -526,6 +577,23 @@ def evaluate(set_name: str, dets_dir: Path | None, *, conf: float | None = None,
             "conf": conf, "step": step or cfg["step"], "tracker": tracker, "overall": B.summarize(overall),
             "rules": {rid: B.summarize(rs) for rid, rs in per_rule.items()},
             "clips": [r.__dict__ for r in overall], "errors": examples}
+
+
+def boxes(set_name: str, dets_dir: Path, conf: float | None = None) -> dict[str, Any]:
+    """Box recall by class and size, and what the boxes hit, on the cached detections of a set."""
+    cfg = load_config(config_kind(set_name))
+    meta = check_cache(dets_dir, set_name, cfg, need_key=True)
+    conf = cfg["conf"] if conf is None else conf
+    frames = []
+    for clip, _ in test_clips(set_name):
+        dets = clip_detections(dets_dir, clip)
+        keep = lambda b: B.keep_box(b, clip.ignore, 0.0)  # noqa: E731  areas the dataset left unannotated
+        frames += [([o for o in clip.gt.get(f, []) if keep(o.box)], [d for d in dets[f] if keep(d["box"])])
+                   for f in clip.frames]
+    return {"set": set_name, "detections": {k: meta.get(k) for k in ("model", "model_sha256", "imgsz", "device")},
+            "conf": conf, "iou": 0.5, "min_h": cfg["min_h"], "frames": len(frames),
+            "size_bins": {n: [lo, min(hi, 1.0)] for n, lo, hi in B.SIZE_BINS},
+            "classes": B.box_report(frames, cfg["classes"], conf=conf, min_h=cfg["min_h"])}
 
 
 LEVELS = {
@@ -553,7 +621,8 @@ def build_bench_package(set_name: str, model: Path, out_dir: Path) -> tuple[Path
     cfg = load_config(config_kind(set_name))
     out_dir.mkdir(parents=True, exist_ok=True)
     zip_path = out_dir / "package.zip"
-    info = build_package(zip_path, version=f"bench-{set_name}", onnx_path=model, classes=cfg["classes"], imgsz=640,
+    info = build_package(zip_path, version=f"bench-{set_name}", onnx_path=model,
+                         classes=detector_classes(set_name, model), imgsz=640,
                          zone=cfg["zone"], rule=None, rules=cfg["rules"], dataset_version="event-benchmark",
                          train_meta={"source": "scripts/bench_events.py"})
     root = out_dir / "unpacked"
@@ -618,16 +687,7 @@ def causes(set_name: str, dets_dir: Path | None, *, package: bool = False, track
     cfg = load_config(kind)
     zone, rules = zone_from_dict(cfg["zone"]), cfg["rules"]
     tol_s, radius, min_h = cfg["tol_s"], cfg["radius"], cfg["min_h"]
-    cache = None
-    if dets_dir is not None:
-        cache = json.loads((dets_dir / "meta.json").read_text(encoding="utf-8")) if (dets_dir / "meta.json").is_file() \
-            else {}
-        if cache.get("set") not in (None, set_name):
-            raise SystemExit(f"{dets_dir} holds boxes of {cache['set']}, not {set_name}")
-        if cache.get("key"):  # folders from before the key do not say
-            for k, want in (("step", cfg["step"]), ("classes", cfg["classes"])):
-                if cache.get(k) != want:
-                    raise SystemExit(f"{dets_dir}: boxes cached with {k}={cache.get(k)}, the config now has {want}")
+    cache = None if dets_dir is None else check_cache(dets_dir, set_name, cfg)
     run_package = None
     pkg_info: dict[str, Any] | None = None
     if package:
@@ -659,11 +719,8 @@ def causes(set_name: str, dets_dir: Path | None, *, package: bool = False, track
                                 tracker=tracker, trace=trace)
         runs.append(("2_reference_boxes_tracker", got, trace))
         if dets_dir is not None:
-            path = dets_dir / _cache_name(clip)
-            if not path.is_file():
-                raise FileNotFoundError(f"no detections for {clip.name}: run detect first")
             trace = {}
-            got = B.pipeline_events(clip, load_detections(path), zone, rules, min_h=min_h, conf=cfg["conf"],
+            got = B.pipeline_events(clip, clip_detections(dets_dir, clip), zone, rules, min_h=min_h, conf=cfg["conf"],
                                     tracker=tracker, trace=trace)
             runs.append(("3_model_tracker", got, trace))
         if run_package is not None:
@@ -759,6 +816,11 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--shard", default="0/1", help="i/n: this process takes every n-th clip starting at i")
     p.add_argument("--device", default="cpu", help="cpu | cuda | tensorrt | openvino[:GPU] (the package's devices)")
+    p = sub.add_parser("boxes", help="box recall by class and size on cached detections")
+    p.add_argument("--set", required=True, choices=SETS)
+    p.add_argument("--dets", type=Path, required=True)
+    p.add_argument("--conf", type=float)
+    p.add_argument("--out", type=Path)
     p = sub.add_parser("evaluate")
     p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--dets", type=Path, help="detections from `detect`; without it the dataset boxes (oracle)")
@@ -791,8 +853,14 @@ def main() -> None:
                             progress=progress)
         (a.run / "result.json").write_text(json.dumps(result, indent=1))
         print(json.dumps(result))
+    elif a.cmd == "boxes":
+        rep = boxes(a.set, a.dets, a.conf)
+        if a.out:
+            a.out.parent.mkdir(parents=True, exist_ok=True)
+            a.out.write_text(json.dumps(rep, indent=1), encoding="utf-8")
+        print(json.dumps(rep["classes"], indent=1))
     elif a.cmd == "detect":
-        classes = meva_detector_classes(a.model) if a.set == "meva" else load_config(config_kind(a.set))["classes"]
+        classes = detector_classes(a.set, a.model)
         i, n = (int(v) for v in a.shard.split("/"))
         if not 0 <= i < n:
             raise SystemExit("--shard must be i/n with 0 <= i < n")

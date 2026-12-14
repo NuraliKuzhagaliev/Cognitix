@@ -273,3 +273,31 @@ def test_a_camera_below_its_rate_is_reported_slow(tmp_path: Path) -> None:
                              started=_time.monotonic(), source_options={})
     on_file.source.status = "live"
     assert on_file.snapshot(1.0)["slow"] is False, "a file is timed by its frames: its pace changes no event"
+
+
+def _with_names(path: Path, names: dict[int, str] | None) -> Path:
+    onnx = pytest.importorskip("onnx")
+    make_constant_onnx(path, 64, 5, (32, 32, 10, 10))
+    if names is not None:
+        model = onnx.load(str(path))
+        entry = model.metadata_props.add()
+        entry.key, entry.value = "names", str(names)  # how Ultralytics writes it
+        onnx.save(model, str(path))
+    return path
+
+
+def test_boxes_are_named_with_the_model_s_own_classes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A model trained on the merged taxonomy (5 classes) is benchmarked on the warehouse set (3 classes): class
+    index 3 is a humanoid robot, never a pallet truck, and the set's classes must all be in the model."""
+    monkeypatch.setattr(bench_events, "load_config", lambda kind: {"classes": ["person", "forklift", "pallet_truck"]})
+    five = {0: "person", 1: "forklift", 2: "pallet_truck", 3: "humanoid_robot", 4: "mobile_robot"}
+    model = _with_names(tmp_path / "m5.onnx", five)
+    assert bench_events.detector_classes("warehouse", model) == list(five.values())
+    model = _with_names(tmp_path / "m2.onnx", {0: "person", 1: "forklift"})
+    with pytest.raises(SystemExit, match="pallet_truck"):
+        bench_events.detector_classes("warehouse", model)
+    model = _with_names(tmp_path / "plain.onnx", None)  # a model that does not say: the set's list, as before
+    assert bench_events.detector_classes("warehouse", model) == ["person", "forklift", "pallet_truck"]
+    side = tmp_path / "plain.classes.json"
+    side.write_text(json.dumps(["forklift", "person", "pallet_truck"]))
+    assert bench_events.detector_classes("warehouse", model) == ["forklift", "person", "pallet_truck"]
