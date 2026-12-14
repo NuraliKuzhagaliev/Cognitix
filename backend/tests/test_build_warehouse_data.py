@@ -68,7 +68,23 @@ def test_ppe_maps_people_and_forklifts_and_drops_ppe_parts(tmp_path: Path, monke
     assert [lab.cls for lab in labels] == ["person", "forklift"]  # the helmet (class 0) is not a v1 class
 
 
-def test_only_training_and_validation_buildings_are_read() -> None:
+def test_only_training_and_validation_buildings_are_read(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Runs without the NVIDIA data (CI): a scene tree with one scene of every split, and scene_split stubbed."""
+    import bench_events as E
+
+    splits = {"train/Warehouse_000": "test", "train/Warehouse_003": "excluded", "train/Warehouse_010": "val",
+              "train/Warehouse_017": "train", "val/Warehouse_020": "test", "val/Warehouse_022": "train",
+              "train/Warehouse_099": "none"}
+    for scene in splits:
+        (tmp_path / scene).mkdir(parents=True)
+    monkeypatch.setattr(E, "PAISS", tmp_path)
+    monkeypatch.setattr(E, "scene_split", splits.__getitem__)
+    assert W.nvidia_scenes() == {"train/Warehouse_010": "val", "train/Warehouse_017": "train",
+                                 "val/Warehouse_022": "train"}
+
+
+@pytest.mark.skipif(not (W.E.PAISS / "train").is_dir(), reason="needs the NVIDIA PhysicalAI-SmartSpaces download")
+def test_on_the_downloaded_scenes_the_test_building_is_never_read() -> None:
     import bench_events as E
 
     scenes = W.nvidia_scenes()
