@@ -1,0 +1,33 @@
+{
+  "about": "Shared classes of the warehouse detector (plan stage G) and, per source, the label state of each: labeled (every instance boxed), absent (cannot appear), unknown (may appear unboxed: resolved by the teacher, see backend/cognitix/dataset_merge.py). Pallets, small load carriers and stillages (LOCO) and helmets and vests (Construction-PPE) are not in v1: no rule uses them yet, and the other sources do not box them, so they would be unknown almost everywhere. Robots are their own classes so the person class does not learn humanoid robots.",
+  "version": 1,
+  "classes": ["person", "forklift", "pallet_truck", "humanoid_robot", "mobile_robot"],
+  "sources": {
+    "nvidia-2026": {
+      "map": {"Person": "person", "Forklift": "forklift", "PalletTruck": "pallet_truck", "AgilityDigit": "humanoid_robot",
+              "FourierGR1T2": "humanoid_robot", "NovaCarter": "mobile_robot", "Transporter": "mobile_robot"},
+      "labeled": ["person", "forklift", "pallet_truck", "humanoid_robot", "mobile_robot"],
+      "why": "synthetic: the generator boxes every object of these types (2d bounding box visible)"
+    },
+    "loco": {
+      "map": {"forklift": "forklift", "pallet_truck": "pallet_truck"},
+      "labeled": ["forklift", "pallet_truck"],
+      "absent": ["humanoid_robot", "mobile_robot"],
+      "unknown": ["person"],
+      "why": "LOCO boxes forklifts, pallet trucks, pallets, small load carriers and stillages, not people; real warehouses photographed in 2019-2020 (robots assumed absent: an assumption, not checked image by image)"
+    },
+    "construction-ppe": {
+      "map": {"Person": "person", "forklift": "forklift"},
+      "labeled": ["person", "forklift"],
+      "absent": ["pallet_truck", "humanoid_robot", "mobile_robot"],
+      "why": "Ultralytics Construction-PPE boxes people, PPE and forklifts. Pallet trucks: assumed absent on these building-site photos, not checked image by image; the teacher cannot resolve them (YOLOE 'pallet jack' finds 10% of LOCO's labeled pallet trucks even at 0.05), so the trained model is run over these images afterwards to look for any"
+    }
+  },
+  "teacher": {
+    "model": "yoloe-26l-seg.pt",
+    "prompts": {"person": ["person"]},
+    "overrides": {
+      "loco": {"person": {"low": 0.08, "high": 0.65, "why": "low 0.08: QA found 167 teacher boxes from 0.08 to 0.20 in 1200 LOCO images, about 10% of them real people, so they are painted too (painting a non-person only adds plain background). high 0.65: at the threshold calibrated on Construction-PPE (0.25) 6 of 48 sampled LOCO pseudo people were false (printed people on posters and packaging, a blurred rack) and 3 unclear; at 0.65 none of the 27 kept was false (1 unclear). Boxes from 0.20 to 0.65 are painted grey instead. Judged by Claude from crops, 2026-12-14"}}
+    }
+  }
+}
