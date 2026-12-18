@@ -316,7 +316,92 @@ forklift boxes on robots, the new one 830 person boxes. Building B frames also s
 split (every 150th frame, 4% of the frames scored), used only to pick the best epoch: about 0.01 mAP of selection.
 Reports: `benchmarks/boxes/warehouse-val-v{1,2}.json` (`bench_events.py boxes`).
 
+## Detector comparison on validation building B (stage V, 2026-12-18)
+Eight detectors were trained on the same set (`warehouse_v2`, 5 classes) and run on the same 21 cameras of
+building B (31,500 frames, 5/s). The rules, tracker and zone are unchanged. All numbers below are on validation
+building B; the closed test (building A, MEVA) is still untouched and will be run once for the final pick.
+
+How each was trained:
+
+| Candidate | Where | Recipe | Epochs (best) | Time |
+|---|---|---|---|---|
+| YOLO11n / s, 640 | RTX 4060 Laptop | Ultralytics, COCO weights, early stop 25 | 67 (43) / 63 (39) | 1.0 h / 2.3 h |
+| YOLO11m, 640 | laptop, then Modal A100 40 GB | same; 32 epochs on the laptop, resumed from its checkpoint on Modal (validation mAP50 0.646, mAP50-95 0.528) | 60 (36) | 4.9 h + 0.4 h |
+| YOLO11l, 640 | Modal A100 | same | 63 (39) | 1.4 h |
+| YOLOE-26L fine-tuned, 640 | Modal A100 | Ultralytics YOLOEPETrainer, all layers | 92 (67) | 2.4 h |
+| RF-DETR Medium, 576 | Kaggle T4 | `rfdetr` 1.13.2, early stop 8 | 13 | 3.6 h |
+| D-FINE Medium, 640 | Kaggle T4 | transformers Trainer, our augmentation, stop on eval loss | 14 (10) | 3.7 h |
+| DEIMv2-M, 640 | Modal A100 | official code (commit `bb23760`), the README fine-tuning recipe (20 + 12 epochs) | 32 (21) | 2.3 h |
+
+Every candidate reaches the tracker the same way: DETR-style heads (RF-DETR, D-FINE, DEIMv2) have no NMS of their own
+and can put two queries on one object, so their boxes get the class-wise NMS at IoU 0.45 that the package's ONNX path
+applies to YOLO, and are clipped to the frame (`detect_native.py postprocess`; clipping comes before NMS there and
+after it on the ONNX path, which differs only for boxes crossing the frame edge; the first table, before the
+independent review, lacked it and counted DEIMv2's duplicates as separate tracks). DEIMv2 started from the official
+COCO weights: 756 of its 767 tensors load with matching shapes (the class heads differ) and the trained backbone is
+at cosine 0.99 to them. YOLO11m's boxes were made on a Modal GPU (`scripts/modal_bench.py`); the same run of YOLO11l
+there gave the laptop's events exactly (58 false alarms, 121 missed of 657); the number of boxes at confidence 0.25 or
+more differs in 78 of 31,500 frames (float rounding of another GPU).
+
+Boxes (IoU 0.5) and events at the configured threshold (0.25):
+
+| Candidate | People found (under 5% of the frame) | Person boxes right | Forklifts found | Forklift boxes right | False alarms / h (camera bootstrap) | Missed (camera bootstrap) | ms per frame GPU / CPU (engine) |
+|---|---|---|---|---|---|---|---|
+| YOLO11n | 78% (26%) | 87% | 52% | 80% | 67.4 (29–130) | 21% (10–34%) | 9.3 / 27.9 (ORT fp32) |
+| YOLO11s | 81% (32%) | 93% | 57% | 100% | **28.6** (11–57) | 18% (9–32%) | 11.2 / 57.7 (ORT fp32) |
+| YOLO11m | 82% (37%) | 90% | 55% | 97% | 38.9 (22–58) | 19% (9–32%) | 16.1 / 164.3 (ORT fp32) |
+| YOLO11l | 83% (41%) | 86% | **64%** | 99% | 33.1 (14–65) | 18% (9–32%) | 19.8 / 199.0 (ORT fp32) |
+| YOLOE-26L fine-tuned | 83% (42%) | 90% | 56% | 97% | 44.0 (21–78) | 18% (9–32%) | 15.5 / 201.5 (PyTorch fp16 / fp32) |
+| RF-DETR M | 85% (42%) | 80% | 60% | 95% | 56.6 (13–114) | **17%** (7–31%) | 31.3 / — (PyTorch fp32) |
+| D-FINE M | 76% (25%) | 87% | 61% | 18% | 1054.3 (794–1314) | 22% (12–35%) | 81.5 / — (PyTorch fp16) |
+| DEIMv2-M | **87% (53%)** | 69% | 56% | 92% | 81.1 (32–143) | 19% (9–34%) | 35.5 / 302.2 (ORT fp32) |
+
+Detectors spread their confidence differently (a DETR's 0.3 is not a YOLO's 0.3), so each was also run at thresholds
+0.25–0.7 (`compare_detectors.py sweep`) and placed at its own best one for a false-alarm budget: the fewest missed
+events within the budget, then the fewest false alarms. The threshold is chosen on building B and stored in the
+report, so the closed test runs at the same one. Within 30 false alarms per hour:
+
+| Candidate | Threshold | False alarms / h (camera CI) | Missed (camera CI) | Missed vs best, paired by camera (95% CI) | False alarms / h vs best, paired (95% CI) |
+|---|---|---|---|---|---|
+| DEIMv2-M | 0.6 | 29.7 (16–47) | 18% (8–32%) | best | — |
+| RF-DETR M | 0.45 | 26.3 (10–50) | 18% (8–32%) | +0.3 pt (−1.6 to +2.3) | −3.4 (−17.7 to +10.3) |
+| YOLO11s | 0.25 | 28.6 (11–57) | 18% (9–32%) | +0.8 pt (−1.7 to +2.9) | −1.1 (−13.7 to +14.3) |
+| YOLO11n, YOLO11m, YOLO11l, YOLOE-26L, D-FINE | never within 30 | — | — | lowest: 41.1, 32.6, 33.1, 39.4, 181.7 | — |
+
+No candidate reaches 15 false alarms per hour at any threshold (the lowest is RF-DETR's 23.4).
+
+What the numbers say:
+- On this building the event results do not separate DEIMv2, RF-DETR and YOLO11s: at their own thresholds they miss
+  the same 18%, and the paired differences (both candidates resampled over the same cameras) include zero.
+- The detectors differ more than the events do. DEIMv2 finds the most people (53% of small ones, against 25–42%) but
+  puts more person boxes on nothing (69% right), which feeds "person next to a forklift" (111 false alarms at 0.25).
+  The rest of the event errors are the tracker and the rules: with the dataset boxes (oracle) the same pipeline gives
+  8 per hour, the best detector 23–30.
+- For YOLO11s and YOLO11l a higher threshold gives *more* false alarms (28.6 → 44.6 and 33.1 → 50.3 at 0.7): dropped
+  boxes break tracks and one situation fires again. Tracker smoothing, not the threshold, is the lever there.
+- YOLO11m does not beat YOLO11s here: more small people found (37% against 32%), the same missed share, more false
+  alarms (lowest 32.6 against 28.6), at 1.4× the GPU time and 2.8× the CPU time.
+- D-FINE puts tens of thousands of forklift boxes on nothing (18% of its forklift boxes are right). fp16 and colour
+  order were checked. It was trained with our own transformers recipe, not the official one; DEIMv2, which builds on
+  D-FINE and was trained with the authors' recipe, does not show it. The D-FINE result is the recipe's, not the
+  architecture's.
+- Speed: batch 1, RTX 4060 Laptop and i7-13650HX, median of 294 frames, NMS included. The engine is given with each
+  number: ONNX Runtime fp32 (the package runtime) for YOLO11 and DEIMv2; YOLOE (fp16 on the GPU, fp32 on the CPU),
+  RF-DETR and D-FINE run in PyTorch (not exported yet), so their milliseconds are not comparable with the rest.
+- DEIMv2's 29.7 false alarms per hour sit at the edge of the 30 budget, with the threshold chosen on the same
+  building: the closed test decides.
+- Licences (settled separately, owner's rule): Ultralytics models AGPL-3.0; RF-DETR N–L Apache-2.0; DEIMv2
+  non-commercial (its weights and code), see `docs/THIRD_PARTY_LICENSES.md`.
+
+Reports: `benchmarks/detectors/warehouse-val.json` (`compare_detectors.py table`, `sweep`, `speed`).
+Training: `scripts/kaggle_job.py` (Kaggle, resumes across sessions), `scripts/modal_train.py` (Modal; also resumes a
+run started elsewhere) and `scripts/modal_deimv2.py` (the DEIMv2 code runs only in the cloud container, the local
+machine runs its ONNX). Boxes on a Modal GPU: `scripts/modal_bench.py`.
+
 ## Limitations
+- A detection cache records the device ("cuda"), not the GPU model or ONNX Runtime version: a half-made cache finished
+  on another GPU would mix the two (they differ by float rounding, see the YOLO11l check above). Each cache here was
+  made in one run on one GPU.
 - `MotionTracker` has known weak spots (QA, pinned by tests):
   - A person turning back at about half a box width per sample gets a new id (the IoU tracker keeps it).
   - A track seen once may take a similar object next to it if its own detection drops on the next sample.
