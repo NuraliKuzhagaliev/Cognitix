@@ -31,7 +31,8 @@ LIMIT_S = float(os.environ.get("JOB_LIMIT_HOURS", "11")) * 3600  # Kaggle stops 
 WORK = Path("/kaggle/working")
 INPUT = Path("/kaggle/input")
 DATA = Path("/tmp/cognitix/warehouse_v2")  # unpacked here: writable, so trainers can put label caches next to labels
-PACKAGES = {"rfdetr": ["rfdetr[train,onnx]==1.13.2"], "dfine": ["transformers==5.27.1", "accelerate"]}
+PACKAGES = {"rfdetr": ["rfdetr[train,onnx]==1.13.2"], "dfine": ["transformers==5.27.1", "accelerate"],
+            "yolo": ["ultralytics==8.4.225", "onnx==1.23.2"]}
 JOBS = {
     "rfdetr_medium": {"family": "rfdetr", "out": "rfdetr_medium",
                       "args": ["--size", "medium", "--epochs", "40", "--patience", "8"]},
@@ -40,6 +41,10 @@ JOBS = {
                      # one GPU: the HF Trainer would wrap the model in nn.DataParallel on Kaggle's two T4s, which
                      # splits the images but not D-FINE's denoising queries (crashed: "Expected size 8 but got size 4")
                      "gpus": "0"},
+    "yolo11s_960": {"family": "yolo", "out": "yolo11s_960",  # small objects: the finalist at a larger input
+                    "args": ["--model", "yolo11s.pt", "--imgsz", "960", "--device", "0,1"]},
+    "yolo11s_640_rfs": {"family": "yolo", "out": "yolo11s_640_rfs",  # forklifts: rare-class repeats, same input
+                        "args": ["--model", "yolo11s.pt", "--imgsz", "640", "--device", "0,1", "--rfs", "0.3"]},
 }
 
 
@@ -94,7 +99,7 @@ def restore(out: Path) -> bool:
     """Copy the previous output folder back, when one is attached; True when there is a checkpoint. With several
     previous versions attached, the one with the newest checkpoint."""
     def newest(d: Path) -> float:
-        marks = [*d.rglob("*.ckpt"), *d.glob("checkpoint-*")]
+        marks = [*d.rglob("*.ckpt"), *d.glob("checkpoint-*"), *d.rglob("last.pt")]
         return max((m.stat().st_mtime for m in marks), default=-1.0)
 
     found = [(newest(p), p) for p in INPUT.rglob(out.name) if p.is_dir() and p != out]

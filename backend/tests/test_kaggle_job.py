@@ -123,3 +123,12 @@ def test_the_run_clock_adds_up_every_attempt(tmp_path: Path, monkeypatch: pytest
     second = K.RunClock(tmp_path)  # a retry or a restart of the same run
     now[0] += 1800
     assert second.spent() == 5400 and second.left(2.0) == 1800 and second.left(1.0) == 0
+
+
+def test_a_yolo_run_resumes_from_its_last_pt(kaggle: Path) -> None:
+    out = kaggle / "working" / "yolo11s_960"
+    prev = kaggle / "input" / "notebooks" / "u" / "cognitix-yolo11s-960" / "yolo11s_960" / "train" / "weights"
+    prev.mkdir(parents=True)
+    (prev / "last.pt").write_bytes(b"pt")
+    assert K.restore(out) and (out / "train" / "weights" / "last.pt").read_bytes() == b"pt"
+    assert K.JOBS["yolo11s_960"]["family"] == "yolo" and "yolo" in K.PACKAGES

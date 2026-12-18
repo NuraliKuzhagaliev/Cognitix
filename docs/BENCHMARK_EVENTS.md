@@ -398,6 +398,59 @@ Training: `scripts/kaggle_job.py` (Kaggle, resumes across sessions), `scripts/mo
 run started elsewhere) and `scripts/modal_deimv2.py` (the DEIMv2 code runs only in the cloud container, the local
 machine runs its ONNX). Boxes on a Modal GPU: `scripts/modal_bench.py`.
 
+## After the comparison: where the errors are, and what did not help (2026-12-18)
+Per-error causes (`bench_events.py causes`) of YOLO11s at 0.25 on building B: of 50 false alarms, 9 are the detector's,
+9 the tracker's (new ids, duplicates) and 32 come from right boxes whose events differ from the reference in timing or
+geometry; counted by situation, 18 are reminders a few seconds off a real event and 32 are invented situations (crowd
+11, zone entry 8, dwell 7, near 6). Of 121 missed events, 89 are the detector's, 69 of them "person next to a forklift"
+and 19 crowd; 97 situations are missed whole (near 58, crowd 24, entry 10). With the dataset boxes the same tracker and
+rules give 14 false alarms and 27 misses (8 per hour). So the misses are mostly the detector: a "near" event needs both
+the person and the forklift, and forklifts are found 57% of the time (medium-size ones 24%).
+
+The event rules are not changed to win points: the reference events are the same rules run over the dataset's tracks,
+so changing a rule changes the exam, not the quality. Only what comes before the rules is varied.
+
+Tracker options, each candidate at its chosen threshold, paired over the same cameras against the current tracker
+(false alarms per hour / missed):
+
+| Option | Oracle boxes | YOLO11s | RF-DETR M | DEIMv2-M |
+|---|---|---|---|---|
+| current motion tracker | 8.0 / 4.1% | 28.6 / 18.4% | 26.3 / 18.0% | 29.7 / 17.7% |
+| reported boxes smoothed (0.3 of the prediction) | 17.1 / 4.6% | 34.9 / 18.6% | 30.9 / 18.1% | 34.9 / 17.8% |
+| smoothed (0.5) | 17.7 / 5.2% | 34.3 / 18.9% | 32.6 / 18.9% | 36.0 / 18.1% |
+| boxes from 0.1 continue tracks (ByteTrack's second association) | — | 33.1 / 19.3% | 53.7 / 17.8% | 57.7 / 17.2% |
+| both (0.3) | — | 39.4 / 19.5% | 60.6 / 17.8% | 64.0 / 16.9% |
+
+Neither helps: a smoothed box overshoots at the zone edge and enters it again, and weak boxes (above all a DETR's)
+are often phantoms that pull a track onto nothing. The options were removed from the code.
+
+Tiles (the package's tiled detection: the full frame plus overlapping 640-pixel tiles at native resolution, merged),
+YOLO11s on a Modal L4: people found 88% (small ones 57%) against 81% (32%), but person boxes right 81% against 93% and
+forklift boxes right 54% against 99.6% (not broken down by cause; boxes cut at tile seams are a likely one), so 145.1
+false alarms per hour (lowest over the thresholds 45.7) and 20% missed; 70–75 ms per frame on the L4 against 10.8 for
+an untiled YOLO11s at 640 (the runs' logs: Modal speeds are not in the table). Not usable as it is.
+
+The training set has 2139 forklift boxes against 31,438 people and 24,406 humanoid robots. The medium forklifts YOLO11s
+misses on building B are mostly seen through racks; one is a stand-up reach truck found at 0.23.
+
+Two retrainings of YOLO11s on Kaggle's two T4s (`scripts/train_yolo.py`, jobs `yolo11s_960` and `yolo11s_640_rfs` of
+`scripts/kaggle_job.py`), run over building B on a Modal L4, at 0.25, paired over the cameras against YOLO11s at 640.
+The settings are the 640 model's (COCO weights, batch 16, early stop 25, seed 0), but it was trained on one laptop GPU
+with 1 data worker and these on two GPUs (DDP: 8 images per GPU for batch norm) with 4, so each difference below mixes
+the change named with the change of hardware; no 640 control was trained on Kaggle.
+
+| Model | Validation mAP50 / 50-95 | People found (small) | Forklifts found (medium) | False alarms per hour | Missed | Missed vs 640 | False alarms vs 640 |
+|---|---|---|---|---|---|---|---|
+| YOLO11s, 640 | 0.648 / 0.515 | 81% (32%) | 57% (24%) | 28.6 | 18% | — | — |
+| YOLO11s, input 960 (best of 55 epochs: 30; 2.7 h) | 0.683 / 0.551 | 84% (40%) | 54% (18%) | 33.7 | 17% | -1.5 pt (-3.4 to +0.5) | +5.1 (-3.4 to +13.7) |
+| YOLO11s, 640, rare classes repeated (best of 74: 49; 2.8 h) | 0.649 / 0.519 | 81% (33%) | 45% (14%) | 49.7 | 22% | +3.7 pt (+1.3 to +6.4) | +21.1 (+5.7 to +42.9) |
+
+Repeat-factor sampling (LVIS, threshold 0.3) repeated forklift images 1.34 times and pallet truck images 1.41 times
+(8848 images listed as 9657); 924 of the 1473 forklift images are NVIDIA's, the rest real photos (LOCO 348,
+Construction-PPE 201). The model is clearly worse on building B; why (the repeats, the real photos weighing more,
+the two-GPU training, or chance between runs) was not measured. The input of 960 is not separable from 640 and costs about 1.6 times the time per frame (the
+detection loop on the L4: 17–18 ms per frame against 10.8 for a YOLO11s at 640). Neither replaces YOLO11s at 640.
+
 ## Limitations
 - A detection cache records the device ("cuda"), not the GPU model or ONNX Runtime version: a half-made cache finished
   on another GPU would mix the two (they differ by float rounding, see the YOLO11l check above). Each cache here was

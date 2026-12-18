@@ -138,3 +138,17 @@ def test_refining_an_old_detr_cache_gives_the_key_a_fresh_run_would(tmp_path: Pa
     assert json.loads((out / "clip.jsonl").read_text())["d"] == [["person", 0.9, 0.1, 0.1, 0.3, 0.6]]
     with pytest.raises(SystemExit, match="post-processed already"):
         N.refine(out, tmp_path / "again")
+
+
+def test_tiled_boxes_get_their_own_cache_key_and_untiled_keys_do_not_move(tmp_path: Path,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(E, "load_config", lambda kind: {"classes": ["person"], "step": 6})
+    model = tmp_path / "m.onnx"
+    model.write_bytes(b"w")
+    plain = E.cache_meta("warehouse-val", model, ["person"], 640, "cuda")
+    tiled = E.cache_meta("warehouse-val", model, ["person"], 640, "cuda", tiling={"tile": 640, "overlap": 0.2})
+    assert plain["tiling"] is None and tiled["tiling"] == {"tile": 640, "overlap": 0.2}
+    assert plain["key"] != tiled["key"]
+    assert plain["key"] == "dac0f46e4dace3f9"  # the key the code before tiling gave these inputs (commit 65ce317)
+    with pytest.raises(ValueError):
+        E.detect("warehouse-val", model, ["person"], 640, tmp_path / "c", tiling={"tile": -5, "overlap": 0.2})

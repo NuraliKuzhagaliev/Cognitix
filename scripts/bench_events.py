@@ -427,7 +427,7 @@ def file_sha256(path: Path) -> str:
 
 
 def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int, device: str = "cpu",
-               extra: dict[str, Any] | None = None) -> dict[str, Any]:
+               extra: dict[str, Any] | None = None, tiling: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the cached boxes depend on. The model is identified by its bytes, not its path: a new ONNX written over
     the old one must not reuse the old boxes. The device is part of the key when it is not the CPU (folders made
     before it was recorded are CPU folders): a GPU's float rounding can move a box across the confidence threshold,
@@ -436,7 +436,7 @@ def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int, devic
     kind = config_kind(set_name)
     meta = {"version": CACHE_VERSION, "set": set_name, "model": str(model), "model_sha256": file_sha256(model),
             "classes": classes, "imgsz": imgsz, "conf": DETECT_CONF, "iou": DETECT_IOU,
-            "step": load_config(kind)["step"], "tiling": None}
+            "step": load_config(kind)["step"], "tiling": tiling}
     if device != "cpu":
         meta["device"] = device
     if extra:
@@ -485,13 +485,17 @@ def _read_meta(path: Path) -> dict[str, Any]:
 
 
 def detect(set_name: str, model: Path, classes: list[str], imgsz: int, out: Path, shard: tuple[int, int] = (0, 1),
-           device: str = "cpu") -> None:
+           device: str = "cpu", tiling: dict[str, Any] | None = None) -> None:
+    """Cache the boxes of every sampled frame of a set. `tiling` ({"tile": px, "overlap": 0..0.9}): the package's
+    tiled detection (the full frame plus overlapping native-resolution tiles, merged), for small objects."""
+    if tiling and not (tiling["tile"] >= 64 and 0.0 <= tiling["overlap"] <= 0.9):
+        raise ValueError(f"tiling needs a tile of 64 px or more and an overlap of 0..0.9, got {tiling}")
     from cognitix.ml import runtime
     from cognitix.ml.runtime import Detector
 
     runtime.set_device(device)
-    claim_cache(out, cache_meta(set_name, model, classes, imgsz, device))
-    det = Detector(model, classes, imgsz=imgsz, conf=DETECT_CONF, iou=DETECT_IOU)
+    claim_cache(out, cache_meta(set_name, model, classes, imgsz, device, tiling=tiling))
+    det = Detector(model, classes, imgsz=imgsz, conf=DETECT_CONF, iou=DETECT_IOU, tiling=tiling)
     i, n = shard
     clips = test_clips(set_name)[i::n]  # several processes can split the clips between them
     started = time.perf_counter()
@@ -835,6 +839,8 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--shard", default="0/1", help="i/n: this process takes every n-th clip starting at i")
     p.add_argument("--device", default="cpu", help="cpu | cuda | tensorrt | openvino[:GPU] (the package's devices)")
+    p.add_argument("--tile", type=int, help="also detect on overlapping tiles of this many pixels (small objects)")
+    p.add_argument("--tile-overlap", type=float, default=0.2)
     p = sub.add_parser("boxes", help="box recall by class and size on cached detections")
     p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--dets", type=Path, required=True)
@@ -883,7 +889,8 @@ def main() -> None:
         i, n = (int(v) for v in a.shard.split("/"))
         if not 0 <= i < n:
             raise SystemExit("--shard must be i/n with 0 <= i < n")
-        detect(a.set, a.model, classes, a.imgsz, a.out, (i, n), a.device)
+        detect(a.set, a.model, classes, a.imgsz, a.out, (i, n), a.device,
+               {"tile": a.tile, "overlap": a.tile_overlap} if a.tile else None)
     elif a.cmd == "evaluate":
         report = evaluate(a.set, a.dets, conf=a.conf, step=a.step, tracker=a.tracker)
         a.out.parent.mkdir(parents=True, exist_ok=True)

@@ -10098,6 +10098,3762 @@
     "cpu_ms": 164.3
    },
    "config_key": "0d8d7549292aa8d2"
+  },
+  "yolo11s-640-tile640": {
+   "dets": "data\\bench\\dets\\warehouse-val-v2-s640-tile640-cuda",
+   "cache_key": "73a523523944a0bd",
+   "config_key": "0d8d7549292aa8d2",
+   "detections": {
+    "model": "data/bench/runs/warehouse_v2_s640/train/weights/best.onnx",
+    "model_sha256": "935eed52b818d2fb0e0338c77a28693f746a0f5c652c742128539439929ae099",
+    "imgsz": 640,
+    "device": "cuda"
+   },
+   "runtime": "onnx",
+   "boxes": {
+    "person": {
+     "recall": 0.877,
+     "by_size": {
+      "small": {
+       "objects": 19576,
+       "recall": 0.568
+      },
+      "medium": {
+       "objects": 72714,
+       "recall": 0.873
+      },
+      "large": {
+       "objects": 61080,
+       "recall": 0.982
+      }
+     },
+     "precision": 0.812
+    },
+    "forklift": {
+     "recall": 0.58,
+     "by_size": {
+      "small": {
+       "objects": 2995,
+       "recall": 0.0
+      },
+      "medium": {
+       "objects": 9000,
+       "recall": 0.257
+      },
+      "large": {
+       "objects": 14997,
+       "recall": 0.89
+      }
+     },
+     "precision": 0.541
+    },
+    "pallet_truck": {
+     "recall": null,
+     "by_size": {
+      "small": {
+       "objects": 0,
+       "recall": null
+      },
+      "medium": {
+       "objects": 0,
+       "recall": null
+      },
+      "large": {
+       "objects": 0,
+       "recall": null
+      }
+     },
+     "precision": 0.0
+    }
+   },
+   "events": {
+    "fa_per_hour": 145.1,
+    "fa_per_hour_ci_boot": [
+     78.85714285714286,
+     241.14285714285714
+    ],
+    "miss_rate": 0.202,
+    "miss_rate_ci_boot": [
+     0.10396975425330812,
+     0.33273056057866185
+    ],
+    "reference": 657,
+    "hours": 1.75
+   },
+   "rules": {
+    "enter": {
+     "reference": 417,
+     "matched": 400,
+     "false_alarms": 44,
+     "missed": 17
+    },
+    "dwell": {
+     "reference": 39,
+     "matched": 31,
+     "false_alarms": 13,
+     "missed": 8
+    },
+    "line": {
+     "reference": 0,
+     "matched": 0,
+     "false_alarms": 39,
+     "missed": 0
+    },
+    "near": {
+     "reference": 144,
+     "matched": 65,
+     "false_alarms": 144,
+     "missed": 79
+    },
+    "crowd": {
+     "reference": 57,
+     "matched": 28,
+     "false_alarms": 14,
+     "missed": 29
+    }
+   },
+   "sweep": {
+    "cache_key": "73a523523944a0bd",
+    "config_key": "0d8d7549292aa8d2",
+    "points": [
+     {
+      "conf": 0.25,
+      "fa_per_hour": 145.1,
+      "fa_per_hour_ci_boot": [
+       78.9,
+       241.1
+      ],
+      "miss_rate": 0.202,
+      "miss_rate_ci_boot": [
+       0.104,
+       0.333
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        15,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        31,
+        22
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        2,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        72,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        26,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        8,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        2,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        14,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        10,
+        16
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        4,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        9,
+        2
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        15,
+        6
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        9,
+        4
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        10,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        10,
+        8
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        5,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.3,
+      "fa_per_hour": 112.6,
+      "fa_per_hour_ci_boot": [
+       57.1,
+       191.4
+      ],
+      "miss_rate": 0.192,
+      "miss_rate_ci_boot": [
+       0.095,
+       0.321
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        15,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        30,
+        21
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        2,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        58,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        19,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        8,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        2,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        9,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        14
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        5,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        10,
+        6
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        6,
+        2
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        6,
+        4
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        7,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        6
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        5,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.35,
+      "fa_per_hour": 89.7,
+      "fa_per_hour_ci_boot": [
+       48.0,
+       146.3
+      ],
+      "miss_rate": 0.187,
+      "miss_rate_ci_boot": [
+       0.094,
+       0.318
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        15,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        26,
+        19
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        40,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        14,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        6,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        5,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        13
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        5,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        6,
+        7
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        8,
+        4
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        7,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        3,
+        5
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        6,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.4,
+      "fa_per_hour": 63.4,
+      "fa_per_hour_ci_boot": [
+       36.6,
+       97.1
+      ],
+      "miss_rate": 0.184,
+      "miss_rate_ci_boot": [
+       0.091,
+       0.315
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        11,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        25,
+        18
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        15,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        8,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        12
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        2,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        7
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        2
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        7,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        6,
+        7
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        4,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.45,
+      "fa_per_hour": 51.4,
+      "fa_per_hour_ci_boot": [
+       31.4,
+       78.3
+      ],
+      "miss_rate": 0.183,
+      "miss_rate_ci_boot": [
+       0.091,
+       0.313
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        9,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        20,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        7,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        4,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        3,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        5,
+        12
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        3,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        7
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        2
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        9,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        7,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        7
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        6,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.5,
+      "fa_per_hour": 46.9,
+      "fa_per_hour_ci_boot": [
+       25.1,
+       76.6
+      ],
+      "miss_rate": 0.184,
+      "miss_rate_ci_boot": [
+       0.09,
+       0.315
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        7,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        22,
+        19
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        9,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        3,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        5,
+        12
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        1,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        7
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        2
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        8,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        2
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        5,
+        1
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        4,
+        7
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        8,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.6,
+      "fa_per_hour": 45.7,
+      "fa_per_hour_ci_boot": [
+       24.0,
+       76.0
+      ],
+      "miss_rate": 0.186,
+      "miss_rate_ci_boot": [
+       0.093,
+       0.319
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        23,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        6,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        3,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        5,
+        11
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        1,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        8
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        3,
+        4
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        1
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        6,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        6,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.7,
+      "fa_per_hour": 48.6,
+      "fa_per_hour_ci_boot": [
+       24.6,
+       83.4
+      ],
+      "miss_rate": 0.204,
+      "miss_rate_ci_boot": [
+       0.106,
+       0.338
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        3,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        27,
+        21
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        7,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        3,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        5,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        7,
+        13
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        1,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        1,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        3
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        11,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        0,
+        5
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        4,
+        1
+       ]
+      }
+     }
+    ],
+    "operating_points": {
+     "15": null,
+     "30": null
+    }
+   }
+  },
+  "yolo11s-960": {
+   "dets": "data\\bench\\dets\\warehouse-val-s960-cuda",
+   "cache_key": "7c50fd6ed1d46ff9",
+   "config_key": "0d8d7549292aa8d2",
+   "detections": {
+    "model": "data/bench/runs/yolo11s_960_kaggle/weights/best.onnx",
+    "model_sha256": "2ca9ffdbe28c0954070711cd398855b527a148d7936d28e93efd5792207aea84",
+    "imgsz": 960,
+    "device": "cuda"
+   },
+   "runtime": "onnx",
+   "boxes": {
+    "person": {
+     "recall": 0.839,
+     "by_size": {
+      "small": {
+       "objects": 19576,
+       "recall": 0.404
+      },
+      "medium": {
+       "objects": 72714,
+       "recall": 0.832
+      },
+      "large": {
+       "objects": 61080,
+       "recall": 0.988
+      }
+     },
+     "precision": 0.889
+    },
+    "forklift": {
+     "recall": 0.541,
+     "by_size": {
+      "small": {
+       "objects": 2995,
+       "recall": 0.0
+      },
+      "medium": {
+       "objects": 9000,
+       "recall": 0.184
+      },
+      "large": {
+       "objects": 14997,
+       "recall": 0.863
+      }
+     },
+     "precision": 0.999
+    },
+    "pallet_truck": {
+     "recall": null,
+     "by_size": {
+      "small": {
+       "objects": 0,
+       "recall": null
+      },
+      "medium": {
+       "objects": 0,
+       "recall": null
+      },
+      "large": {
+       "objects": 0,
+       "recall": null
+      }
+     },
+     "precision": null
+    }
+   },
+   "events": {
+    "fa_per_hour": 33.7,
+    "fa_per_hour_ci_boot": [
+     14.857142857142858,
+     60.0
+    ],
+    "miss_rate": 0.169,
+    "miss_rate_ci_boot": [
+     0.07886435331230283,
+     0.3037974683544304
+    ],
+    "reference": 657,
+    "hours": 1.75
+   },
+   "rules": {
+    "enter": {
+     "reference": 417,
+     "matched": 405,
+     "false_alarms": 13,
+     "missed": 12
+    },
+    "dwell": {
+     "reference": 39,
+     "matched": 35,
+     "false_alarms": 5,
+     "missed": 4
+    },
+    "line": {
+     "reference": 0,
+     "matched": 0,
+     "false_alarms": 0,
+     "missed": 0
+    },
+    "near": {
+     "reference": 144,
+     "matched": 73,
+     "false_alarms": 20,
+     "missed": 71
+    },
+    "crowd": {
+     "reference": 57,
+     "matched": 33,
+     "false_alarms": 21,
+     "missed": 24
+    }
+   },
+   "sweep": {
+    "cache_key": "7c50fd6ed1d46ff9",
+    "config_key": "0d8d7549292aa8d2",
+    "points": [
+     {
+      "conf": 0.25,
+      "fa_per_hour": 33.7,
+      "fa_per_hour_ci_boot": [
+       14.9,
+       60.0
+      ],
+      "miss_rate": 0.169,
+      "miss_rate_ci_boot": [
+       0.079,
+       0.304
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        19,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        7
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        4,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        0,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        5,
+        9
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        1
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        9
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        6,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        3,
+        5
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.3,
+      "fa_per_hour": 36.0,
+      "fa_per_hour_ci_boot": [
+       16.6,
+       63.4
+      ],
+      "miss_rate": 0.172,
+      "miss_rate_ci_boot": [
+       0.08,
+       0.309
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        20,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        7
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        4,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        0,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        9
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        6,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        7
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.35,
+      "fa_per_hour": 36.0,
+      "fa_per_hour_ci_boot": [
+       17.7,
+       61.7
+      ],
+      "miss_rate": 0.174,
+      "miss_rate_ci_boot": [
+       0.082,
+       0.309
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        18,
+        15
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        8
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        5,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        0,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        1,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        6,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        6,
+        8
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.4,
+      "fa_per_hour": 34.9,
+      "fa_per_hour_ci_boot": [
+       17.7,
+       57.7
+      ],
+      "miss_rate": 0.174,
+      "miss_rate_ci_boot": [
+       0.082,
+       0.309
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        16,
+        15
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        8
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        5,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        1,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        6,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        8
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.45,
+      "fa_per_hour": 37.1,
+      "fa_per_hour_ci_boot": [
+       20.0,
+       61.1
+      ],
+      "miss_rate": 0.175,
+      "miss_rate_ci_boot": [
+       0.082,
+       0.312
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        17,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        8
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        6,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        2,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        2,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        1,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        6,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        8
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.5,
+      "fa_per_hour": 36.6,
+      "fa_per_hour_ci_boot": [
+       20.0,
+       59.4
+      ],
+      "miss_rate": 0.177,
+      "miss_rate_ci_boot": [
+       0.081,
+       0.316
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        16,
+        17
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        8
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        7,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        3,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        2,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        3
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        1,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        5,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        0,
+        0
+       ]
+      }
+     },
+     {
+      "conf": 0.6,
+      "fa_per_hour": 44.0,
+      "fa_per_hour_ci_boot": [
+       22.9,
+       73.1
+      ],
+      "miss_rate": 0.193,
+      "miss_rate_ci_boot": [
+       0.093,
+       0.331
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        22,
+        23
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        9
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        9,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        5,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        5,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        3,
+        1
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        7,
+        11
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        4
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        3,
+        4
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        5,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        2,
+        1
+       ]
+      }
+     },
+     {
+      "conf": 0.7,
+      "fa_per_hour": 40.0,
+      "fa_per_hour_ci_boot": [
+       19.4,
+       68.0
+      ],
+      "miss_rate": 0.195,
+      "miss_rate_ci_boot": [
+       0.096,
+       0.33
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        21,
+        20
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        0,
+        11
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        9,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        2,
+        41
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        5,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        2
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        3
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        7,
+        12
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        10
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        2,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        2,
+        1
+       ]
+      }
+     }
+    ],
+    "operating_points": {
+     "15": null,
+     "30": null
+    }
+   }
+  },
+  "yolo11s-640-rfs": {
+   "dets": "data\\bench\\dets\\warehouse-val-s640-rfs-cuda",
+   "cache_key": "400b96cd24b974f9",
+   "config_key": "0d8d7549292aa8d2",
+   "detections": {
+    "model": "data/bench/runs/yolo11s_640_rfs_kaggle/weights/best.onnx",
+    "model_sha256": "2c6c1a56dd06e45bba20d975afa699fa273e857405bd4ebe7e44e1bf49812b67",
+    "imgsz": 640,
+    "device": "cuda"
+   },
+   "runtime": "onnx",
+   "boxes": {
+    "person": {
+     "recall": 0.808,
+     "by_size": {
+      "small": {
+       "objects": 19576,
+       "recall": 0.331
+      },
+      "medium": {
+       "objects": 72714,
+       "recall": 0.787
+      },
+      "large": {
+       "objects": 61080,
+       "recall": 0.986
+      }
+     },
+     "precision": 0.857
+    },
+    "forklift": {
+     "recall": 0.453,
+     "by_size": {
+      "small": {
+       "objects": 2995,
+       "recall": 0.0
+      },
+      "medium": {
+       "objects": 9000,
+       "recall": 0.143
+      },
+      "large": {
+       "objects": 14997,
+       "recall": 0.729
+      }
+     },
+     "precision": 0.981
+    },
+    "pallet_truck": {
+     "recall": null,
+     "by_size": {
+      "small": {
+       "objects": 0,
+       "recall": null
+      },
+      "medium": {
+       "objects": 0,
+       "recall": null
+      },
+      "large": {
+       "objects": 0,
+       "recall": null
+      }
+     },
+     "precision": null
+    }
+   },
+   "events": {
+    "fa_per_hour": 49.7,
+    "fa_per_hour_ci_boot": [
+     18.285714285714285,
+     98.85714285714286
+    ],
+    "miss_rate": 0.221,
+    "miss_rate_ci_boot": [
+     0.112,
+     0.3559870550161812
+    ],
+    "reference": 657,
+    "hours": 1.75
+   },
+   "rules": {
+    "enter": {
+     "reference": 417,
+     "matched": 401,
+     "false_alarms": 11,
+     "missed": 16
+    },
+    "dwell": {
+     "reference": 39,
+     "matched": 32,
+     "false_alarms": 16,
+     "missed": 7
+    },
+    "line": {
+     "reference": 0,
+     "matched": 0,
+     "false_alarms": 0,
+     "missed": 0
+    },
+    "near": {
+     "reference": 144,
+     "matched": 49,
+     "false_alarms": 44,
+     "missed": 95
+    },
+    "crowd": {
+     "reference": 57,
+     "matched": 30,
+     "false_alarms": 16,
+     "missed": 27
+    }
+   },
+   "sweep": {
+    "cache_key": "400b96cd24b974f9",
+    "config_key": "0d8d7549292aa8d2",
+    "points": [
+     {
+      "conf": 0.25,
+      "fa_per_hour": 49.7,
+      "fa_per_hour_ci_boot": [
+       18.3,
+       98.9
+      ],
+      "miss_rate": 0.221,
+      "miss_rate_ci_boot": [
+       0.112,
+       0.356
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        37,
+        31
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        10,
+        2
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        0
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        6,
+        7
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        5
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.3,
+      "fa_per_hour": 48.0,
+      "fa_per_hour_ci_boot": [
+       18.3,
+       94.9
+      ],
+      "miss_rate": 0.221,
+      "miss_rate_ci_boot": [
+       0.112,
+       0.355
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        36,
+        31
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        8,
+        2
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        0
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        6,
+        8
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        4
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.35,
+      "fa_per_hour": 49.1,
+      "fa_per_hour_ci_boot": [
+       18.9,
+       97.7
+      ],
+      "miss_rate": 0.224,
+      "miss_rate_ci_boot": [
+       0.117,
+       0.353
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        36,
+        28
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        1,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        10,
+        2
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        0
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        5,
+        12
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        4
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        3,
+        8
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.4,
+      "fa_per_hour": 48.0,
+      "fa_per_hour_ci_boot": [
+       19.4,
+       92.0
+      ],
+      "miss_rate": 0.227,
+      "miss_rate_ci_boot": [
+       0.119,
+       0.353
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        34,
+        27
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        10
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        2,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        2,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        8,
+        2
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        0
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        5,
+        15
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        3,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.45,
+      "fa_per_hour": 48.6,
+      "fa_per_hour_ci_boot": [
+       21.1,
+       93.1
+      ],
+      "miss_rate": 0.231,
+      "miss_rate_ci_boot": [
+       0.124,
+       0.356
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        35,
+        26
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        11
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        5,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        4,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        5,
+        3
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        0,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        0
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        4,
+        17
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        2
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        2,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.5,
+      "fa_per_hour": 49.7,
+      "fa_per_hour_ci_boot": [
+       21.1,
+       95.4
+      ],
+      "miss_rate": 0.237,
+      "miss_rate_ci_boot": [
+       0.13,
+       0.362
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        36,
+        27
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        11
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        7,
+        0
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        4,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        1,
+        1
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        6,
+        3
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        6,
+        10
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        5
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        18
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        4,
+        4
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        1,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        3,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.6,
+      "fa_per_hour": 46.3,
+      "fa_per_hour_ci_boot": [
+       22.9,
+       81.7
+      ],
+      "miss_rate": 0.244,
+      "miss_rate_ci_boot": [
+       0.136,
+       0.367
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        28,
+        28
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        11
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        8,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        2,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        3,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        4,
+        3
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        7,
+        11
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        2,
+        17
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        3,
+        4
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        1,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        5,
+        2
+       ]
+      }
+     },
+     {
+      "conf": 0.7,
+      "fa_per_hour": 38.3,
+      "fa_per_hour_ci_boot": [
+       18.9,
+       64.0
+      ],
+      "miss_rate": 0.256,
+      "miss_rate_ci_boot": [
+       0.146,
+       0.383
+      ],
+      "cameras": {
+       "Warehouse_010/Camera_0000": [
+        300.0,
+        31,
+        2,
+        2
+       ],
+       "Warehouse_010/Camera_0001": [
+        300.0,
+        70,
+        18,
+        33
+       ],
+       "Warehouse_010/Camera_0002": [
+        300.0,
+        51,
+        1,
+        11
+       ],
+       "Warehouse_010/Camera_0003": [
+        300.0,
+        36,
+        6,
+        1
+       ],
+       "Warehouse_010/Camera_0004": [
+        300.0,
+        18,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0005": [
+        300.0,
+        45,
+        0,
+        42
+       ],
+       "Warehouse_010/Camera_0006": [
+        300.0,
+        25,
+        3,
+        2
+       ],
+       "Warehouse_010/Camera_0007": [
+        300.0,
+        33,
+        6,
+        5
+       ],
+       "Warehouse_010/Camera_0008": [
+        300.0,
+        25,
+        1,
+        2
+       ],
+       "Warehouse_010/Camera_0009": [
+        300.0,
+        15,
+        0,
+        1
+       ],
+       "Warehouse_010/Camera_0010": [
+        300.0,
+        33,
+        7,
+        11
+       ],
+       "Warehouse_011/Camera_0000": [
+        300.0,
+        60,
+        2,
+        6
+       ],
+       "Warehouse_011/Camera_0001": [
+        300.0,
+        31,
+        1,
+        0
+       ],
+       "Warehouse_011/Camera_0002": [
+        300.0,
+        16,
+        0,
+        12
+       ],
+       "Warehouse_011/Camera_0003": [
+        300.0,
+        65,
+        1,
+        17
+       ],
+       "Warehouse_011/Camera_0004": [
+        300.0,
+        25,
+        10,
+        3
+       ],
+       "Warehouse_011/Camera_0005": [
+        300.0,
+        9,
+        0,
+        0
+       ],
+       "Warehouse_011/Camera_0006": [
+        300.0,
+        11,
+        1,
+        3
+       ],
+       "Warehouse_011/Camera_0007": [
+        300.0,
+        18,
+        0,
+        4
+       ],
+       "Warehouse_011/Camera_0008": [
+        300.0,
+        9,
+        1,
+        9
+       ],
+       "Warehouse_011/Camera_0009": [
+        300.0,
+        31,
+        7,
+        3
+       ]
+      }
+     }
+    ],
+    "operating_points": {
+     "15": null,
+     "30": null
+    }
+   }
   }
  }
 }

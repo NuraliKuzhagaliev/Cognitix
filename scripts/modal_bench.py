@@ -46,7 +46,8 @@ runs_vol = modal.Volume.from_name("cognitix-runs")
 
 
 @app.function(gpu=GPU, cpu=4, memory=16384, timeout=6 * 3600, volumes={"/data": data_vol, "/runs": runs_vol})
-def detect(set_name: str, model: str, classes: list[str], imgsz: int, out: str, runtime: str) -> dict:
+def detect(set_name: str, model: str, classes: list[str], imgsz: int, out: str, runtime: str,
+           tiling: dict | None = None) -> dict:
     sys.path.insert(0, "/root/repo/scripts")
     import bench_events as E
 
@@ -63,7 +64,7 @@ def detect(set_name: str, model: str, classes: list[str], imgsz: int, out: str, 
 
     threading.Thread(target=commit_every, daemon=True).start()
     if runtime == "onnx":
-        E.detect(set_name, model_path, classes, imgsz, out_path, device="cuda")
+        E.detect(set_name, model_path, classes, imgsz, out_path, device="cuda", tiling=tiling)
     else:
         import detect_native as N
 
@@ -76,10 +77,16 @@ def detect(set_name: str, model: str, classes: list[str], imgsz: int, out: str, 
 
 
 @app.local_entrypoint()
-def main(set: str, model: str, out: str, classes: str = "", imgsz: int = 640, runtime: str = "onnx") -> None:
+def main(set: str, model: str, out: str, classes: str = "", imgsz: int = 640, runtime: str = "onnx",
+         tile: int = 0, tile_overlap: float = 0.2) -> None:
     if runtime not in ("onnx", "deimv2-onnx"):  # the image carries onnxruntime only
         raise SystemExit(f"runtime {runtime!r} is not in this image: onnx or deimv2-onnx")
     names = [c for c in classes.split(",") if c]
     if runtime == "onnx" and not names:
         raise SystemExit("--classes is needed for an ONNX model (the class order it was exported with)")
-    print(json.dumps(detect.remote(set, model, names, imgsz, out, runtime), indent=1))
+    if tile and runtime != "onnx":
+        raise SystemExit("tiling is the package runtime's: --runtime onnx")
+    if tile and not (tile >= 64 and 0.0 <= tile_overlap <= 0.9):
+        raise SystemExit("--tile needs 64 px or more and --tile-overlap 0..0.9")
+    tiling = {"tile": tile, "overlap": tile_overlap} if tile else None
+    print(json.dumps(detect.remote(set, model, names, imgsz, out, runtime, tiling), indent=1))
