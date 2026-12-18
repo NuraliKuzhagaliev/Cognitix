@@ -411,27 +411,44 @@ CACHE_VERSION = 2  # bump when detect() changes what it writes or how it runs th
 
 
 def file_sha256(path: Path) -> str:
+    """SHA-256 of a model file, or of a model folder (a from_pretrained directory): every file's relative path and
+    bytes, in sorted order."""
     h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for block in iter(lambda: fh.read(1 << 20), b""):
-            h.update(block)
+    files = [path] if path.is_file() else sorted(p for p in path.rglob("*") if p.is_file())
+    if not files:
+        raise FileNotFoundError(f"no model at {path}")
+    for f in files:
+        if path.is_dir():
+            h.update(f.relative_to(path).as_posix().encode() + b"\0")
+        with open(f, "rb") as fh:
+            for block in iter(lambda: fh.read(1 << 20), b""):
+                h.update(block)
     return h.hexdigest()
 
 
-def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int, device: str = "cpu") -> dict[str, Any]:
+def cache_meta(set_name: str, model: Path, classes: list[str], imgsz: int, device: str = "cpu",
+               extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """What the cached boxes depend on. The model is identified by its bytes, not its path: a new ONNX written over
     the old one must not reuse the old boxes. The device is part of the key when it is not the CPU (folders made
     before it was recorded are CPU folders): a GPU's float rounding can move a box across the confidence threshold,
-    so boxes of two devices are never mixed in one folder."""
+    so boxes of two devices are never mixed in one folder. `extra`: what else the boxes depend on (e.g. the runtime and
+    text prompts of a model run outside the package's ONNX runtime); part of the key when given."""
     kind = config_kind(set_name)
     meta = {"version": CACHE_VERSION, "set": set_name, "model": str(model), "model_sha256": file_sha256(model),
             "classes": classes, "imgsz": imgsz, "conf": DETECT_CONF, "iou": DETECT_IOU,
             "step": load_config(kind)["step"], "tiling": None}
     if device != "cpu":
         meta["device"] = device
-    meta["key"] = hashlib.sha256(json.dumps({k: v for k, v in meta.items() if k != "model"},
-                                            sort_keys=True).encode()).hexdigest()[:16]
+    if extra:
+        meta.update(extra)
+    meta["key"] = cache_key(meta)
     return meta
+
+
+def cache_key(meta: dict[str, Any]) -> str:
+    """The cache key of a meta.json: everything in it but the model's path (and the key itself), hashed."""
+    return hashlib.sha256(json.dumps({k: v for k, v in meta.items() if k not in ("model", "key")},
+                                     sort_keys=True).encode()).hexdigest()[:16]
 
 
 def claim_cache(out: Path, meta: dict[str, Any]) -> None:
@@ -809,6 +826,8 @@ def main() -> None:
     p.add_argument("--imgsz", type=int, default=640)
     p.add_argument("--weights", default=str(ROOT / "weights" / "yolo11n.pt"))
     p.add_argument("--max-hours", type=float, default=6.0)
+    p.add_argument("--batch", type=int, default=16,
+                   help="images per step; Ultralytics accumulates gradients to 64, so 8 and 16 train alike")
     p = sub.add_parser("detect")
     p.add_argument("--set", required=True, choices=SETS)
     p.add_argument("--model", type=Path, required=True)
@@ -850,7 +869,7 @@ def main() -> None:
             print(json.dumps(p), flush=True)
 
         result = train_yolo(a.data, a.run, imgsz=a.imgsz, base_weights=a.weights, max_hours=a.max_hours,
-                            progress=progress)
+                            batch=a.batch, progress=progress)
         (a.run / "result.json").write_text(json.dumps(result, indent=1))
         print(json.dumps(result))
     elif a.cmd == "boxes":
